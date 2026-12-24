@@ -323,6 +323,36 @@ object NotebookArchive {
     }
   }
 
+  /** Another card over the body which [zip] already has, and which is not decoded. See [NotebookStore.updateInfo]. */
+  internal class InfoChange(zip: ZipFile, entry: PrivateEntry, val info: NoteInfo) {
+    val revision = Math.addExact(entry.revision, 1L)
+    val index = requireNotNull(entry.indexRecord).copy(info = info, revision = revision, publication = null)
+    val keep = zip.entries().asSequence().map { it.name }.filterTo(hashSetOf()) { it.startsWith(blob("")) }
+    private val record = PampaNoteContainer.utf8(json.encodeToString(index) + "\n")
+    private val header = PampaNoteContainer.readEntry(zip, headerName, PampaNoteContainer.CHUNK_BYTES.toLong(), {})
+
+    init {
+      require(NotebookDocument.validId(info.folderId) && (info.trashedAt ?: 0L) >= 0L)
+      require(info.title.length <= 2048 && info.tags.size <= 256 && info.tags.all { it.length <= 256 })
+      require(record.size <= PampaNoteContainer.CHUNK_BYTES && blob(index.content) in keep)
+      // A longer card takes room from the body, which has to stay readable: only then its size matters.
+      if (record.size > zip.getEntry(PampaNoteContainer.chunk(0)).size) {
+        val body = zip.getEntry(blob(index.content)).size
+        val voice = decodeMetadata(VoiceBlock.serializer(), verified(zip, index.content, MAX_METADATA.toLong()) {}, textReader).voiceBlock
+        val taken = body + (voice?.let { zip.getEntry(blob(it)).size } ?: 0L) + record.size
+        if (taken > MAX_METADATA) throw MetadataCapacity()
+      }
+    }
+
+    fun write(zip: ZipOutputStream) {
+      for ((name, bytes) in listOf(PampaNoteContainer.chunk(0) to record, headerName to header)) {
+        zip.putNextEntry(ZipEntry(name))
+        zip.write(bytes)
+        zip.closeEntry()
+      }
+    }
+  }
+
   fun sha256(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { stream ->
@@ -456,6 +486,7 @@ object NotebookArchive {
   @Serializable private class WrittenText(
     @Serializable(with = NotebookString::class) val value: String, val tables: List<TextTable> = emptyList(),
   )
+  @Serializable private class VoiceBlock(val voiceBlock: String? = null)
   @Serializable private class VersionRef(val id: String)
   @Serializable private class VoiceRef(
     val id: String, val parts: List<RecordingPart>, val versions: List<VersionRef> = emptyList(),
@@ -494,7 +525,7 @@ object NotebookArchive {
       if (asset.sha256 in body.missingMedia) waiting.add(asset.sha256)
       else require(zip.getEntry(blob(asset.sha256))?.size == asset.bytes)
     }
-    return SheetPreview(page, waiting)
+    return SheetPreview(page, waiting, record.content)
   }
 
   private fun sheetMetadata(zip: ZipFile, record: Index, budget: ReadBudget, checkCancelled: () -> Unit): ByteArray {

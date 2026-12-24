@@ -157,7 +157,7 @@ class TapeOutputTest {
 
   private suspend fun thumbnail(note: NotebookDocument, check: Bitmap.() -> Unit) {
     var published = false
-    renderThumbnail(app, note.info, note.revision, store, media, allowed = { true }) {
+    renderThumbnail(app, note.info, note.revision, store, media, allowed = { true }) { it, _ ->
       try {
         it.check()
         published = true

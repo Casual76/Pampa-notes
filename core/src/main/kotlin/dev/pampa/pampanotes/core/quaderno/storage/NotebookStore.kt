@@ -8,6 +8,7 @@ import dev.pampa.pampanotes.core.quaderno.aria.TranscriptContext
 import dev.pampa.pampanotes.core.quaderno.aria.TranscriptWindow
 import dev.pampa.pampanotes.core.quaderno.aria.TypedContext
 import dev.pampa.pampanotes.core.quaderno.aria.AriaContext
+import dev.pampa.pampanotes.core.quaderno.backup.BackupManifest
 import dev.pampa.pampanotes.core.quaderno.aria.ChatContext
 import dev.pampa.pampanotes.core.quaderno.aria.ContextBudget
 import dev.pampa.pampanotes.core.quaderno.aria.LightRegion
@@ -28,6 +29,8 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.READ
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.text.Normalizer
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
@@ -69,12 +72,15 @@ data class DocumentInspection(
   val revision: Long,
   val supported: Boolean,
   val containerVersion: Int,
+  /** The digest of its pages, where this version can read them: two copies of a note can have the same revision. */
+  val content: String? = null,
 )
 
 data class ReviewedChat(val chat: ChatContext, val pageNumbers: Map<LightRegion, Int>)
 
 internal data class ReplicaState(val note: NotebookDocument, val receipt: String?)
-data class SheetPreview(val page: NotePage, val missingMedia: Set<String>)
+/** [content] is the one of [DocumentInspection.content], of the file which was read. */
+data class SheetPreview(val page: NotePage, val missingMedia: Set<String>, val content: String)
 
 fun interface ImageProjection {
   fun writePng(image: PageImage, source: File, output: OutputStream)
@@ -120,6 +126,8 @@ class NotebookStore internal constructor(
   /** N5 · Callback facoltativi invocati FUORI da `monitor` dopo il commit su disco. */
   @Volatile var onNoteChanged: ((NotebookDocument) -> Unit)? = null
   @Volatile var onNotePurged: ((String) -> Unit)? = null
+  /** Only its card changed, with [updateInfo]: what is written in the note is the same. */
+  @Volatile var onInfoChanged: ((info: NoteInfo, revision: Long) -> Unit)? = null
   @Volatile var onBatchPublished: ((Set<String>) -> Unit)? = null
 
   init {
@@ -409,15 +417,10 @@ class NotebookStore internal constructor(
       val first = inspect(inventory.unsupported.first())
       throw UnsupportedDocument(first.info, first.containerVersion)
     }
-    require(inventory.notes.size <= NotebookArchive.MAX_NOTES)
+    require(inventory.notes.size <= BackupManifest.MAX_NOTES)
     val files = requireNotNull(directory.listFiles()).filter { it.extension == "pn" }
     require(files.size == inventory.notes.size && files.all { it.isFile && !Files.isSymbolicLink(it.toPath()) })
-    inventory.notes.associate { note ->
-      val entry = ZipFile(source(note.id)).use { NotebookArchive.privateIndexEntry(it) }
-      if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
-      require(note == entry.info)
-      note.id to entry.revision
-    }.also { require(it.size == files.size) }
+    inventory.notes.associate { it.id to inventory.revisions.getValue(it.id) }.also { require(it.size == files.size) }
   }
 
   internal fun confirmBackup(expected: Map<String, Long>, guard: () -> Unit, publish: () -> Unit) = synchronized(monitor) {
@@ -430,6 +433,7 @@ class NotebookStore internal constructor(
 
   internal fun catalog(checkCancelled: () -> Unit): NotebookCatalog = synchronized(monitor) {
     checkCancelled()
+    checkClock()
     val transcriptionReady = resumePublications()
     val recordings = mutableSetOf<String>()
     val durations = mutableMapOf<String, Long>()
@@ -437,6 +441,8 @@ class NotebookStore internal constructor(
     val unsupported = mutableSetOf<String>()
     var errors = 0
     val entries = requireNotNull(directory.listFiles())
+    val present = entries.mapTo(hashSetOf()) { it.name }
+    val seen = hashSetOf<String>()
     val candidates = entries.asSequence().filter { it.isFile }.mapNotNull { item ->
       val name = item.name.removeSuffix(".pending").removeSuffix(".next")
       val id = name.removeSuffix(".pn")
@@ -446,15 +452,23 @@ class NotebookStore internal constructor(
     val notes = candidates.mapNotNull { file ->
       checkCancelled()
       try {
-        recoverDocument(file)
-        if (!file.exists()) return@mapNotNull null
-        ZipFile(file).use { zip ->
-          val entry = NotebookArchive.privateIndexEntry(zip, { id, ms -> durations[id] = ms }, onDraft = { recordings.add(it) }, checkCancelled = checkCancelled)
-          require(entry.info.id == file.nameWithoutExtension)
-          revisions[entry.info.id] = entry.revision
-          if (!entry.supported) unsupported += entry.info.id
-          entry.info
+        // Without its leftovers there is nothing to put right, and asking for each of them costs as much as the rest.
+        val leftovers = LEFTOVERS.any { file.name + it in present }
+        if (leftovers) recoverDocument(file)
+        if (!file.exists()) {
+          // The first writing of a note by a newer version: ready, and only that one can finish it. Without this error a
+          // backup would call itself complete.
+          if (leftovers && File(file.path + ".pending").exists()) errors++
+          return@mapNotNull null
         }
+        val card = card(file, checkCancelled)
+        seen += file.name
+        val id = card.entry.info.id
+        if (card.durationMs > 0L) durations[id] = card.durationMs
+        if (card.recording) recordings += id
+        revisions[id] = card.entry.revision
+        if (!card.entry.supported || leftovers && waitsForNewer(file)) unsupported += id
+        card.entry.info
       } catch (_: IOException) {
         errors++
         null
@@ -466,9 +480,145 @@ class NotebookStore internal constructor(
         null
       }
     }.sortedWith(compareByDescending<NoteInfo> { it.pinned }.thenByDescending { it.updatedAt }.thenBy { it.id }).toList()
+    cards.keys.retainAll(seen)
     val known = notes.mapTo(hashSetOf()) { it.id }
     NotebookCatalog(notes, errors, recordings.intersect(known), durations.filterKeys { it in known },
       transcriptionUnavailable = !transcriptionReady, revisions = revisions, unsupported = unsupported.intersect(known))
+  }
+
+  /**
+   * A file which nobody touched has the same. A copy put in its place can keep the time of the first one, but not the time in
+   * which the system has seen it change: where Linux gives it, it counts too.
+   */
+  private data class FileState(val size: Any?, val modified: FileTime, val key: Any?, val changed: Any?) {
+    companion object {
+      fun of(file: File): FileState = try {
+        Files.readAttributes(file.toPath(), "unix:size,lastModifiedTime,fileKey,ctime").let {
+          FileState(it["size"], it["lastModifiedTime"] as FileTime, it["fileKey"], it["ctime"])
+        }
+      } catch (_: UnsupportedOperationException) {
+        plain(file)
+      } catch (_: IllegalArgumentException) {
+        plain(file)
+      }
+
+      private fun plain(file: File) = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+        .let { FileState(it.size(), it.lastModifiedTime(), it.fileKey(), null) }
+    }
+  }
+
+  /**
+   * A newer version of the app was putting a generation in its place when it was interrupted: only that version can finish it.
+   * A copy which was still being prepared is not this. Nobody was told that it was saved, and that version too would drop it.
+   */
+  private fun waitsForNewer(file: File) = listOf(".pending", ".rollback").any { File(file.path + it).exists() }
+
+  /** The note as it can be written: never over a generation which this version does not know. */
+  private fun writable(id: String): File = source(id).also { file ->
+    if (!waitsForNewer(file)) return@also
+    if (!file.exists()) throw IOException("A newer version was writing this note")
+    val entry = ZipFile(file).use { NotebookArchive.privateIndexEntry(it) }
+    throw UnsupportedDocument(entry.info, entry.containerVersion)
+  }
+
+  /** What the library shows of a file, for as long as it is still that file. Only a [settled] one can be shown without asking. */
+  private class Card(
+    val file: FileState, val entry: NotebookArchive.PrivateEntry, val durationMs: Long, val recording: Boolean,
+    val since: Long, val settled: Boolean,
+  )
+  private val cards = HashMap<String, Card>()
+  /** How many files were opened for the catalog, for the tests: the others were still the same. */
+  var cardsRead = 0
+    private set
+  internal var clock: () -> Long = System::currentTimeMillis
+  /** Milliseconds which only go forward. */
+  internal var ticks: () -> Long = { System.nanoTime() / 1_000_000L }
+  internal var settleMs = SETTLED_MS
+  private var clockAhead = Long.MIN_VALUE
+
+  /** With the clock put back, a change can have the time of one of before: what was known has to be asked again. */
+  private fun checkClock() {
+    val ahead = clock() - ticks()
+    if (clockAhead != Long.MIN_VALUE && ahead < clockAhead - 1_000L) cards.clear()
+    clockAhead = ahead
+  }
+
+  /** Opening a thousand files takes seconds, and asking whether they are still the same does not. */
+  private fun card(file: File, checkCancelled: () -> Unit): Card {
+    val now = clock()
+    val tick = ticks()
+    val state = FileState.of(file)
+    val known = cards.remove(file.name)?.takeIf { it.file == state }
+    if (known?.settled == true) return known.also { cards[file.name] = it }
+    var durationMs = 0L
+    var recording = false
+    cardsRead++
+    val entry = ZipFile(file).use { zip ->
+      NotebookArchive.privateIndexEntry(zip, { _, ms -> durationMs = ms }, onDraft = { recording = true }, checkCancelled = checkCancelled)
+    }
+    require(entry.info.id == file.nameWithoutExtension)
+    // Two writes in the same instant leave the same times: a file which has just changed is read again the next time. The
+    // first time can be any, a copy brings its own, and where the second is not known nothing can be trusted. A file from a
+    // day when the clock was wrong is the same one if it was already so a while ago.
+    val since = known?.since ?: tick
+    val settled = state.changed is FileTime && (tick - since > settleMs ||
+      listOf(state.modified, state.changed).all { it.toMillis() < now - settleMs })
+    return Card(state, entry.copy(indexRecord = null), durationMs, recording, since, settled).also { cards[file.name] = it }
+  }
+
+  /**
+   * Changes only what the library knows of a note: its folder, its star, its tags, the trash. The body is not decoded and
+   * stays byte for byte, so that it takes the same for a line as for three hundred pages. [change] sees what the file says
+   * now, and gives null to leave it. Returns whether something was written.
+   *
+   * A damaged page is not found here, as it is not when the trash is emptied: a note which does not open any more can still
+   * be put away.
+   */
+  fun updateInfo(id: String, change: (NoteInfo) -> NoteInfo?): Boolean {
+    var written: DocumentInspection? = null
+    var rewritten: NotebookDocument? = null
+    DocumentLocks.hold(directory, listOf(id)) {
+      synchronized(monitor) {
+        val transcriptionReady = resumePublications()
+        val target = writable(id)
+        var tooLong: NoteInfo? = null
+        val plan = ZipFile(target).use change@{ zip ->
+          val entry = NotebookArchive.privateIndexEntry(zip)
+          if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
+          require(entry.info.id == id)
+          if (!transcriptionReady && entry.indexRecord?.publication != null) throw IOException("Unconfirmed transcription order")
+          val next = change(entry.info) ?: return@change null
+          require(next.id == id && next.locked == entry.info.locked && next.kind == entry.info.kind)
+          if (entry.indexRecord?.activePart != null) throw RecordingToRecover(entry.info)
+          if (next == entry.info) return@change null
+          if (entry.info.allowsInkRecovery() && waitingForInk(id)) throw InkRecoveryPending()
+          try {
+            NotebookArchive.InfoChange(zip, entry, next)
+          } catch (_: NotebookArchive.MetadataCapacity) {
+            tooLong = next
+            null
+          }
+        }
+        if (plan == null) {
+          // The card has no more room next to its body. Written whole, the ink is packed again and can leave some.
+          tooLong?.let { rewritten = saveLocked(load(id).copy(info = it), emptyMap()) }
+          return@synchronized
+        }
+        DocumentLocks.changing(directory, id)
+        PrivateZip(target).publish(plan.keep, verify = { published ->
+          ZipFile(published).use { zip ->
+            val entry = NotebookArchive.privateIndexEntry(zip)
+            require(entry.info == plan.info && entry.revision == plan.revision && entry.indexRecord == plan.index)
+          }
+        }, write = plan::write)
+        // The strokes in memory were those of the generation before.
+        InkMemory.revoke(id)
+        written = DocumentInspection(plan.info, plan.revision, true, NotebookArchive.VERSION, plan.index.content)
+      }
+    }
+    written?.let { runCatching { onInfoChanged?.invoke(it.info, it.revision) } }
+    rewritten?.let(::notifyChanged)
+    return written != null || rewritten != null
   }
 
   /** NUCLEO §5.1 · Legge solo intestazione e indice di [id] senza decodificare il corpo né toccare i byte su disco. */
@@ -477,7 +627,8 @@ class NotebookStore internal constructor(
     ZipFile(source(id)).use { zip ->
       val entry = NotebookArchive.privateIndexEntry(zip)
       require(entry.info.id == id)
-      DocumentInspection(entry.info, entry.revision, entry.supported, entry.containerVersion)
+      DocumentInspection(entry.info, entry.revision, entry.supported && !waitsForNewer(File(directory, "$id.pn")), entry.containerVersion,
+        entry.indexRecord?.content)
     }
   }
 
@@ -659,7 +810,8 @@ class NotebookStore internal constructor(
       val note = synchronized(monitor) {
         resumeImport()
         owner?.checkGeneration()
-        ZipFile(source(id)).use { zip ->
+        // Not an editor which could never save.
+        ZipFile(writable(id)).use { zip ->
           val entry = NotebookArchive.privateIndexEntry(zip, checkCancelled = checkCancelled)
           require(entry.info.id == id)
           if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
@@ -684,7 +836,8 @@ class NotebookStore internal constructor(
   /** Read the confirmation and the document from one generation, even during crash recovery. */
   internal fun replicaState(id: String, allowed: (NoteInfo) -> Boolean): ReplicaState? = synchronized(monitor) {
     resumeImport()
-    val file = source(id)
+    // What another device sends waits, as long as a newer version has its own work to finish here.
+    val file = writable(id)
     if (Files.notExists(file.toPath())) return@synchronized null
     ZipFile(file).use { zip ->
       var receipt: String? = null
@@ -970,7 +1123,7 @@ class NotebookStore internal constructor(
     DocumentLocks.hold(directory, listOf(id)) {
       synchronized(monitor) {
         val transcriptionReady = resumePublications()
-        val target = source(id)
+        val target = writable(id)
         if (!target.exists()) return@synchronized
         var recording = false
         val entry = ZipFile(target).use { zip ->
@@ -1011,7 +1164,7 @@ class NotebookStore internal constructor(
   ) = DocumentLocks.hold(directory, listOf(id)) {
     synchronized(monitor) {
       val transcriptionReady = resumePublications()
-      val target = source(id)
+      val target = writable(id)
       if (target.exists()) {
         var recording = false
         val entry = ZipFile(target).use { zip ->
@@ -1131,8 +1284,9 @@ class NotebookStore internal constructor(
     DocumentLocks.hold(directory, listOf(sourceId, targetId)) {
       val (srcZip, dstZip, scratch) = synchronized(monitor) {
         resumeImport()
-        val srcFile = source(sourceId)
-        val dstFile = source(targetId)
+        // Both, before either is written: the recording would stay in one and in the other.
+        val srcFile = writable(sourceId)
+        val dstFile = writable(targetId)
         require(srcFile.isFile && dstFile.isFile) { "Nota sorgente o destinazione assente" }
         val sZip = ZipFile(srcFile)
         val dZip = try {
@@ -1265,6 +1419,7 @@ class NotebookStore internal constructor(
 
         // Riacquisisce `monitor` solo per il commit atomico (destinazione prima, poi sorgente).
         synchronized(monitor) {
+          writable(sourceId)
           savedTarget = saveLocked(updatedTarget, extracted, allowed = allowed)
           savedSource = saveLocked(updatedSource, emptyMap(), allowed = allowed)
         }
@@ -1342,7 +1497,7 @@ class NotebookStore internal constructor(
     candidate: ((InkJournal.Index) -> Unit)? = null, recoveringInk: Boolean = false,
   ): NotebookDocument {
       val transcriptionReady = resumePublications()
-      val target = source(document.info.id)
+      val target = writable(document.info.id)
       var hadDraft = false
       var lastReceipt: String? = null
       var identity: String? = null
@@ -1888,48 +2043,30 @@ class NotebookStore internal constructor(
       .filter { it.isNotEmpty() }
     if (ids.isEmpty() || (cleanAdd.isEmpty() && cleanRemove.isEmpty())) return 0
     val targetIds = ids.distinct().filter(NotebookDocument::validId)
-    val changed = ArrayList<NotebookDocument>()
-    for (id in targetIds) {
-      val updated = runCatching {
-        DocumentLocks.hold(directory, listOf(id)) {
-          synchronized(monitor) {
-            resumeImport()
-            val file = source(id)
-            if (!file.isFile) return@synchronized null
-            val note = ZipFile(file).use { zip ->
-              val entry = NotebookArchive.privateIndexEntry(zip)
-              if (!entry.supported || entry.info.locked || entry.info.trashedAt != null || !allowed(entry.info)) {
-                return@synchronized null
-              }
-              NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
-            }
-            if (note.info.locked || note.info.trashedAt != null || note.draft != null || !allowed(note.info)) {
-              return@synchronized null
-            }
-            val nextTags = note.info.tags.toMutableSet()
-            if (cleanRemove.isNotEmpty()) {
-              nextTags.removeAll { existing ->
-                val norm = Normalizer.normalize(existing.trim(), Normalizer.Form.NFC)
-                cleanRemove.any { rem -> norm.equals(rem, ignoreCase = true) }
-              }
-            }
-            for (candidate in cleanAdd) {
-              if (nextTags.size >= 256) break
-              val dup = nextTags.any { existing ->
-                Normalizer.normalize(existing.trim(), Normalizer.Form.NFC).equals(candidate, ignoreCase = true)
-              }
-              if (!dup) nextTags += candidate
-            }
-            if (nextTags == note.info.tags) return@synchronized null
-            saveLocked(note.copy(info = note.info.copy(tags = nextTags, updatedAt = System.currentTimeMillis())), emptyMap())
-          }
+    return targetIds.count { id ->
+      retag(id, allowed) { tags ->
+        val next = tags.toMutableSet()
+        next.removeAll { existing -> cleanRemove.any { sameTag(existing, it) } }
+        for (candidate in cleanAdd) {
+          if (next.size >= 256) break
+          if (next.none { sameTag(it, candidate) }) next += candidate
         }
-      }.getOrNull()
-      if (updated != null) changed += updated
+        next
+      }
     }
-    changed.forEach(::notifyChanged)
-    return changed.size
   }
+
+  private fun sameTag(existing: String, normalized: String) =
+    Normalizer.normalize(existing.trim(), Normalizer.Form.NFC).equals(normalized, ignoreCase = true)
+
+  /** One note at a time, and only its card: a course has hundreds of notes, and none of them has to be in memory. */
+  private fun retag(id: String, allowed: (NoteInfo) -> Boolean, change: (Set<String>) -> Set<String>): Boolean = runCatching {
+    updateInfo(id) { info ->
+      if (info.locked || info.trashedAt != null || !allowed(info)) return@updateInfo null
+      val tags = change(info.tags)
+      if (tags == info.tags) null else info.copy(tags = tags, updatedAt = System.currentTimeMillis())
+    }
+  }.getOrDefault(false)
 
   /**
    * Lotto E · Rinomina un tag su tutte le note attive non bloccate e consentite da [allowed] (D54-safe),
@@ -1948,49 +2085,14 @@ class NotebookStore internal constructor(
         Normalizer.normalize(it.trim(), Normalizer.Form.NFC).equals(targetFrom, ignoreCase = true)
       }
     }
-    if (active.isEmpty()) return 0
-    val changed = ArrayList<NotebookDocument>()
-    for (info in active) {
-      val updated = runCatching {
-        DocumentLocks.hold(directory, listOf(info.id)) {
-          synchronized(monitor) {
-            resumeImport()
-            val file = source(info.id)
-            if (!file.isFile) return@synchronized null
-            val note = ZipFile(file).use { zip ->
-              val entry = NotebookArchive.privateIndexEntry(zip)
-              if (!entry.supported || entry.info.locked || entry.info.trashedAt != null || !allowed(entry.info)) {
-                return@synchronized null
-              }
-              NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
-            }
-            if (note.info.locked || note.info.trashedAt != null || note.draft != null || !allowed(note.info)) {
-              return@synchronized null
-            }
-            var matched = false
-            val nextTags = LinkedHashSet<String>()
-            for (existing in note.info.tags) {
-              val norm = Normalizer.normalize(existing.trim(), Normalizer.Form.NFC)
-              if (norm.equals(targetFrom, ignoreCase = true)) {
-                matched = true
-              } else {
-                nextTags += existing
-              }
-            }
-            if (!matched) return@synchronized null
-            val alreadyHasTarget = nextTags.any {
-              Normalizer.normalize(it.trim(), Normalizer.Form.NFC).equals(targetTo, ignoreCase = true)
-            }
-            if (!alreadyHasTarget && nextTags.size < 256) nextTags += targetTo
-            if (nextTags == note.info.tags) return@synchronized null
-            saveLocked(note.copy(info = note.info.copy(tags = nextTags, updatedAt = System.currentTimeMillis())), emptyMap())
-          }
-        }
-      }.getOrNull()
-      if (updated != null) changed += updated
+    return active.count { info ->
+      retag(info.id, allowed) { tags ->
+        val (matched, others) = tags.partition { sameTag(it, targetFrom) }
+        val next = others.toCollection(LinkedHashSet())
+        if (matched.isNotEmpty() && next.none { sameTag(it, targetTo) } && next.size < 256) next += targetTo
+        next
+      }
     }
-    changed.forEach(::notifyChanged)
-    return changed.size
   }
 
   /** Lotto E · Rimuove un tag da tutte le note attive non bloccate e consentite da [allowed] (D54-safe). */
@@ -2123,6 +2225,9 @@ class NotebookStore internal constructor(
   }
 
   companion object {
+    /** What an interrupted write can leave next to a note. */
+    private val LEFTOVERS = listOf(".pending", ".rollback", ".next", ".next.full", ".rollback.new", ".pending.new")
+    private const val SETTLED_MS = 2_000L
     private val monitor = Any()
     private val activeScratch = mutableSetOf<File>()
 

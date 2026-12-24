@@ -74,6 +74,7 @@ import dev.pampa.pampanotes.quaderno.library.localizedTemplateCopy
 import dev.pampa.pampanotes.quaderno.editor.EditorDrafts
 import dev.pampa.pampanotes.quaderno.editor.EditorPlace
 import dev.pampa.pampanotes.quaderno.editor.LocalQueueBadge
+import dev.pampa.pampanotes.quaderno.editor.ThumbnailCache
 import dev.pampa.pampanotes.quaderno.editor.VoiceEditing
 import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
@@ -192,6 +193,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       if (doc.info.locked) {
         runCatching { WaveformCache.forget(doc.audioDigests()) }
       }
+      if (doc.info.locked || doc.info.trashedAt != null) ThumbnailCache.forget(doc.info.id)
       // H1 / H3 / M5 · Mutazioni serializzate in ordine: nessuna revisione stantia può mai resuscitare una nota D54,
       // e i salvataggi ordinari accodano il flush su disco con debounce (rimozioni/D54 invece persistono subito).
       changeIndex {
@@ -212,7 +214,24 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
       }
     }
+    // A note which went to the trash, or in a folder which is not shown, leaves the search at once. For the others the
+    // words are the same: the sync which follows every one of these actions reads the new card.
+    store.onInfoChanged = { info, revision ->
+      if (info.trashedAt != null) ThumbnailCache.forget(info.id)
+      changeIndex {
+        val folders = context.notebookFolders()
+        if (info.trashedAt != null || !folders.classified(info.folderId) || folders.inTrash(info.folderId)) {
+          searchFlushJob?.cancel()
+          idx.remove(info.id, persist = true, minRevision = revision)
+          viewModelScope.launch(Dispatchers.Main.immediate) {
+            pdfSearch.revoke(info.id)
+            searchRevision++
+          }
+        }
+      }
+    }
     store.onNotePurged = { id ->
+      ThumbnailCache.forget(id)
       viewModelScope.launch(Dispatchers.Main.immediate) { pdfSearch.revoke(id) }
       changeIndex {
         searchFlushJob?.cancel()
@@ -464,8 +483,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
   private val memoryCallbacks = object : ComponentCallbacks2 {
     override fun onConfigurationChanged(config: Configuration) = Unit
-    override fun onTrimMemory(level: Int) = dropInkWindow()
-    override fun onLowMemory() = dropInkWindow()
+    override fun onTrimMemory(level: Int) {
+      dropInkWindow()
+      // Another app for a moment is not a reason to draw the library again.
+      if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) ThumbnailCache.clear()
+    }
+    override fun onLowMemory() {
+      dropInkWindow()
+      ThumbnailCache.clear()
+    }
   }
 
   var closingLocked by mutableStateOf(false)
@@ -1087,6 +1113,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     store.onNoteChanged = null
     store.onNotePurged = null
+    store.onInfoChanged = null
     store.onBatchPublished = null
     // HIGH-2 / MEDIUM-2 · Flush e close dell'indice sempre sul dispatcher seriale I/O (mai sul main thread, zero race su searchFlushJob).
     // Whoever opens the app again waits for it: an index written late would bring back a note protected in the meantime.
@@ -1765,33 +1792,41 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       for (id in selected) {
         ensureActive()
         try {
-          val document = store.load(id)
-          val info = document.info
-          folders.requireFolder(info.folderId)
-          val fromTrash = action == LibraryAction.Restore || action == LibraryAction.Purge
-          check((info.trashedAt != null) == fromTrash)
-          // D54 · Dalla biblioteca non si duplicano, cestinano o eliminano note bloccate senza prima sbloccarle.
-          if (info.locked && (action == LibraryAction.Duplicate || action == LibraryAction.Trash || action == LibraryAction.Purge)) {
-            throw LockedNoteActionBlocked()
+          fun verify(info: NoteInfo) {
+            folders.requireFolder(info.folderId)
+            val fromTrash = action == LibraryAction.Restore || action == LibraryAction.Purge
+            check((info.trashedAt != null) == fromTrash)
+            // D54 · Dalla biblioteca non si duplicano, cestinano o eliminano note bloccate senza prima sbloccarle.
+            if (info.locked && (action == LibraryAction.Duplicate || action == LibraryAction.Trash || action == LibraryAction.Purge)) {
+              throw LockedNoteActionBlocked()
+            }
           }
-          if (document.draft != null) throw RecordingToRecover(info)
-          if (action == LibraryAction.Purge) {
-            store.purge(id, document.revision, now()) { folders.classified(it.folderId) }
-            continue
+          // The store looks for an open recording itself. Nothing of the pages is read, however many they are.
+          when (action) {
+            LibraryAction.Purge -> {
+              val listed = store.inspect(id)
+              if (!listed.supported) throw UnsupportedDocument(listed.info, listed.containerVersion)
+              verify(listed.info)
+              store.purge(id, listed.revision, now()) { folders.classified(it.folderId) }
+            }
+            LibraryAction.Duplicate -> {
+              val document = store.load(id)
+              val info = document.info
+              verify(info)
+              if (document.draft != null) throw RecordingToRecover(info)
+              val label = info.title.ifBlank { context.getString(R.string.note_untitled) }.take(2000).trimEnd { it.isHighSurrogate() }
+              store.duplicate(id, context.getString(R.string.qn_duplicate_title, label))
+            }
+            else -> store.updateInfo(id) { info ->
+              verify(info)
+              when (action) {
+                is LibraryAction.Pin -> info.copy(pinned = action.enabled)
+                is LibraryAction.Move -> info.copy(folderId = action.folderId)
+                LibraryAction.Trash -> info.copy(trashedAt = now())
+                else -> info.copy(trashedAt = null)
+              }
+            }
           }
-          if (action == LibraryAction.Duplicate) {
-            val label = info.title.ifBlank { context.getString(R.string.note_untitled) }.take(2000).trimEnd { it.isHighSurrogate() }
-            store.duplicate(id, context.getString(R.string.qn_duplicate_title, label))
-            continue
-          }
-          val changed = when (action) {
-            is LibraryAction.Pin -> info.copy(pinned = action.enabled)
-            is LibraryAction.Move -> info.copy(folderId = action.folderId)
-            LibraryAction.Trash -> info.copy(trashedAt = now())
-            LibraryAction.Restore -> info.copy(trashedAt = null)
-            LibraryAction.Duplicate, LibraryAction.Purge -> error("Already handled")
-          }
-          if (info != changed) store.save(document.copy(info = changed))
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: LockedNoteActionBlocked) {
@@ -1902,10 +1937,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         targets.count { info ->
           ensureActive()
           try {
-            val document = store.load(info.id)
-            // L2 · Ricontrolla anche su disco che la nota non sia stata bloccata nel frattempo.
-            check(document.draft == null && document.info.trashedAt == null && !document.info.locked && document.info.folderId in scope)
-            store.save(document.copy(info = document.info.copy(trashedAt = moment)))
+            store.updateInfo(info.id) { listed ->
+              // L2 · Ricontrolla anche su disco che la nota non sia stata bloccata nel frattempo.
+              check(listed.trashedAt == null && !listed.locked && listed.folderId in scope)
+              listed.copy(trashedAt = moment)
+            }
             false
           } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1950,9 +1986,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         targets.count { info ->
           ensureActive()
           try {
-            val document = store.load(info.id)
-            check(document.info.trashedAt == moment)
-            store.save(document.copy(info = document.info.copy(trashedAt = null)))
+            store.updateInfo(info.id) { listed ->
+              check(listed.trashedAt == moment)
+              listed.copy(trashedAt = null)
+            }
             false
           } catch (cancelled: CancellationException) {
             throw cancelled
@@ -2387,6 +2424,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         // Può mancare anche onNoteChanged se il file è stato installato senza conferma.
         val doc = active.state.value.document
         WaveformCache.forget(doc.audioDigests())
+        ThumbnailCache.forget(id)
         withContext(searchIndexDispatcher) {
           searchFlushJob?.cancel()
           searchIndex.remove(id, persist = true, minRevision = doc.revision)
@@ -5156,7 +5194,8 @@ internal class UndoOffer(val title: String, val action: () -> Unit)
 
 private const val MAX_PREVIOUS = 16
 private const val MAX_RECENT = 12
-private const val SEARCH_FLUSH_DEBOUNCE_MS = 2_500L
+/** The index is written whole. Closing the note or leaving the app writes it at once, and a start without it reads again what changed. */
+private const val SEARCH_FLUSH_DEBOUNCE_MS = 20_000L
 internal class LockedNoteActionBlocked : SecurityException("Locked note")
 internal const val MAX_SHARED_FILES = 20
 private const val MAX_SHARE_TARGETS = 30

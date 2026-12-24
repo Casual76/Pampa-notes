@@ -361,6 +361,31 @@ internal fun NotePage.previewText(): NotePage {
 
 private val previewSlots = Semaphore(1)
 
+/** Going back to the library, or scrolling up again, shows the same notes. A protected one (D54) is never here, and what is here is
+ * shown only after the file has said that it is still that note. */
+internal object ThumbnailCache {
+  private const val BYTES = 24 shl 20
+
+  /** [content] says of which pages it is: a copy of the note put in its place can have the same revision. */
+  class Drawn(val content: String, val image: Bitmap)
+  private val images = object : LruCache<Pair<String, Long>, Drawn>(BYTES) {
+    override fun sizeOf(key: Pair<String, Long>, value: Drawn) = value.image.allocationByteCount
+  }
+
+  operator fun get(info: NoteInfo, revision: Long): Drawn? =
+    if (info.locked || info.trashedAt != null) null else images[info.id to revision]
+
+  /** Under the check of the revision, as the picture on the screen. */
+  fun put(info: NoteInfo, revision: Long, content: String, image: Bitmap) {
+    if (!info.locked && info.trashedAt == null) images.put(info.id to revision, Drawn(content, image))
+  }
+
+  fun forget(id: String) {
+    for (key in images.snapshot().keys) if (key.first == id) images.remove(key)
+  }
+
+  fun clear() = images.evictAll()
+}
 
 @Composable
 internal fun NoteThumbnail(
@@ -390,12 +415,32 @@ internal fun NoteThumbnail(
     )
     return
   }
+  val allowed: suspend () -> Boolean = {
+    info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId)
+  }
   val thumbnail by key(info, revision) {
     produceState<Bitmap?>(null) {
       try {
-        renderThumbnail(context, info, revision, store, media, allowed = {
-          info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId)
-        }) { value = it }
+        // Drawn before, it only has to be asked whether the note is still that one: not protected, not in the trash (D54),
+        // and with the same pages.
+        // Asked last, and with nobody who can change it before the picture is there.
+        ThumbnailCache[info, revision]?.let { drawn ->
+          val same = allowed() && withContext(Dispatchers.IO) {
+            var shown = false
+            runCatching {
+              store.deliver(mapOf(info.id to revision), { it == info }) {
+                if (store.inspect(info.id).content == drawn.content) { value = drawn.image; shown = true }
+              }
+            }
+            shown
+          }
+          if (same) return@produceState
+          ThumbnailCache.forget(info.id)
+        }
+        renderThumbnail(context, info, revision, store, media, allowed) { image, content ->
+          ThumbnailCache.put(info, revision, content, image)
+          value = image
+        }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -411,12 +456,13 @@ internal fun NoteThumbnail(
   }
 }
 
-/** Publication runs under the final revision check. The callback must only assign the new bitmap. */
+/** Publication runs under the final check of the note, of its revision and of its lock (D54). The callback must only assign or keep
+ * the new bitmap, with the pages it was drawn from. */
 internal suspend fun renderThumbnail(
   context: Context, info: NoteInfo, revision: Long, store: NotebookStore, media: NotebookMedia,
   allowed: suspend () -> Boolean,
   maxReadBytes: Long = 64L shl 20,
-  publish: (Bitmap) -> Unit,
+  publish: (image: Bitmap, content: String) -> Unit,
 ) = withContext(Dispatchers.IO) {
   // Taken and given back off the screen's thread: a card which leaves halfway must not keep the only slot until
   // its screen runs again, or the other cards would wait for it.
@@ -424,8 +470,8 @@ internal suspend fun renderThumbnail(
     val task = currentCoroutineContext()
     if (info.trashedAt != null || info.locked || !allowed()) throw SecurityException()
     if (!DocumentKind.isSupported(info.kind)) throw UnsupportedDocument(info)
+    // The card is checked by the read, and the revision before anything is shown.
     val expected = mapOf(info.id to revision)
-    if (store.revisions(expected.keys.toList()) != expected) throw StaleRevision()
     val preview = store.previewWithMedia(info) { task.ensureActive() }
     val page = preview.page.previewText()
     val size = 384
@@ -484,9 +530,10 @@ internal suspend fun renderThumbnail(
       }
       ink.foreground(canvas, matrix, false)
       if (!allowed()) throw SecurityException()
-      store.deliver(expected) {
+      store.deliver(expected, { it == info }) {
         task.ensureActive()
-        publish(rendered)
+        if (store.inspect(info.id).content != preview.content) throw StaleRevision()
+        publish(rendered, preview.content)
         result = null
       }
     } finally {
