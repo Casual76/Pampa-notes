@@ -431,7 +431,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   /** N6 · Destinazione attiva dello scanner documenti (`engine-scan`). */
   sealed interface ScanTarget {
-    data class IntoOpenNote(val noteId: String, val pageId: String, val center: SheetPoint) : ScanTarget
+    /** [photo]: one picture as it is seen, instead of sheets to be cut out. */
+    data class IntoOpenNote(val noteId: String, val pageId: String, val center: SheetPoint, val photo: Boolean = false) : ScanTarget
     data class NewNoteInFolder(val folderId: String) : ScanTarget
   }
   var scanTarget by mutableStateOf<ScanTarget?>(null)
@@ -4621,7 +4622,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   // ── N6 · Fotocamera e scanner documenti (`engine-scan`) ────────────────────────────────────────────────
 
-  fun startScanInEditor(center: SheetPoint) {
+  /** While a lesson is recorded only pictures can enter: a PDF is a note of its own, and this one would have to close. */
+  fun scansOnlyPhotos(): Boolean = scanTarget is ScanTarget.IntoOpenNote && session?.state?.value?.document?.draft != null
+
+  /** The blackboard, in the middle of a lesson too: the camera is a page of this window, and the recording goes on. */
+  fun takePhoto(center: SheetPoint) = startScanInEditor(center, photo = true)
+
+  fun startScanInEditor(center: SheetPoint) = startScanInEditor(center, photo = false)
+
+  private fun startScanInEditor(center: SheetPoint, photo: Boolean) {
     if (busy) {
       message = context.getString(R.string.qn_wait)
       return
@@ -4632,11 +4641,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       message = context.getString(R.string.qn_failed)
       return
     }
-    if (state.document.draft != null) {
-      message = recordingBlock()
-      return
-    }
-    scanTarget = ScanTarget.IntoOpenNote(active.noteId, state.page.id, center)
+    scanTarget = ScanTarget.IntoOpenNote(active.noteId, state.page.id, center, photo)
   }
 
   fun startScanInFolder(folderId: String) {
@@ -4674,7 +4679,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   ) {
     val target = scanTarget ?: return
     pendingScanChoice = null
-    operation(R.string.qn6_scan_failed) {
+    operation(if ((target as? ScanTarget.IntoOpenNote)?.photo == true) R.string.qn_photo_failed else R.string.qn6_scan_failed) {
       val scanTitle = result.title.trim().take(200).ifBlank { context.getString(R.string.qn6_scan_document) }
       try {
         when (target) {
@@ -4682,7 +4687,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             QuadernoScanFormat.PHOTOS -> {
               val active = session ?: return@operation
               val state = active.state.value
-              check(active.noteId == target.noteId && state.save != SaveState.CONFLICT && state.document.draft == null)
+              check(active.noteId == target.noteId && state.save != SaveState.CONFLICT)
               val info = state.document.info
               if (info.locked && (relocked || info.id !in unlockedNoteIds)) throw LockedNoteActionBlocked()
               val page = state.document.pages.firstOrNull { it.id == target.pageId } ?: state.page
@@ -5236,7 +5241,7 @@ private const val SHARE_DIR = "incoming-share"
 private const val LONGEST_SHEET = 10_000_000f
 private const val SLOW_SHARE_MS = 1_500L
 private const val PEN_WAIT_MS = 50L
-private const val SCAN_STAGING_DIR = "quaderno-scan-staging"
+internal const val SCAN_STAGING_DIR = "quaderno-scan-staging"
 private const val FLUID_SCAN_DIR = "fluid-scan"
 
 /** H1 · Accetta solo URI `content://` esterni: rifiuta `file://`, `android.resource://`, prefissi `userId@` vuoti e authority di questa app. */

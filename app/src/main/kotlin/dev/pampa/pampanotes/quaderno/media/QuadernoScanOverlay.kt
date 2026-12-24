@@ -42,9 +42,16 @@ internal fun QuadernoScanOverlay(
   onCancel: () -> Unit,
   onAccept: (FluidScanResult, QuadernoScanFormat, () -> Unit) -> Unit,
   camera: FluidScanCamera? = null,
+  /** One picture instead of sheets. */
+  photo: Boolean = false,
+  photosOnly: () -> Boolean = { false },
 ) {
   if (!visible) return
   val activeCamera = camera ?: rememberFluidCameraXScanCamera()
+  if (photo) {
+    QuadernoCamera(activeCamera, busy, onCancel) { result, done -> onAccept(result, QuadernoScanFormat.PHOTOS, done) }
+    return
+  }
   val options = remember { FluidScanOptions(output = FluidScanOutput.PdfAndImages, maxPages = MAX_SHARED_FILES) }
   val state = rememberFluidScanState(options)
   val scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)
@@ -64,7 +71,7 @@ internal fun QuadernoScanOverlay(
         val hasPdf = result.pdfFile != null || result.pdf != null
         when {
           // 1 sola pagina scansionata: entra subito come foto ritagliata nel punto scelto (N6 accettazione).
-          imageCount == 1 -> finishWith(result, QuadernoScanFormat.PHOTOS)
+          imageCount == 1 || imageCount > 0 && photosOnly() -> finishWith(result, QuadernoScanFormat.PHOTOS)
           imageCount > 1 && hasPdf -> onOfferChoice(result)
           imageCount > 0 -> finishWith(result, QuadernoScanFormat.PHOTOS)
           hasPdf -> finishWith(result, QuadernoScanFormat.PDF)

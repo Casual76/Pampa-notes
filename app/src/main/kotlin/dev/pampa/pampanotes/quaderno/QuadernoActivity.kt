@@ -316,6 +316,8 @@ internal fun QuadernoApp(
             onCancel = model::dismissScan,
             onAccept = model::applyScanResult,
             camera = scanCamera,
+            photo = (model.scanTarget as? QuadernoViewModel.ScanTarget.IntoOpenNote)?.photo == true,
+            photosOnly = model::scansOnlyPhotos,
           )
         }
         if (model.busy) {
@@ -744,6 +746,7 @@ private fun NotebookPages(
                     onToggleLock = { model.toggleActiveNoteLock(authenticator) },
                     acceptsClipboard = { model.acceptsClipboard(session, it) },
                     onScan = model::startScanInEditor,
+                    onTakePhoto = model::takePhoto,
                     onSharePdf = model::shareActivePdf,
                     onSharePage = { model.shareActivePage() },
                     onSharePageRegion = { top, height -> model.shareActivePage(top, height) },

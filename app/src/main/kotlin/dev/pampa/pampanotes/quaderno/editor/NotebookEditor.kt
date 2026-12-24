@@ -154,6 +154,7 @@ internal fun NotebookEditor(
   acceptsClipboard: (Boolean) -> Boolean = { it == session.state.value.document.info.locked },
   /** N6 · Fotocamera e scanner documenti (`engine-scan`) al punto visibile della pagina. */
   onScan: ((SheetPoint) -> Unit)? = null,
+  onTakePhoto: ((SheetPoint) -> Unit)? = null,
   /** N6 · Condivisione verso altre app (PDF della nota, pagina PNG o selezione PNG, sempre in chiaro). */
   onSharePdf: (() -> Unit)? = null,
   onSharePage: (() -> Unit)? = null,
@@ -1582,6 +1583,11 @@ internal fun NotebookEditor(
   WorkspaceMenu(menu, namespace, { menu = null }) {
     val add = buildList {
       if (!readingOnly) {
+        if (onTakePhoto != null) add(NoteCommand(R.string.qlottobx_take_photo, FluidIcons.PhotoCamera) {
+          finish()
+          focus.clearFocus()
+          canvas?.visibleCenter()?.let(onTakePhoto)
+        })
         add(NoteCommand(R.string.qn_photo, FluidIcons.Image, ::addPhoto))
         if (onScan != null) {
           add(NoteCommand(R.string.qn6_scan_document, FluidIcons.DocumentScanner) {

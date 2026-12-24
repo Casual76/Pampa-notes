@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottobx_take_photo">Take a photo</string>
+  <string name="qlottobx_shutter">Take the photo</string>
+  <string name="qlottobx_light">Light</string>
+  <string name="qlottobx_allow">Allow the camera</string>
+  <string name="qlottobx_settings">Open the settings</string>
+  <string name="qlottobx_why">It is needed to put in the note what you frame.</string>
+  <string name="qlottobx_none">The camera does not open. Another app may be using it.</string>
+</resources>

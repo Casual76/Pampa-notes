@@ -260,6 +260,24 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     sheet.writing.cancel()
     sheet.onImage(image)
   }
+  /** A photo touched with a finger is chosen, to move it or make it smaller without the lasso. After the time of a second touch,
+   * which zooms, and elsewhere a touch lets it go. */
+  private var touchedPage: String? = null
+  private val choosePhoto = Runnable {
+    val slot = sheet.slotAtScreen(lastTapPoint) ?: return@Runnable
+    val page = sheet.pages[slot.index]
+    if (sheet.readingOnly || isInteracting || page.id != touchedPage) return@Runnable
+    val at = sheet.screenToPage(lastTapPoint, slot)
+    val image = page.images.lastOrNull { !it.locked && it.contains(at) }
+    if (image == null) {
+      if (sheet.selection.byFinger) sheet.clearSelection()
+      return@Runnable
+    }
+    if (slot.index != sheet.activeIndex) sheet.activatePage(slot.index, notifySession = true)
+    sheet.editor.finishEditing()
+    sheet.selection.select(setOf(image.id))
+    sheet.selection.byFinger = true
+  }
   /** N1 · Col lazo, tenere fermo sulla carta offre di incollare lì quello che si è copiato. */
   private val pasteHere = Runnable {
     if (InkClipboard.entry == null || drawing != null) return@Runnable
@@ -724,6 +742,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (sheet.tools.selected != EditorTool.LASER) pointerLight?.cancel()
     live = null
     pointer = event.getPointerId(index)
+    sheet.removeCallbacks(choosePhoto)
     stylus = event.isStylus(index)
     if (stylus) sheet.onPen()
     palm = isPalm(event, index)
@@ -804,7 +823,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (!sheet.readingOnly && selection.ids.isNotEmpty() && current.selected != EditorTool.ERASER &&
       current.selected != EditorTool.LASER) {
       val grip = selection.gripAt(last!!, view)
-      if (grip != null && (grip != Grip.MOVE || !panning)) {
+      // What a finger has chosen, a finger moves.
+      if (grip != null && (grip != Grip.MOVE || !panning || selection.byFinger)) {
         // M3 · Aspetta la soglia del sistema prima di iniziare il gesto sulla selezione: un tocco fermo non cambia niente.
         rulerEdgeLock = null
         rulerSheetOrigin = null
@@ -1338,6 +1358,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       } else {
         lastTapTime = event.eventTime
         lastTapPoint = down
+        // The eraser and the pointer do not hold anything, and in the text a touch is for the cursor.
+        if (!sheet.readingOnly && current.selected != EditorTool.LASER && current.selected != EditorTool.TEXT &&
+          current.selected != EditorTool.ERASER) {
+          touchedPage = sheet.slotAtScreen(down)?.let { sheet.pages[it.index].id }
+          sheet.postDelayed(choosePhoto, doubleTapTimeout)
+        }
       }
     } else {
       lastTapTime = 0L

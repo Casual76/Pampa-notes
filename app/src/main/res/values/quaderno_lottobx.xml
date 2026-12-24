@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottobx_take_photo">Scatta una foto</string>
+  <string name="qlottobx_shutter">Scatta</string>
+  <string name="qlottobx_light">Luce</string>
+  <string name="qlottobx_allow">Consenti la fotocamera</string>
+  <string name="qlottobx_settings">Apri le impostazioni</string>
+  <string name="qlottobx_why">Serve per mettere nella nota quello che inquadri.</string>
+  <string name="qlottobx_none">La fotocamera non si apre. Forse la sta usando un’altra app.</string>
+</resources>
