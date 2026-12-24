@@ -32,6 +32,7 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.library.TrashClock
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.editing.textMatchAt
+import dev.pampa.pampanotes.core.quaderno.text.TextCaret
 import dev.pampa.pampanotes.core.quaderno.word.FigureOutsidePage
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -104,6 +105,8 @@ import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.output.PendingPrint
 import dev.pampa.pampanotes.quaderno.output.PreparedShare
 import dev.pampa.pampanotes.quaderno.output.PrintPageLimit
+import dev.pampa.pampanotes.quaderno.text.textEnd
+import dev.pampa.pampanotes.quaderno.text.withFlowingText
 import dev.pampa.pampanotes.quaderno.voiceexport.AudioWaveform
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformCache
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformDraft
@@ -1154,7 +1157,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         ImportPreview(
           directory = dir,
           folder = folder,
-          documents = listOf(converted.document),
+          documents = listOf(converted.document.withFlowingText(context, imported = true)),
           files = converted.assets,
           kind = IncomingKind.SAMSUNG,
           samsungCheckFailed = false,
@@ -2708,7 +2711,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private fun bringTableBack(active: NotebookSession) {
     val (ids, draft) = heldTables.remove(active.noteId) ?: return
-    val table = active.state.value.document.pages.firstOrNull { it.id == ids.first }?.text?.tables?.firstOrNull { it.id == ids.second } ?: return
+    val table = active.state.value.document.pages.firstNotNullOfOrNull { page -> page.text.tables.firstOrNull { it.id == ids.second } } ?: return
     draft.follow(table)
     editorDrafts.bringBack(ids, draft)
   }
@@ -2718,7 +2721,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val active = session?.takeUnless { relocked } ?: return
     val ids = editorDrafts.editingTable ?: return
     val draft = editorDrafts.table?.takeIf { it.id == ids.second && it.touched } ?: return
-    val table = active.state.value.document.pages.firstOrNull { it.id == ids.first }?.text?.tables?.firstOrNull { it.id == ids.second } ?: return
+    val table = active.state.value.document.pages.firstNotNullOfOrNull { page -> page.text.tables.firstOrNull { it.id == ids.second } } ?: return
     draft.follow(table)
     val problem = if (draft.passed) null else active.writeTable(context, ids, sanitizeTableRows(draft.rows), draft.headerRow)
     if (!draft.passed && problem == null) return
@@ -3470,14 +3473,20 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val added = active.insertPage { fresh ->
         SharedText.append(context, fresh, text)?.let { fresh.copy(text = it) }?.also { written = it.text } ?: fresh
       }
-      if (added) return written?.let { it.value.length - text.value.length }
+      if (added) return written?.let { active.layShared(it.value.length - text.value.length) }
     }
     val page = active.state.value.page
     val next = SharedText.append(context, page, text) ?: return null
     active.endTypingGroup()
     active.editFrom(page, page.copy(text = next)) ?: return null
     active.endTypingGroup()
-    return next.value.length - text.value.length
+    return active.layShared(next.value.length - text.value.length)
+  }
+
+  /** What has arrived on this page goes on in the next ones, in the same step: where it begins now, on the page which is shown. */
+  private fun NotebookSession.layShared(from: Int): Int {
+    val page = state.value.page.id
+    return flowText(page, TextCaret(page, from, from)) { sheet, _ -> sheet.textEnd(context) }?.caret?.start ?: from
   }
 
   /** The page opens where the text which has just arrived begins. */
@@ -4459,7 +4468,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           store.samsungTargets(selected.folder, { task.ensureActive() }, permitted)
         } else samsungTargets
         val update = if (target == null) null else withContext(Dispatchers.IO) {
-          target.compare(input, { task.ensureActive() }, permitted) ?: throw StaleRevision()
+          target.compare(input, { task.ensureActive() }, { it.withFlowingText(context) }, permitted) ?: throw StaleRevision()
         }
         if (selected !== preview) return@operation
         context.notebookFolders().requireFolder(selected.folder)

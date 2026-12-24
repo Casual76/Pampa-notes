@@ -39,6 +39,9 @@ import dev.pampa.pampanotes.core.quaderno.text.visibleTextColor
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import kotlin.math.roundToInt
 
+/** Where a key would leave the text of a page. */
+internal enum class TextEdge { ERASE_BEFORE, ERASE_AFTER, ABOVE, BELOW, BEFORE, AFTER }
+
 @SuppressLint("AppCompatCustomView")
 class NotebookTextView(context: Context) : EditText(context) {
   var recordingTime: () -> dev.pampa.pampanotes.core.quaderno.model.AudioAnchor? = { null }
@@ -218,6 +221,9 @@ class NotebookTextView(context: Context) : EditText(context) {
     return Rect(x, y + lines.getLineTop(line), x + 1, y + lines.textBottom(line))
   }
 
+  /** Nothing is being written at this moment: no word which the keyboard still holds, no group of its changes. */
+  internal val settled get() = !changing && !batching && !updating && !edits.pending && !isComposingText
+
   internal var publishingComposition = false
     private set
 
@@ -243,6 +249,7 @@ class NotebookTextView(context: Context) : EditText(context) {
     val batch = batching
     if (composing) clearComposingText()
     batching = false
+    edgesAfterBatch.clear()
     settle()
     if (batch) {
       while (afterBatch.isNotEmpty()) command(afterBatch.removeFirst())
@@ -260,6 +267,19 @@ class NotebookTextView(context: Context) : EditText(context) {
     batching = false
     settle()
     while (!batching && afterBatch.isNotEmpty()) command(afterBatch.removeFirst())
+    if (batching || edgesAfterBatch.isEmpty()) return
+    val edges = edgesAfterBatch.toList()
+    edgesAfterBatch.clear()
+    val writtenAfter = selectionEnd != 0 && selectionEnd != length()
+    for ((i, edge) in edges.withIndex()) {
+      if (i == 0 && writtenAfter && settled) onTextEdge?.invoke(edge)
+      // The first one has taken away what was between the two pages: the others are in the middle of the text now.
+      else if (!atEdge(edge) && settled && !writtenAfter) when (edge) {
+        TextEdge.ERASE_BEFORE -> super.onKeyDown(KeyEvent.KEYCODE_DEL, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+        TextEdge.ERASE_AFTER -> super.onKeyDown(KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_FORWARD_DEL))
+        else -> Unit
+      }
+    }
   }
 
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
@@ -290,6 +310,15 @@ class NotebookTextView(context: Context) : EditText(context) {
     finishEditing()
     invalidatePageInput()
     super.onDetachedFromWindow()
+  }
+
+  internal fun movePageInput() = clipboard.movePageInput()
+
+  /** Who has chosen how to write goes on like that where the caret has gone, if there is no letter there which says it. */
+  internal fun writeLike(style: dev.pampa.pampanotes.core.quaderno.model.TextStyle) {
+    if (!settled || selectionStart != selectionEnd || editor.formatting.style == style) return
+    editor.format { style }
+    notifySelection()
   }
 
   internal fun invalidatePageInput() {
@@ -515,8 +544,62 @@ class NotebookTextView(context: Context) : EditText(context) {
     return true
   }
 
+  /** D78 · A key at one of the two ends of the text, where it goes on in another page. True when it was for that page. */
+  internal var onTextEdge: ((TextEdge) -> Boolean)? = null
+
+  internal fun eraseBefore(): Boolean =
+    // In the middle of a sentence there is no sign to take away, whatever its line looks like.
+    if (selectionStart == 0 && selectionEnd == 0 && comesFromAbove()) atEdge(TextEdge.ERASE_BEFORE)
+    else eraseMarker() || atEdge(TextEdge.ERASE_BEFORE)
+  internal fun eraseAfter(): Boolean = atEdge(TextEdge.ERASE_AFTER)
+
+  /** The return at the end of this text begins the next page: below it nothing can be seen. */
+  internal var goesOn: () -> Boolean = { false }
+  /** What was written here is still to be put where it has room, and with it who writes. */
+  internal var goingOn: () -> Boolean = { false }
+  /** The first line of this text began on the page before. */
+  internal var comesFromAbove: () -> Boolean = { false }
+  /** The end of what can be seen of the text. */
+  internal val shownEnd get() = if (length() > 0 && text[length() - 1] == '\n' && goesOn()) length() - 1 else length()
+
+  private val edgesAfterBatch = ArrayDeque<TextEdge>()
+  /** Whether there is another page of this text on that side. */
+  internal var hasTextBeyond: (TextEdge) -> Boolean = { false }
+
+  private fun atEdge(edge: TextEdge): Boolean {
+    val at = selectionEnd
+    if (!isEnabled || selectionStart != at || at !in 0..length()) return false
+    val there = when (edge) {
+      TextEdge.ERASE_BEFORE, TextEdge.BEFORE -> at == 0
+      // Before the return which nobody sees, Delete takes that away as any other letter.
+      TextEdge.ERASE_AFTER -> at == length()
+      TextEdge.AFTER -> at >= shownEnd
+      TextEdge.ABOVE -> layout?.getLineForOffset(at) == 0
+      TextEdge.BELOW -> layout?.let { it.getLineForOffset(at) >= it.getLineForOffset(shownEnd) } == true
+    }
+    if (!there || onTextEdge == null) return false
+    if (batching && !changing && !updating && !edits.pending && !isComposingText) {
+      if (!hasTextBeyond(edge)) return false
+      // The keyboard is in the middle of its commands: this one is done when it has finished.
+      edgesAfterBatch.addLast(edge)
+      return true
+    }
+    return settled && onTextEdge?.invoke(edge) == true
+  }
+
   private fun shortcut(keyCode: Int, event: KeyEvent): Boolean {
-    if (keyCode == KeyEvent.KEYCODE_DEL && event.hasNoModifiers() && eraseMarker()) return true
+    if (event.hasNoModifiers()) {
+      if (keyCode == KeyEvent.KEYCODE_DEL && eraseBefore()) return true
+      val edge = when (keyCode) {
+        KeyEvent.KEYCODE_FORWARD_DEL -> TextEdge.ERASE_AFTER
+        KeyEvent.KEYCODE_DPAD_UP -> TextEdge.ABOVE
+        KeyEvent.KEYCODE_DPAD_DOWN -> TextEdge.BELOW
+        KeyEvent.KEYCODE_DPAD_LEFT -> TextEdge.BEFORE
+        KeyEvent.KEYCODE_DPAD_RIGHT -> TextEdge.AFTER
+        else -> null
+      }
+      if (edge != null && atEdge(edge)) return true
+    }
     if (keyCode == KeyEvent.KEYCODE_TAB && !event.isAltPressed && !event.isCtrlPressed &&
       !event.isMetaPressed && !isComposingText && formatting.paragraph.list != ParagraphList.NONE) {
       changeIndent(if (event.isShiftPressed) -1 else 1)
@@ -656,6 +739,11 @@ class NotebookTextView(context: Context) : EditText(context) {
   }
 
   private fun notifySelection() {
+    if (selectionStart == selectionEnd && selectionEnd == length() && shownEnd < length() && !goingOn()) {
+      // Under the last line of a page there is only the return which begins the next one: a finger put there means that line.
+      updating = true
+      try { setSelection(shownEnd) } finally { updating = false }
+    }
     val start = selectionStart
     val end = selectionEnd
     if (start !in 0..editor.page.value.length || end !in 0..editor.page.value.length) return

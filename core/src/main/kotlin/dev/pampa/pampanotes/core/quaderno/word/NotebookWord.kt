@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.word
 
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.text.TextLinks
+import dev.pampa.pampanotes.core.quaderno.text.withoutPageReturns
 import java.io.FilterOutputStream
 import java.io.OutputStream
 import java.io.Writer
@@ -60,12 +61,13 @@ object NotebookWord {
   ) = writePackage(note, output, render, renderTape, avoidSplits)
 
   private fun writePackage(
-    note: NotebookDocument,
+    original: NotebookDocument,
     output: OutputStream,
     render: (Int, Float, Float, OutputStream) -> Unit,
     renderTape: ((Int, Float, Float, OutputStream) -> Unit)?,
     avoidSplits: Boolean,
   ) {
+    val note = original.withoutPageReturns()
     val regions = pageRegions(note, separateTape = renderTape != null, avoidSplits = avoidSplits)
     val hyperlinks = linkedMapOf<String, String>()
     for (page in note.pages) {

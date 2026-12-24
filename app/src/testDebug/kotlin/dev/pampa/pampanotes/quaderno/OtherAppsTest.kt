@@ -324,6 +324,23 @@ class OtherAppsTest {
     assertEquals(listOf("", "Ancora"), model.session!!.state.value.document.pages.map { it.text.value })
   }
 
+  /** Also into a note which was closed: it takes as many pages as it needs, and one Undo takes them all away. */
+  @Test fun aLongTextGoesThroughItsPages() {
+    val full = NotePage(strokes = listOf(PenStroke(points = InkPoints.Builder().apply { add(200f, 1_500f, 0) }.build())))
+    store.save(NotebookDocument(info = NoteInfo(id = "piena", title = "piena"), pages = listOf(full), paginated = true))
+    store.save(NotebookDocument(info = NoteInfo(id = "altra", title = "altra")))
+    start(open = "altra")
+    val body = (1..120).joinToString("\n") { "riga $it" }
+    arrive(send(body))
+    choose("piena")
+    val pages = model.session!!.state.value.document.pages
+    assertTrue("${pages.size}", pages.size in 4..6)
+    assertEquals(body, pages.drop(1).joinToString("") { it.text.value })
+    assertEquals("where it begins", 1, model.session!!.state.value.index)
+    rule.runOnIdle { model.session!!.undo() }; ready()
+    assertEquals(1, model.session!!.state.value.document.pages.size)
+  }
+
   /** Shared, then back to the browser for another one, and only then a choice: the first used to disappear. */
   @Test fun twoSharesInARowGoTogether() {
     start(send("Primo") { putExtra(Intent.EXTRA_SUBJECT, "Capitolo") })

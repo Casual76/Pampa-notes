@@ -207,3 +207,11 @@ fun NotePage.withPageBookmark(bookmarked: Boolean, label: String? = null): NoteP
   else LinkedHashMap(attributes).apply { put(PageBookmark.ATTRIBUTE, PageBookmark.sanitizeLabel(label)) }
   return if (next == attributes) this else copy(attributes = next)
 }
+
+/** La pagina nuova ha passo righe, modello carta e tinta di quella da cui nasce; gli altri attributi restano a lei. */
+internal fun NotePage.sameRuling(source: NotePage): NotePage = withPaperSpacing(source.paperSpacing)
+  .withPaperTemplate(source.paperTemplate)
+  .withPaperTint(source.paperTint)
+  .let {
+    if (source.attributes[PaperSpacing.BASIS] == PaperSpacing.SHORT_SIDE) it.withShortSideRuling() else it
+  }

@@ -250,7 +250,7 @@ class PageTextEditor(initial: PageText = PageText()) {
 
   /** What a line has in front of its first word, for a backspace right there: the sign, then the bar, then the space. */
   fun hasMarkerBefore(offset: Int): Boolean = offset in 0..page.value.length && (offset == 0 || page.value[offset - 1] == '\n') &&
-    page.paragraphAt(offset)?.style?.let { it.list != ParagraphList.NONE || it.quote || it.indent > 0 } == true
+    page.paragraphAt(offset)?.takeUnless { it.continuation }?.style?.let { it.list != ParagraphList.NONE || it.quote || it.indent > 0 } == true
 
   /** Takes one of them away from the line which begins at [offset], wherever the cursor went in the meantime. */
   fun eraseMarker(offset: Int) {

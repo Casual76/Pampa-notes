@@ -2,6 +2,9 @@ package dev.pampa.pampanotes.core.quaderno.conversion
 
 import dev.pampa.pampanotes.core.quaderno.conversion.SamsungArea.*
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.continuesText
+import dev.pampa.pampanotes.core.quaderno.text.linkedAs
+import dev.pampa.pampanotes.core.quaderno.text.textJoint
 
 enum class SamsungArea { TITLE, PAPER, SIZE, TEXT, INK, IMAGES, PDF, AUDIO, PAGES, UNRESOLVED }
 
@@ -21,6 +24,8 @@ internal fun samsungChanges(
   base: NotebookDocument,
   local: NotebookDocument,
   incoming: NotebookDocument,
+  /** The pages of [local] on which there were words, before its text was put together. */
+  written: Set<String> = emptySet(),
   checkCancelled: () -> Unit = {},
 ): SamsungChanges {
   checkCancelled()
@@ -83,6 +88,7 @@ internal fun samsungChanges(
   }
   val sharedRemoval = mutableSetOf<SamsungArea>()
   val differentDestinations = mutableSetOf<SamsungArea>()
+  var underWords = false
   val pages = local.pages.map { edited ->
     checkCancelled()
     val mine = positions[edited.id]?.let { edited.unturned(base.pages[it]) } ?: edited
@@ -116,13 +122,21 @@ internal fun samsungChanges(
       }
       if (lost) sharedRemoval.add(area)
     }
+    if (edited.id in written && base.pages[index].pdf != incoming.pages[index].pdf) underWords = true
     if (sheet.source.isNotEmpty()) changedPages.add(index)
     changes.source.addAll(sheet.source)
     changes.local.addAll(sheet.local)
     changes.conflicts.addAll(sheet.conflicts)
     page
-  }
+  }.linkedAs(local.pages)
   checkCancelled()
+  // One text of the file is in pieces here, and the pages where they are have gone apart: nobody can say which piece has changed there.
+  val apart = local.pages.withIndex().any { (i, page) ->
+    page.text.value.isNotEmpty() && page.textJoint != null && (i == 0 || !page.continuesText(local.pages[i - 1]))
+  }
+  if (apart && TEXT in changes.source) changes.conflicts.add(TEXT)
+  // What was written here over a handout is about that one, and not about the one which has taken its place.
+  if (underWords && TEXT in changes.local) changes.conflicts.add(PDF)
   changes.conflicts.addAll(sharedRemoval.intersect(differentDestinations))
   if (changes.conflicts.isNotEmpty()) return result()
   val copy = incoming.copy(

@@ -1,0 +1,462 @@
+package dev.pampa.pampanotes.core.quaderno.text
+
+import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import java.nio.file.Files
+import kotlin.random.Random
+import org.junit.Assert.*
+import org.junit.Test
+
+/** D78 · A page of these has three lines of ten letters. */
+class TextFlowTest {
+  private val letters = 10
+  private val lines = 3
+  private fun end(page: NotePage, caret: Int?): Int? {
+    val text = page.text.value
+    fun shows(from: Int) = text.substring(from).isNotBlank() || page.text.figures.any { it.offset >= from } || page.text.tables.any { it.offset >= from } ||
+      page.text.paragraphs.any { it.start >= from && it.style.list != ParagraphList.NONE && !it.continuation }
+    var at = 0
+    var line = 0
+    while (true) {
+      // A table or a photo takes one line more.
+      val close = text.indexOf('\n', at).let { if (it < 0) text.length else it }
+      val stop = minOf(at + letters, close)
+      val tall = if (stop == close && close < text.length && page.text.blockAt(close)) 2 else 1
+      if (line + tall > (page.height / 100).toInt()) return at.takeIf { caret != null && caret >= at || shows(at) }
+      line += tall
+      if (stop == text.length) return null
+      at = if (stop == close) stop + 1 else stop
+      if (at == text.length && stop != close) return null
+    }
+  }
+
+  private fun page(id: String, text: String = "", strokes: List<PenStroke> = emptyList()) =
+    NotePage(id = id, height = lines * 100f, text = PageText(text), strokes = strokes)
+  private fun session(vararg pages: NotePage, info: NoteInfo = NoteInfo()) =
+    NotebookSession(NotebookDocument(info = info, pages = pages.toList(), paginated = true)) { note, _ -> note.copy(revision = note.revision + 1) }
+  /** As they are seen: the return which begins the next page has nothing under it. */
+  private val List<NotePage>.seen get() = mapIndexed { i, page ->
+    if (getOrNull(i + 1)?.continuesText(page) == true) page.text.value.removeSuffix("\n") else page.text.value
+  }
+  private val NotebookSession.texts get() = state.value.document.pages.seen
+  private fun NotebookSession.type(text: String, at: Int = state.value.page.text.value.length): FlowedText? {
+    val page = state.value.page
+    edit(page.copy(text = PageTextEditor(page.text).apply { replace(at, at, text) }.page))
+    return flowText(page.id, TextCaret(page.id, at + text.length, at + text.length), ::end)
+  }
+
+  @Test fun whatHasNoMoreRoomGoesOnTheNextPageWithTheOneWhoWrites() {
+    val session = session(page("a", "uno\ndue\ntre"), page("z", "altro"))
+    assertNull(session.type("!"))
+    session.endTypingGroup()
+    val flowed = session.type("\nq")!!
+    assertEquals(listOf("uno\ndue\ntre!", "q", "altro"), session.texts)
+    assertEquals(1, session.state.value.index)
+    assertEquals(TextCaret(flowed.pages[1].id, 1, 1), flowed.caret)
+    // One Undo gives back the page as it was before the line was written, in the place where it was.
+    session.undo()
+    assertEquals(listOf("uno\ndue\ntre!", "altro"), session.texts)
+    assertEquals(0, session.state.value.index)
+    session.redo()
+    assertEquals(listOf("uno\ndue\ntre!", "q", "altro"), session.texts)
+  }
+
+  @Test fun aReturnAtTheBottomBeginsTheNextPage() {
+    val session = session(page("a", "uno\ndue\ntre"))
+    val flowed = session.type("\n")!!
+    assertEquals(listOf("uno\ndue\ntre", ""), session.texts)
+    assertEquals(0, flowed.caret?.start)
+    assertNull(session.type("q"))
+    assertEquals(listOf("uno\ndue\ntre", "q"), session.texts)
+    // Nothing was written on it, and who writes has gone back up: the page goes away.
+    val other = session(page("a", "uno\ndue\ntre"))
+    other.type("\n")
+    other.showPage(0)
+    other.flowText("a", TextCaret("a", 0, 0), ::end)
+    assertEquals(listOf("uno\ndue\ntre\n"), other.texts)
+  }
+
+  @Test fun writingInTheMiddlePushesTheLinesAndTakingAwayBringsThemBack() {
+    val session = session(page("a", "uno\ndue\ntre"))
+    session.type("\nquattro\ncinque\nsei\nsette")
+    assertEquals(listOf("uno\ndue\ntre", "quattro\ncinque\nsei", "sette"), session.texts)
+    session.showPage(0)
+    val flowed = session.type("X\n", 4)!!
+    assertEquals(listOf("uno\nX\ndue", "tre\nquattro\ncinque", "sei\nsette"), session.texts)
+    // Who writes stays where they are.
+    assertEquals(TextCaret("a", 6, 6), flowed.caret)
+    assertEquals(0, session.state.value.index)
+    val page = session.state.value.page
+    session.edit(page.copy(text = PageTextEditor(page.text).apply { replace(3, 9, "") }.page))
+    session.flowText("a", TextCaret("a", 3, 3), ::end)
+    assertEquals(listOf("uno\ntre\nquattro", "cinque\nsei\nsette"), session.texts)
+  }
+
+  @Test fun aWordCutInTwoIsOneWordAgain() {
+    val session = session(page("a", "uno\ndue"))
+    val flowed = session.type("\nabcdefghijklmnopqrstuvwxyz")!!
+    assertEquals(listOf("uno\ndue\nabcdefghij", "klmnopqrstuvwxyz"), session.texts)
+    assertEquals(16, flowed.caret?.end)
+    session.showPage(0)
+    val page = session.state.value.page
+    session.edit(page.copy(text = PageTextEditor(page.text).apply { replace(0, 8, "") }.page))
+    session.flowText("a", TextCaret("a", 0, 0), ::end)
+    assertEquals(listOf("abcdefghijklmnopqrstuvwxyz"), session.texts)
+  }
+
+  @Test fun backspaceAtTheTopJoinsTheTwoPages() {
+    val session = session(page("a", "uno\ndue\ntre"))
+    session.type("\nquattro")
+    val below = session.state.value.page.id
+    val flowed = session.eraseBetweenPages(below, forward = false, end = ::end)!!
+    assertEquals(listOf("uno\ndue\ntrequattro"), session.texts)
+    assertEquals(TextCaret("a", 11, 11), flowed.caret)
+    session.undo()
+    assertEquals(listOf("uno\ndue\ntre", "quattro"), session.texts)
+    // Inside a word it takes the letter away.
+    val word = session(page("a", "uno\ndue"))
+    word.type("\nabcdefghijkl")
+    assertEquals(listOf("uno\ndue\nabcdefghij", "kl"), word.texts)
+    val other = word.eraseBetweenPages(word.state.value.page.id, forward = false, end = ::end)!!
+    assertEquals(listOf("uno\ndue\nabcdefghik", "l"), word.texts)
+    assertEquals("the line has room for one more letter", TextCaret("a", 17, 17), other.caret)
+    // Delete, at the end of the page above, takes the letter which is below.
+    word.eraseBetweenPages("a", forward = true, end = ::end)
+    assertEquals(listOf("uno\ndue\nabcdefghik"), word.texts)
+    // Two pages which have nothing to do with each other stay as they are.
+    val apart = session(page("a", "uno"), page("b", "due"))
+    assertNull(apart.eraseBetweenPages("b", forward = false, end = ::end))
+  }
+
+  @Test fun aPageWithSomethingElseOnItStays() {
+    val ink = PenStroke(points = InkPoints.Builder(1).apply { add(1f, 1f, 0) }.build())
+    val session = session(page("a", "uno\ndue\ntre"))
+    session.type("\nquattro")
+    session.edit(session.state.value.page.copy(strokes = listOf(ink)))
+    session.showPage(0)
+    val page = session.state.value.page
+    session.edit(page.copy(text = PageText("uno\n")))
+    session.flowText("a", null, ::end)
+    assertEquals(listOf("uno\nquattro", ""), session.texts)
+    assertEquals(listOf(ink), session.state.value.document.pages[1].strokes)
+    // And takes the text again when there is some.
+    session.showPage(0)
+    session.type("\nx\ny")
+    assertEquals(listOf("uno\nquattro\nx", "y"), session.texts)
+  }
+
+  @Test fun anEmptyPageWhichWasThereIsUsedAndIsNotTakenAway() {
+    val ink = PenStroke(points = InkPoints.Builder(1).apply { add(1f, 1f, 0) }.build())
+    val session = session(page("a", "uno\ndue\ntre"), page("b"), page("c", strokes = listOf(ink)))
+    session.type("\n4\n5\n6\n7")
+    // The one with handwriting is somebody's: a new one goes before it.
+    assertEquals(listOf("uno\ndue\ntre", "4\n5\n6", "7", ""), session.texts)
+    assertEquals("b", session.state.value.document.pages[1].id)
+    assertEquals("c", session.state.value.document.pages[3].id)
+    session.showPage(0)
+    session.edit(session.state.value.page.copy(text = PageText("uno\n")))
+    session.flowText("a", null, ::end)
+    session.edit(session.state.value.page.copy(text = PageText()))
+    session.flowText("a", null, ::end)
+    assertEquals("who takes everything away takes the last return too", listOf("6\n7", "", ""), session.texts)
+    session.edit(session.state.value.page.copy(text = PageText("4")))
+    session.flowText("a", null, ::end)
+    assertEquals(listOf("4", "", ""), session.texts)
+    assertEquals("b", session.state.value.document.pages[1].id)
+  }
+
+  @Test fun theTextOfASamsungNoteGoesThroughItsPages() {
+    val ink = PenStroke(points = InkPoints.Builder(1).apply { add(1f, 1f, 0) }.build())
+    val text = (1..12).joinToString("\n") { "riga $it" }
+    val note = NotebookDocument(info = NoteInfo(conversion = ConversionNotice()), paginated = true,
+      pages = listOf(page("a", text), page("b", strokes = listOf(ink)), page("c")))
+    val flowed = note.withFlowingText({ it }) { end(it, null) }
+    flowed.validate()
+    assertEquals(listOf("riga 1\nriga 2\nriga 3", "riga 4\nriga 5\nriga 6", "riga 7\nriga 8\nriga 9", "riga 10\nriga 11\nriga 12"),
+      flowed.pages.seen)
+    assertEquals(listOf("a", "b", "c"), flowed.pages.take(3).map { it.id })
+    assertEquals(listOf(ink), flowed.pages[1].strokes)
+    // Laid out by another device or not, it is the same text.
+    assertEquals(note.pages.map { it.text }, flowed.pages.unflowed().map { it.text })
+    assertSame(flowed, flowed.withFlowingText({ it }) { end(it, null) })
+    // It is still one text after it has been closed and opened.
+    val library = Files.createTempDirectory("flusso").toFile()
+    NotebookStore(library).save(flowed)
+    val read = NotebookStore(library).load(flowed.info.id)
+    library.deleteRecursively()
+    assertEquals(flowed.pages, read.pages)
+    assertTrue(read.pages[3].continuesText(read.pages[2]))
+    assertFalse(read.pages[3].continuesText(read.pages[1]))
+  }
+
+  @Test fun aListKeepsItsNumbersAndAPhotoFollowsItsLine() {
+    val item = ParagraphStyle(list = ParagraphList.NUMBERED)
+    val photo = PageImage(id = "foto", asset = Asset("a".repeat(64), 100, "image/png"), left = 0f, top = 0f, width = 10f, height = 10f)
+    val pinned = photo.copy(id = "fissa")
+    val body = PageText("uno\ndue\ntre\nquattro\n\nsei", paragraphs = listOf(0, 4, 8, 12).map { ParagraphSpan(it, item) },
+      figures = listOf(TextFigure(20, 40, "foto")))
+    val first = page("a").copy(text = body, images = listOf(photo, pinned))
+    val session = session(first)
+    val flowed = session.flowText(null as String?, null, ::end)!!
+    assertEquals(listOf("uno\ndue\ntre", "quattro\n", "sei"), session.texts)
+    assertEquals(4, flowed.pages[1].text.paragraphsForLayout().single().number)
+    assertEquals(listOf("fissa"), flowed.pages[0].images.map { it.id })
+    assertEquals(listOf("foto"), flowed.pages[1].images.map { it.id })
+    // One more item above, and the ones below count again.
+    session.showPage(0)
+    session.type("zero\n", 0)
+    val pages = session.state.value.document.pages
+    assertEquals(listOf("zero\nuno\ndue", "tre\nquattro", "\nsei"), pages.seen)
+    assertEquals(listOf(null, null, "foto"), pages.map { it.text.figures.singleOrNull()?.imageId })
+    assertEquals(listOf(4, 5), pages[1].text.paragraphsForLayout().map { it.number })
+  }
+
+  @Test fun whoWritesTheSecondHalfOfAParagraphDecidesHowItIs() {
+    val session = session(page("a", "uno\ndue"))
+    session.type("\nabcdefghijkl")
+    val centre = ParagraphStyle(alignment = ParagraphAlignment.CENTER)
+    val below = session.state.value.page
+    session.edit(below.copy(text = below.text.formatParagraphs(0, 0) { centre }))
+    session.flowText(below.id, TextCaret(below.id, 0, 0), ::end)
+    assertEquals(listOf(ParagraphSpan(8, centre)), session.state.value.document.pages[0].text.paragraphs)
+    assertEquals(listOf(ParagraphSpan(0, centre)), session.state.value.document.pages[1].text.paragraphs)
+    session.showPage(0)
+    val above = session.state.value.page
+    session.edit(above.copy(text = above.text.formatParagraphs(8, 8) { ParagraphStyle() }))
+    session.flowText("a", TextCaret("a", 8, 8), ::end)
+    assertEquals(emptyList<ParagraphSpan>(), session.state.value.document.pages[1].text.paragraphs)
+  }
+
+  @Test fun aLineTallerThanThePageStaysAndTheOthersGoOn() {
+    val low = page("a", "uno\ndue").copy(height = 50f)
+    val session = session(low)
+    session.flowText(null as String?, null, ::end)
+    assertEquals(listOf("uno", "due"), session.texts)
+    assertNull(session.flowText(null as String?, null, ::end))
+  }
+
+  /** Whatever is cut, put back together is what it was. */
+  @Test fun cuttingAndJoiningLosesNothing() {
+    val random = Random(78)
+    val styles = listOf(ParagraphStyle(), ParagraphStyle(list = ParagraphList.BULLET), ParagraphStyle(list = ParagraphList.NUMBERED),
+      ParagraphStyle(list = ParagraphList.CHECKLIST, checked = true), ParagraphStyle(quote = true, indent = 1),
+      ParagraphStyle(list = ParagraphList.NUMBERED, indent = 1))
+    repeat(4_000) {
+      val value = buildString { repeat(random.nextInt(1, 60)) { append(if (random.nextInt(5) == 0) '\n' else 'a' + random.nextInt(4)) } }
+      val starts = listOf(0) + value.indices.filter { value[it] == '\n' }.map { it + 1 }
+      val paragraphs = starts.filter { random.nextInt(3) > 0 }.map { ParagraphSpan(it, styles.random(random)) }
+      val blocks = value.indices.filter { value[it] == '\n' && random.nextInt(4) == 0 }
+      fun range() = random.nextInt(value.length).let { from -> from to random.nextInt(from, value.length) + 1 }
+      val spans = listOf(range()).map { TextSpan(it.first, it.second, TextStyle(bold = true)) }
+      // Some of them about the same minute, one inside the other.
+      val anchors = List(random.nextInt(4)) { range() }.map { TextAnchor(it.first, it.second, AudioAnchor("p", random.nextLong(2))) }.sortedBy { it.start }
+      val text = PageText(value, spans, anchors, paragraphs, blocks.map { TextFigure(it, 5) })
+      val at = random.nextInt(1, value.length + 1)
+      val cut = text.cutAt(at)
+      assertEquals(value.length, cut.head.value.length + cut.tail.value.length)
+      val back = cut.head.joined(cut.tail)
+      assertEquals("at $at", text.copy(anchors = emptyList()), back.copy(anchors = emptyList()))
+      fun PageText.minutes() = value.indices.map { i -> anchors.filter { i in it.start until it.end }.map { it.audio.startMs }.sorted() }
+      assertEquals("at $at of $text", text.minutes(), back.minutes())
+    }
+  }
+
+  @Test fun theReturnBetweenTwoPagesKeepsItsLookAndItsMinute() {
+    val bold = TextStyle(bold = true)
+    val text = PageText("a\nb\nc\nd", listOf(TextSpan(5, 6, bold)), listOf(TextAnchor(5, 6, AudioAnchor("p", 5))))
+    val session = session(page("a").copy(text = text))
+    session.flowText(null as String?, null, ::end)
+    assertEquals(listOf("a\nb\nc", "d"), session.texts)
+    assertEquals(text, session.state.value.document.pages.unflowed().single().text)
+  }
+
+  @Test fun theLookOfAParagraphIsTheSameOnAllItsPages() {
+    val session = session(page("a", "a".repeat(30) + "b".repeat(30) + "c".repeat(5) + "\nfine"))
+    session.flowText(null as String?, null, ::end)
+    val pages = session.state.value.document.pages
+    assertEquals(listOf("a".repeat(30), "b".repeat(30), "ccccc\nfine"), session.texts)
+    val centre = ParagraphStyle(alignment = ParagraphAlignment.CENTER)
+    session.showPage(2)
+    session.edit(pages[2].copy(text = pages[2].text.formatParagraphs(0, 0) { centre }))
+    session.flowText(pages[2].id, null, ::end)
+    assertEquals(List(3) { listOf(ParagraphSpan(0, centre)) }, session.state.value.document.pages.map { it.text.paragraphs })
+    assertEquals(listOf(ParagraphSpan(0, centre)), session.state.value.document.pages.unflowed().single().text.paragraphs)
+    session.undo()
+    assertEquals(pages, session.state.value.document.pages)
+  }
+
+  /** What cannot be saved, or could not be found again, does not happen. */
+  @Test fun aNoteWhichWouldBeTooLongStaysAsItIs() {
+    val body = List(600) { "a" }.joinToString("\n")
+    val parts = listOf(Recording("voce", parts = listOf(RecordingPart("p", Asset("a".repeat(64), 10, "audio/wav"), 5_000))))
+    val anchors = List(2_000) { TextAnchor(0, body.length, AudioAnchor("p", it.toLong())) }
+    val note = NotebookDocument(paginated = true, recordings = parts, pages = listOf(page("a").copy(text = PageText(body, anchors = anchors))))
+    note.validate()
+    val session = NotebookSession(note) { saved, _ -> saved }
+    assertNull(session.flowText(null as String?, null, ::end))
+    assertSame(note, note.withFlowingText({ it }) { end(it, null) })
+    // A page which has no place for the link is not used for the rest of the text.
+    val full = page("b").copy(attributes = (1..32).associate { "x$it" to "1" })
+    val other = session(page("a", "uno\ndue\ntre"), full)
+    other.type("\nquattro")
+    assertEquals(listOf("uno\ndue\ntre", "quattro", ""), other.texts)
+    assertEquals(full, other.state.value.document.pages[2])
+    // Nor one with a link of a later version, which stays as it was written, also in a copy.
+    val later = page("b").copy(attributes = mapOf("text.flow" to "v3 pausa a"))
+    val third = session(page("a", "uno\ndue\ntre"), later)
+    third.type("\nquattro")
+    assertEquals(listOf("uno\ndue\ntre", "quattro", ""), third.texts)
+    assertEquals(later, third.state.value.document.pages[2])
+    assertEquals(later.attributes, listOf(later).linkedAs(listOf(later)).single().attributes)
+    // Nor a narrower one, where a photo of the text could have no room.
+    val narrow = page("b").copy(width = 764f)
+    val fourth = session(page("a", "uno\ndue\ntre"), narrow)
+    fourth.type("\nquattro")
+    assertEquals(narrow, fourth.state.value.document.pages[2])
+  }
+
+  /** What was still to be moved when something else was written is a step of its own, and does not go into that one. */
+  @Test fun theLinesOfAnEarlierChangeAreNotPutIntoTheNextOne() {
+    val session = session(page("a", "a\nb\nc"))
+    session.type("\nd")
+    session.endTypingGroup()
+    val first = session.state.value.document.pages[0]
+    session.edit(session.state.value.page.copy(text = PageText("d")))
+    session.showPage(0)
+    session.edit(first.copy(text = PageText("a\nc\n")))
+    session.showPage(1)
+    session.edit(session.state.value.page.copy(text = PageText("dx")))
+    session.flowText("a", null, ::end)
+    assertEquals(listOf("a\nc\ndx"), session.texts)
+    session.undo()
+    assertEquals(listOf("a\nc", "dx"), session.texts)
+    session.undo()
+    assertEquals(listOf("a\nc", "d"), session.texts)
+  }
+
+  /** A command which has changed many pages is followed on all of them. */
+  @Test fun allThePagesOfAChangeAreLaidOut() {
+    val session = session(page("a", "a\nb\nx"), page("b", "a\nb\nx"))
+    val pages = session.state.value.document.pages
+    val hits = pages.mapIndexed { i, page -> dev.pampa.pampanotes.core.quaderno.editing.TextMatch(page.id, i, 4, 5, page.text) }
+    kotlinx.coroutines.runBlocking { session.replaceTypedResult(hits, "m".repeat(15)) }
+    session.flowText("a", null, ::end)
+    assertEquals(listOf("a\nb\n" + "m".repeat(10), "mmmmm", "a\nb\n" + "m".repeat(10), "mmmmm"), session.texts)
+    session.undo()
+    assertEquals(pages, session.state.value.document.pages)
+  }
+
+  @Test fun aHundredTablesAreNotTooManyForOneTextOnItsPages() {
+    val pages = (0..100).map { i ->
+      page("p$i").copy(text = PageText("Totale\n", tables = listOf(TextTable(id = "t$i", offset = 6, rows = listOf(listOf("1"))))))
+    }.let { all -> all.mapIndexed { i, page -> if (i == 0) page else page.withTextJoint(TextJoint("p${i - 1}", own = false))!! } }
+    val whole = pages.unflowed()
+    assertEquals(101, whole.sumOf { it.text.tables.size })
+    assertEquals(100, whole[0].text.tables.size)
+    assertTrue(dev.pampa.pampanotes.core.quaderno.output.NotebookMarkdown.render(NotebookDocument(paginated = true, pages = pages)).isNotEmpty())
+  }
+
+  /** Two pages which were not one after the other are not one text in the copy either. */
+  @Test fun aCopyDoesNotJoinWhatWasApart() {
+    val pages = listOf(page("a", "Alfa"), page("x"), page("b", "Beta").withTextJoint(TextJoint("a", own = true))!!)
+    val copy = pages.filter { it.id != "x" }.let { chosen -> chosen.map { it.copy(id = "n" + it.id) }.linkedAs(chosen, among = pages) }
+    assertFalse(copy[1].continuesText(copy[0]))
+    val near = listOf(pages[0], pages[2])
+    assertTrue(near.map { it.copy(id = "n" + it.id) }.linkedAs(near)[1].continuesText(near[0].copy(id = "na")))
+  }
+
+  /** In Word each page has its lines, and none more which could make another page by itself. */
+  @Test fun aWordDocumentHasNoLineForTheReturnBetweenTwoPages() {
+    val pages = listOf(page("a", "uno\ndue\n"), page("b", "tre").withTextJoint(TextJoint("a", own = true))!!)
+    fun paragraphs(note: NotebookDocument): Int {
+      val out = java.io.ByteArrayOutputStream()
+      dev.pampa.pampanotes.core.quaderno.word.NotebookWord.write(note, out) { _, _, _, _ -> }
+      val zip = java.util.zip.ZipInputStream(out.toByteArray().inputStream())
+      while (true) if (checkNotNull(zip.nextEntry).name == "word/document.xml") break
+      return Regex("<w:p>").findAll(zip.readBytes().decodeToString()).count()
+    }
+    assertEquals(3, paragraphs(NotebookDocument(paginated = true, pages = pages)))
+    // An item which is still empty keeps its box.
+    val box = ParagraphStyle(list = ParagraphList.CHECKLIST)
+    val list = pages[0].copy(text = PageText("uno\n\n", paragraphs = listOf(ParagraphSpan(4, box))))
+    assertEquals(listOf(ParagraphSpan(4, box)), NotebookDocument(paginated = true, pages = listOf(list, pages[1])).withoutPageReturns().pages[0].text.paragraphs)
+    // On its own, the empty line at the end of a page is somebody's.
+    assertEquals(4, paragraphs(NotebookDocument(paginated = true, pages = listOf(pages[0], page("b", "tre")))))
+  }
+
+  /** Taking away the end of an item does not change the item. What was asked for its line, instead, is for all of it. */
+  @Test fun theWordsWhichGoAwayDoNotTakeTheSignOfTheLineWithThem() {
+    val item = ParagraphStyle(list = ParagraphList.NUMBERED)
+    val text = "uno\ndue\nabcdefghijkl\nfine"
+    val session = session(page("a").copy(text = PageText(text, paragraphs = listOf(ParagraphSpan(8, item)))))
+    session.flowText(null as String?, null, ::end)
+    assertEquals(listOf("uno\ndue\nabcdefghij", "kl\nfine"), session.texts)
+    session.showPage(1)
+    val below = session.state.value.page
+    session.edit(below.copy(text = PageTextEditor(below.text).apply { replace(0, 3, "") }.page))
+    session.flowText(below.id, TextCaret(below.id, 0, 0), ::end)
+    assertEquals(item, session.state.value.document.pages[0].text.paragraphs.last().style)
+  }
+
+  /** Up to the cut is above, and from the cut on is below. */
+  @Test fun whatWasChosenUpToTheCutStaysChosen() {
+    val session = session(page("a", "a".repeat(35)))
+    val flowed = session.flowText(null as String?, TextCaret("a", 30, 25), ::end)!!
+    assertEquals(TextCaret("a", 30, 25), flowed.caret)
+    val other = session(page("a", "a".repeat(35)))
+    assertEquals(0, other.flowText(null as String?, TextCaret("a", 30, 30), ::end)!!.caret!!.start)
+    val across = session(page("a", "a".repeat(35))).flowText(null as String?, TextCaret("a", 20, 33), ::end)!!.caret!!
+    assertEquals(across.start, across.end)
+  }
+
+  /** Turned on its side a page has other lines, and its text goes on after it. */
+  @Test fun aPageWithAnotherWidthIsLaidOutByItself() {
+    val session = session(page("a", "1\n2\n3\n4\n5\n6"))
+    session.flowText(null as String?, null, ::end)
+    val low = session.state.value.document.pages[1].let { it.copy(width = 1528f, height = 200f) }
+    session.showPage(1)
+    session.edit(low)
+    session.flowText(low.id, null, ::end)
+    assertEquals(listOf("1\n2\n3", "4\n5", "6"), session.texts)
+    val printed = NotebookDocument(paginated = true, pages = listOf(session.state.value.document.pages[0], low)).withFlowingText({ it }) { end(it, null) }
+    assertEquals(listOf("1\n2\n3", "4\n5", "6"), printed.pages.seen)
+    // A lower page is not used for a text whose photos could have no room there.
+    val square = page("b").copy(height = 200f)
+    val other = session(page("a", "uno\ndue\ntre"), square)
+    other.type("\nquattro")
+    assertEquals(square, other.state.value.document.pages[2])
+  }
+
+  /** From another app, a page can be born with more words than it has room for. */
+  @Test fun aPageBornWithItsWordsIsLaidOut() {
+    val session = session(page("a", "uno"))
+    session.insertPage { it.copy(id = "nuova", text = PageText("1\n2\n3\n4")) }
+    session.flowText("nuova", null, ::end)
+    assertEquals(listOf("uno", "1\n2\n3", "4"), session.texts)
+    session.undo()
+    assertEquals(listOf("uno"), session.texts)
+    assertEquals(1, NotebookDocument(paginated = true, pages = listOf(page("a"), page("n").withTextJoint(TextJoint("a", own = true))!!, page("b"))).run { placeOfOriginal(0) + placeOfOriginal(1) - 1 })
+  }
+
+  /** A photo which had room on a high page does not go back, or on, to a lower one where it has not. */
+  @Test fun aPhotoIsNotPutWhereItIsTallerThanThePage() {
+    // The line of the photo takes two lines, and on the low page there is one.
+    val low = page("a", "").copy(height = 100f)
+    val photo = PageImage(id = "foto", asset = Asset("a".repeat(64), 100, "image/png"), left = 0f, top = 0f, width = 10f, height = 10f)
+    val high = page("b").copy(text = PageText("Foto\nsotto", figures = listOf(TextFigure(4, 40, "foto"))), images = listOf(photo))
+      .withTextJoint(TextJoint("a", own = false))!!
+    val session = session(low, high)
+    session.edit(low.copy(text = PageText("x")))
+    session.edit(low.copy(text = PageText()))
+    session.flowText("a", null, ::end)
+    assertEquals(listOf("", "Foto\nsotto"), session.texts)
+    assertEquals(listOf("foto"), session.state.value.document.pages[1].images.map { it.id })
+    val note = NotebookDocument(paginated = true, pages = listOf(
+      page("a").copy(text = PageText("1\n2\n3\nFoto\nsotto", figures = listOf(TextFigure(10, 40, "foto"))), images = listOf(photo)),
+      page("c").copy(height = 100f).withTextJoint(TextJoint("a", own = false))!!))
+    val laid = note.withFlowingText({ it }) { end(it, null) }
+    assertEquals(listOf("1\n2\n3", "Foto\nsotto", ""), laid.pages.seen)
+    assertEquals(listOf(emptyList(), listOf("foto"), emptyList()), laid.pages.map { page -> page.images.map { it.id } })
+  }
+}

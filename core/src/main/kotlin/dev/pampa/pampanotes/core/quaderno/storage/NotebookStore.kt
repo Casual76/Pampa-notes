@@ -1480,7 +1480,7 @@ class NotebookStore internal constructor(
           check(from.info.trashedAt == null && card.trashedAt == null)
           if (to?.draft != null) throw RecordingToRecover(card)
           if (!allowed(from.info) || !allowed(card) || from.info.locked && !card.locked) throw SecurityException("Note not available")
-          val pages = from.pages.filter { it.id in pageIds }.map { it.duplicated() }
+          val pages = from.pages.filter { it.id in pageIds }.duplicated(among = from.pages)
           require(pages.size == pageIds.size) { "A page is not there any more" }
           if ((to?.pages?.size ?: 0) + pages.size > NotebookDocument.MAX_PAGES) throw TooManyPages()
           val present = to?.let { note -> note.assets().mapTo(hashSetOf()) { it.sha256 } - note.missingMedia }.orEmpty()
@@ -1540,7 +1540,7 @@ class NotebookStore internal constructor(
           require(words <= NotebookArchive.MAX_METADATA) { "Notebook metadata limit" }
           for (asset in from.pages.media()) extractMedia(zip, from, asset, scratch, extracted, waiting)
           for (asset in from.assets()) if (asset.sha256 !in from.missingMedia) kept.putIfAbsent(asset.sha256, id to asset)
-          from.pages.mapTo(pages) { it.duplicated() }
+          pages += from.pages.duplicated()
         }
         for (sha in waiting - extracted.keys) kept[sha]?.let { (id, asset) ->
           val copy = File(scratch, "$sha.bin")

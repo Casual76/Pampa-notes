@@ -57,6 +57,7 @@ import dev.pampa.pampanotes.core.quaderno.search.SearchSource
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextAttribute
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
+import dev.pampa.pampanotes.core.quaderno.text.placeOfOriginal
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.quaderno.noteTextCopy
 import dev.pampa.pampanotes.quaderno.InkClipboard
@@ -519,6 +520,7 @@ internal fun NotebookEditor(
     // D40: un pannello, un menu o una pagina stanno per comparire sopra il foglio.
     canvas?.settleInk()
     canvas?.editor?.finishEditing()
+    canvas?.flowText(now = false)
     wheel = null
     eyedropperActive = false
     canvas?.clearSelection()
@@ -1097,10 +1099,19 @@ internal fun NotebookEditor(
       if (at == 0 && page.height >= pageSize(PageFormat.A4, PageOrientation.PORTRAIT, shortSide = page.width).height) {
         Text(stringResource(R.string.qn_figure_too_tall), style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = FluidScreenDefaults.HorizontalPadding))
-      } else FluidButton(stringResource(R.string.qn_continue_page), {
+      } else FluidButton(stringResource(if (at == 0) R.string.qn_continue_page else R.string.qlottoch_flow), {
         finish()
-        canvas?.measuredOverflow()?.let { split ->
-          canvas.continueWriting(session, reading, page.id, split)
+        canvas?.let { sheet ->
+          when (val split = sheet.measuredOverflow()) {
+            null -> Unit
+            // A line which is taller than this page can have room on a taller one.
+            0 -> sheet.continueWriting(session, reading, page.id, split)
+            // Refused, it would make a note which cannot be saved any more.
+            else -> {
+              val refused = { onNotice(R.string.qlottoch_no_room) }
+              if (!sheet.flowText(session, reading, setOf(sheet.page.id), scope, refused)) refused()
+            }
+          }
         }
       }, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
@@ -1241,6 +1252,8 @@ internal fun NotebookEditor(
                 sheet.recordedSince = { session.recordedSince(it) }
                 sheet.onPasteHere = { at, screen -> pasteOffer = Triple(session.state.value.page.id, at, screen) }
                 sheet.onActivePage = { target -> sheet.selectPage(session, reading, target) }
+                sheet.onFlowText = { written, now -> sheet.flowText(session, reading, written, scope.takeUnless { now }) }
+                sheet.onEraseBetweenPages = { forward -> sheet.eraseBetweenPages(session, reading, forward) }
                 sheet.onReadingView = { pageId, zoom, x, y ->
                   reading.view(info.id, pageId).also {
                     it[0] = zoom
@@ -1341,6 +1354,7 @@ internal fun NotebookEditor(
                   horizontalPaging = pageScrollMode == PageScrollMode.HORIZONTAL,
                   fromLibrary = visit != null,
                 )
+                sheet.followText(latest.steps)
                 // While a stroke is being saved it can wait. When a save has failed, what the file already has is still there.
                 val allowMediaLoad = latest.save == SaveState.SAVED || latest.save == SaveState.FAILED
                 val mediaBecameAllowed = allowMediaLoad && !lastAllowMediaLoad[0]
@@ -1981,8 +1995,10 @@ internal fun NotebookEditor(
         finish()
         focus.clearFocus()
         follow = false
-        session.showPage(idx)
-        canvas?.scrollToPage(idx)
+        // Of the file it comes from: other pages can have been born for its text.
+        val place = session.state.value.document.placeOfOriginal(idx)
+        session.showPage(place)
+        canvas?.scrollToPage(place)
       },
       onRetryConversion = onRetrySamsungConversion,
       onAttachImage = ::addPhoto,
@@ -2049,17 +2065,20 @@ internal fun NotebookEditor(
       }
     },
   )
-  val activeTableEdit = editingTable?.let { (pid, tid) ->
-    val targetPage = note.pages.firstOrNull { it.id == pid } ?: return@let null
-    val targetTable = targetPage.text.tables.firstOrNull { it.id == tid } ?: return@let null
-    targetPage to targetTable
+  // With its line a table can go to another page, also while it is open.
+  val activeTableEdit = editingTable?.let { (_, tid) ->
+    note.pages.firstNotNullOfOrNull { page -> page.text.tables.firstOrNull { it.id == tid }?.let { page to it } }
   }
   // M5 / MEDIUM-5 · Pulisce `editingTable` e la bozza tabella in memoria se sparisce (Undo/conflitto) o in sola lettura.
   LaunchedEffect(activeTableEdit, readingOnly) {
     val ids = editingTable ?: return@LaunchedEffect
-    val kept = session.state.value.document.pages.any { p -> p.id == ids.first && p.text.tables.any { it.id == ids.second } }
+    val place = session.state.value.document.pages.firstOrNull { p -> p.text.tables.any { it.id == ids.second } }?.id
+    val kept = place != null
     // A table which was created a moment ago can reach the session before this composition.
-    if (kept && !readingOnly) return@LaunchedEffect
+    if (kept && !readingOnly) {
+      if (place != ids.first) editingTable = place!! to ids.second
+      return@LaunchedEffect
+    }
     if (!kept) onNotice(R.string.qlottobk_table_gone)
     editingTable = null
     editorDrafts?.clearTable()
@@ -2072,7 +2091,7 @@ internal fun NotebookEditor(
     onDelete = {
       val ids = editingTable
       if (ids != null) {
-        val livePage = session.state.value.document.pages.firstOrNull { it.id == ids.first }
+        val livePage = session.state.value.document.pages.firstOrNull { p -> p.text.tables.any { it.id == ids.second } }
         if (livePage != null) {
           val textEditor = PageTextEditor(livePage.text)
           if (textEditor.deleteTable(ids.second)) {

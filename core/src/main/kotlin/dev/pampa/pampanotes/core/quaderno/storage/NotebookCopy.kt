@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.storage
 
 import dev.pampa.pampanotes.core.quaderno.model.*
 import java.text.Normalizer
+import dev.pampa.pampanotes.core.quaderno.text.linkedAs
 
 internal fun NotebookDocument.duplicateContent(
   title: String, now: Long = System.currentTimeMillis(), id: () -> String = ::newId,
@@ -38,7 +39,7 @@ internal fun NotebookDocument.duplicateContent(
       images = page.images.map { it.copy(id = photos.getValue(it.id)) },
     )
   }
-  return copy(info = newInfo, revision = 0, pages = sheets, recordings = sessions)
+  return copy(info = newInfo, revision = 0, pages = sheets.linkedAs(pages), recordings = sessions)
 }
 
 /** Whether [other] holds the same pages and recordings, as a copy of this one does: every id in it is new. */

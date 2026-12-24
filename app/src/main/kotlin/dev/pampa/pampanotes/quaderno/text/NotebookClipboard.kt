@@ -41,19 +41,71 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     return PageConnection(input).also { active[it] = Unit }
   }
 
+  /**
+   * The same text, on another page: the keys which are on their way are still for it, where the caret is now. A place which
+   * the keyboard counted on the page of before is not one here, until it asks again.
+   */
+  fun movePageInput() {
+    active.keys.toTypedArray().forEach { it.moved = true }
+  }
+
   // A stale IME may keep issuing edits and queries after the same EditText moves to another page.
   private inner class PageConnection(input: InputConnection) : InputConnectionWrapper(input, true) {
+    var moved = false
+    /** It has asked for a place of the page before, to change what is there: what it writes in that place is not for this page. */
+    private var lost = false
+
+    private fun outOfPlace(): Boolean {
+      if (!moved) return false
+      if (!lost) {
+        lost = true
+        // It is told again what there is to see, and is given a connection which knows it.
+        view.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.restartInput(view)
+      }
+      return true
+    }
+
+    override fun setSelection(start: Int, end: Int): Boolean = !outOfPlace() && super.setSelection(start, end)
+
+    override fun setComposingRegion(start: Int, end: Int): Boolean = !outOfPlace() && super.setComposingRegion(start, end)
+
+    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+      // The correction ends here. The next letters are written where the caret is, as always.
+      if (lost) { lost = false; return false }
+      return super.commitText(text, newCursorPosition)
+    }
+
+    override fun finishComposingText(): Boolean {
+      lost = false
+      return super.finishComposingText()
+    }
+
+    override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = !lost && super.setComposingText(text, newCursorPosition)
+
+    @androidx.annotation.RequiresApi(33)
+    override fun setComposingRegion(start: Int, end: Int, textAttribute: android.view.inputmethod.TextAttribute?): Boolean =
+      !outOfPlace() && super.setComposingRegion(start, end, textAttribute)
+
+    @androidx.annotation.RequiresApi(34)
+    override fun replaceText(
+      start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: android.view.inputmethod.TextAttribute?,
+    ): Boolean = !outOfPlace() && super.replaceText(start, end, text, newCursorPosition, textAttribute)
+
     override fun closeConnection() {
       if (active.remove(this) == null) return
       try { super.closeConnection() } finally { setTarget(retired) }
     }
 
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean =
-      this in active && beforeLength == 1 && afterLength == 0 && view.eraseMarker() || super.deleteSurroundingText(beforeLength, afterLength)
+      !lost && (this in active && erases(beforeLength, afterLength) || super.deleteSurroundingText(beforeLength, afterLength))
+
+    /** One letter, where the text of the page ends: the next one is on another page. */
+    private fun erases(before: Int, after: Int) =
+      if (before == 1 && after == 0) view.eraseBefore() else before == 0 && after == 1 && view.eraseAfter()
 
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
-      this in active && beforeLength == 1 && afterLength == 0 && view.eraseMarker() ||
-        super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+      !lost && (this in active && erases(beforeLength, afterLength) ||
+        super.deleteSurroundingTextInCodePoints(beforeLength, afterLength))
 
     override fun commitContent(content: InputContentInfo, flags: Int, opts: Bundle?): Boolean {
       if (this !in active || !view.isEnabled || view.onIncomingPhoto == null) return false

@@ -3,6 +3,8 @@ package dev.pampa.pampanotes.core.quaderno.conversion
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.samsung.SamsungFixture
 import dev.pampa.pampanotes.core.quaderno.storage.*
+import dev.pampa.pampanotes.core.quaderno.text.continuesText
+import dev.pampa.pampanotes.core.quaderno.text.withFlowingText
 import dev.pampa.pampanotes.core.quaderno.transcription.*
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -113,6 +115,53 @@ class SamsungUpdateTest {
     assertEquals("", merged.pages[0].text.value)
     assertEquals("B", merged.pages[1].text.value)
     assertEquals(2, store.list().size)
+  }
+
+  /** Lotto CH · Laid out on its pages, and on another one born for it, the typed text is still the one of the file. */
+  @Test fun aTextWhichGoesThroughThePagesIsNotAChangeMadeHere() {
+    val keys = listOf(pageKey, another)
+    // Two lines for each page.
+    fun NotebookDocument.laidOut() = withFlowingText({ it }) { page ->
+      page.text.value.indexOf('\n').let { first -> if (first < 0) -1 else page.text.value.indexOf('\n', first + 1) }.takeIf { it in 0 until page.text.value.lastIndex }?.plus(1)
+    }
+    val first = archive("a\nb\nc\nd\ne", keys = keys)
+    val old = store.import(first)
+    val local = store.save(old.laidOut())
+    assertEquals(listOf("a\nb\n", "c\nd\n", "e"), local.pages.map { it.text.value })
+    store.save(local.copy(pages = local.pages.mapIndexed { i, page -> if (i == 1) page.copy(strokes = listOf(ink)) else page }))
+    val review = requireNotNull(target.compare(archive("a\nb\nc\nd\ne\nf\ng", keys = keys), layout = { it.laidOut() }) { true })
+    assertEquals(setOf(SamsungArea.TEXT), review.changes.source)
+    assertEquals(setOf(SamsungArea.INK), review.changes.local)
+    val merged = review.commit { true }
+    assertEquals(listOf("a\nb\n", "c\nd\n", "e\nf\n", "g"), merged.pages.map { it.text.value })
+    assertEquals(listOf(0, 1, 0, 0), merged.pages.map { it.strokes.size })
+    assertTrue((1..3).all { merged.pages[it].continuesText(merged.pages[it - 1]) })
+    // A note which is duplicated keeps its text joined too.
+    val copy = merged.duplicateContent("copia")
+    assertTrue((1..3).all { copy.pages[it].continuesText(copy.pages[it - 1]) })
+    assertTrue(copy.hasTheContentOf(merged))
+  }
+
+  /** The pages were put in another order here: which of the pieces has changed over there cannot be said. */
+  @Test fun aTextWhosePagesWentApartIsNotCombined() {
+    val keys = listOf(pageKey, another)
+    fun NotebookDocument.laidOut() = withFlowingText({ it }) { page ->
+      page.text.value.indexOf('\n').let { first -> if (first < 0) -1 else page.text.value.indexOf('\n', first + 1) }.takeIf { it in 0 until page.text.value.lastIndex }?.plus(1)
+    }
+    val local = store.save(store.import(archive("a\nb\nc\nd", keys = keys)).laidOut())
+    assertEquals(2, local.pages.count { it.text.value.isNotEmpty() })
+    store.save(local.copy(pages = local.pages.reversed()))
+    val review = requireNotNull(target.compare(archive("a\nb\n", keys = keys), layout = { it.laidOut() }) { true })
+    assertFalse(review.canCombine)
+    assertTrue(SamsungArea.TEXT in review.changes.conflicts)
+    // With the same words there is nothing to choose, and the copy still knows that they are one text.
+    val retitled = requireNotNull(target.compare(archive("a\nb\nc\nd", keys = keys, title = "Altro")) { true })
+    assertTrue(retitled.canCombine)
+    val copy = retitled.commit { true }
+    assertTrue(root.resolve(local.info.id + ".pn").delete())
+    val again = requireNotNull(target.compare(archive("a\nb\n", keys = keys, title = "Altro"), layout = { it.laidOut() }) { true })
+    assertEquals(copy.info.id, again.target.info.id)
+    assertFalse(again.canCombine)
   }
 
   @Test fun pagesDuplicatedOrDeletedHereAreAlignedByIdentity() {

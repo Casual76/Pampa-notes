@@ -148,7 +148,7 @@ internal fun NotebookSession.writeTable(
   seen: TextTable? = null,
 ): Int? = runCatching {
   val document = state.value.document
-  val page = document.pages.firstOrNull { it.id == ids.first } ?: return null
+  val page = document.pages.firstOrNull { page -> page.text.tables.any { it.id == ids.second } } ?: return null
   val editor = PageTextEditor(page.text)
   if (!editor.updateTable(ids.second, rows, headerRow)) return null
   val table = editor.page.tables.filter { it.id == ids.second }
