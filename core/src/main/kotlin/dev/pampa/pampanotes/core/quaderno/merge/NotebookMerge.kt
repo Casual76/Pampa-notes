@@ -160,8 +160,19 @@ private class Reconciliation(private val preferFirst: Boolean?) {
     return base.intersect(combined) + (combined - base).sorted()
   }
 
-  private fun page(base: NotePage, a: NotePage, b: NotePage, continuous: Boolean): NotePage {
-    val path = "pages/${base.id}"
+  private fun page(original: NotePage, first: NotePage, second: NotePage, continuous: Boolean): NotePage {
+    val path = "pages/${original.id}"
+    var base = original
+    // Turned in the same way by both, it is as if it had always been so. Otherwise a line which one of them has put back where it was
+    // before the turn would look like a line which nobody has touched.
+    if (first.pdf == base.pdf && second.pdf == base.pdf && first.pdfTurns == second.pdfTurns) while (base.pdfTurns != first.pdfTurns) {
+      base = base.turnedClockwise() ?: run {
+        conflicts.add("$path/surface")
+        return original
+      }
+    }
+    val a = first.unturned(base)
+    val b = second.unturned(base)
     val grows = continuous && base.pdf == null && a.pdf == null && a.height >= base.height && b.height >= base.height
     // Upside down it has the same size, but what the other wrote is not in its place.
     if (a.pdf != b.pdf || a.pdfTurns != b.pdfTurns || a.width != b.width || a.height != b.height && !grows) {

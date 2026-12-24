@@ -136,7 +136,7 @@ internal class PrintGraphics(
       try {
         if (background != null) {
           require(background.width * background.height >= minOf(384_000, w * h)) { "Resa PDF insufficiente" }
-          if (selection != null) with(page.pdfPlace) { SelectedPixels(selection, left, top, width, height, degrees) }.apply(background)
+          if (selection != null) page.pdfPlace.let { SelectedPixels(selection, it.left, it.top, it.width, it.height, it.degrees) }.apply(background)
         }
         drawPaper(canvas, height, background)
       } finally {

@@ -9,8 +9,8 @@ import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import dev.pampa.pampanotes.core.quaderno.model.newId
 import kotlin.math.abs
 
-/** A line of words printed on the page, or a part of it, in the units of the sheet. */
-data class PrintedLine(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+/** A line of words printed on the page, or a part of it, in the units of the sheet. On a page on its side its words go up or down. */
+data class PrintedLine(val left: Float, val top: Float, val right: Float, val bottom: Float, val vertical: Boolean = false) {
   val width get() = right - left
   val height get() = bottom - top
 }
@@ -31,13 +31,14 @@ object PrintedHighlight {
   fun mark(page: NotePage, lines: List<PrintedLine>, color: Int, audio: AudioAnchor? = null): NotePage {
     val before = page.strokes.mapNotNull { stroke -> stroke.audio?.let { time -> stroke.band()?.let { it to time } } }
     val drawn = lines.mapNotNull {
-      it.onPage(page)?.let { line ->
+      it.onPage(page)?.let { seen ->
+        val line = seen.flat(seen.vertical)
         // In pieces, it is still the line which was highlighted then: what is left white of it counts, and not how many they are.
-        val had = before.filter { (band, _) -> band.lies(line) }.groupBy({ it.second }, { it.first }).mapValues { (_, bands) ->
+        val had = before.map { (band, time) -> band.flat(seen.vertical) to time }.filter { (band, _) -> band.lies(line) }.groupBy({ it.second }, { it.first }).mapValues { (_, bands) ->
           val white = bands.fold(listOf(line.left to line.right)) { left, band -> left.minus(band.left, band.right) }
           line.width - white.sumOf { (it.second - it.first).toDouble() }
         }.maxByOrNull { it.value }?.takeIf { it.value >= line.width / 2 }
-        stroke(line, color, had?.key ?: audio)
+        stroke(seen, color, had?.key ?: audio)
       }
     }
     return if (drawn.isEmpty()) page else page.copy(strokes = without(page.strokes, lines) + drawn)
@@ -53,9 +54,11 @@ object PrintedHighlight {
   fun covers(page: NotePage, lines: List<PrintedLine>): Boolean {
     if (lines.isEmpty()) return false
     val bands = page.strokes.mapNotNull { it.band() }
-    return lines.all { line ->
+    val sideways by lazy { bands.map { it.flat(true) } }
+    return lines.all { seen ->
+      val line = seen.flat(seen.vertical)
       var missing = listOf(line.left to line.right)
-      for (band in bands) if (band.lies(line)) missing = missing.minus(band.left, band.right)
+      for (band in if (seen.vertical) sideways else bands) if (band.lies(line)) missing = missing.minus(band.left, band.right)
       missing.sumOf { (it.second - it.first).toDouble() } <= minOf(line.height, line.width) * .25f
     }
   }
@@ -73,22 +76,32 @@ object PrintedHighlight {
     return true
   }
 
+  /** As if the words went from left to right: what is along them and what across is then said in the same way for all. */
+  private fun PrintedLine.flat(vertical: Boolean) = if (vertical) PrintedLine(top, left, bottom, right) else this
+
   private fun without(strokes: List<PenStroke>, lines: List<PrintedLine>): List<PenStroke> {
+    val (upright, level) = lines.partition { it.vertical }
+    val ways = listOf(false to level, true to upright.map { it.flat(true) }).filter { it.second.isNotEmpty() }
     var changed = false
     val kept = ArrayList<PenStroke>(strokes.size)
     for (stroke in strokes) {
       val band = stroke.band()
-      val whole = band?.let { listOf(it.left to it.right) }.orEmpty()
-      var parts = whole
-      if (band != null) for (line in lines) if (band.lies(line)) parts = parts.minus(line.left, line.right)
-      if (band == null || parts == whole) {
-        kept += stroke
-        continue
+      var left: List<PenStroke>? = null
+      // Two ways over the same words, one across the other: what one of them takes whole is gone, whatever the other leaves.
+      if (band != null) for ((vertical, words) in ways) {
+        val flat = band.flat(vertical)
+        val whole = listOf(flat.left to flat.right)
+        var parts = whole
+        for (line in words) if (flat.lies(line)) parts = parts.minus(line.left, line.right)
+        if (parts == whole || left != null && parts.any { it.second - it.first >= MIN_SIDE }) continue
+        // Thinner than this there is nothing to see.
+        left = parts.filter { it.second - it.first >= MIN_SIDE }.mapIndexed { index, (from, to) ->
+          stroke(flat.copy(left = from, right = to).flat(vertical), stroke.color, stroke.audio).copy(id = if (index == 0) stroke.id else newId())
+        }
       }
-      changed = true
-      // Thinner than this there is nothing to see.
-      parts.filter { it.second - it.first >= MIN_SIDE }.forEachIndexed { index, (from, to) ->
-        kept += stroke(band.copy(left = from, right = to), stroke.color, stroke.audio).copy(id = if (index == 0) stroke.id else newId())
+      if (left == null) kept += stroke else {
+        changed = true
+        kept += left
       }
     }
     return if (changed) kept else strokes

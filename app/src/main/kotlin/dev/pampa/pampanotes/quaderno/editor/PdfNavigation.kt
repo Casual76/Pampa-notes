@@ -8,7 +8,7 @@ import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.pdfTurns
 import dev.pampa.pampanotes.quaderno.media.PdfNotePage
 
-internal data class PdfJump(val page: PdfNotePage, val bounds: List<Rect> = emptyList(), val top: Float = 0f)
+internal data class PdfJump(val page: PdfNotePage, val bounds: List<Rect> = emptyList(), val top: Float? = null)
 
 /** A place on the page of a PDF, in fractions of it, after [quarters] clockwise. */
 internal fun Rect.turned(quarters: Int): Rect = when (quarters) {
@@ -44,8 +44,10 @@ internal class PdfNavigation(private val sheet: NotebookSheet) {
     if (sheet.width <= 0 || sheet.height <= 0) return
     pending = null
     val first = rectangles.firstOrNull()
-    val x = first?.center?.x ?: .5f
-    val y = first?.center?.y ?: if (sheet.page.pdfTurns == 0) destination.top else 0f
+    // Where a link goes is a height on the page as it is in the file. Without one it is the beginning of what is seen.
+    val place = first?.center ?: destination.top?.let { Rect(.5f, it, .5f, it).turned(sheet.page.pdfTurns).center }
+    val x = place?.x ?: .5f
+    val y = place?.y ?: 0f
     val point = SheetPoint(sheet.page.width * x.toDouble(), sheet.page.height * y.toDouble())
     val now = sheet.pageToScreen(point)
     val ratio = if (first == null) .1 else .35

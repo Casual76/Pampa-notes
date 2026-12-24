@@ -319,6 +319,7 @@ class NotebookSession private constructor(
     val old = current.value
     val index = if (before.id == old.page.id) old.index else old.document.pages.indexOfFirst { it.id == before.id }
     val previous = old.document.pages.getOrNull(index) ?: return null
+    if (before.pdfTurns != previous.pdfTurns) return addTurned(previous, before, edited, now)
     val publication = batch?.publication
     val original = publication?.sourceFor(previous)
     // A photo or another edit can arrive after the provisional word was saved.
@@ -356,6 +357,24 @@ class NotebookSession private constructor(
     replace(updated, if (textOnly) page.id else null, now, append = addition,
       sameAssets = page.images === previous.images && page.pdf == previous.pdf)
     return page
+  }
+
+  /**
+   * The sheet still showed [before] when the page turned. A line which has just been written on it turns too, and stays on its words.
+   * Of anything else it cannot be said where it should go, and nothing changes.
+   */
+  private fun addTurned(previous: NotePage, before: NotePage, edited: NotePage, now: Long): NotePage? {
+    val line = edited.strokes.lastOrNull() ?: return null
+    if (before.pdf != previous.pdf || edited.strokes.size != before.strokes.size + 1 || previous.strokes.any { it.id == line.id } ||
+      edited.copy(strokes = before.strokes) != before || before.strokes.indices.any { edited.strokes[it] !== before.strokes[it] }) return null
+    var turned = line
+    var width = before.width
+    var height = before.height
+    repeat((previous.pdfTurns - before.pdfTurns).mod(4)) {
+      turned = turned.turnedClockwise(height) ?: return null
+      width = height.also { height = width }
+    }
+    return editFrom(previous, previous.copy(strokes = StrokeAppend(previous.strokes, turned)), null, now)
   }
 
   @Synchronized fun endTypingGroup() {
@@ -1046,25 +1065,27 @@ class NotebookSession private constructor(
   }
 
   /** These pages of a PDF a quarter clockwise with what is on them, in one step: all of them, or none if one cannot. */
+  @Synchronized fun turnPdfPages(ids: Set<String>): Boolean {
+    val document = current.value.document
+    return turnPdfPages(document.pages, document.turned(ids) ?: return false)
+  }
+
+  /** As [turnPdfPages], for many pages at once: they are turned aside, while nothing can be written on them. */
   suspend fun turnPdfPagesAsync(ids: Set<String>): Boolean {
-    // A line which ends meanwhile turns too, instead of stopping the page.
-    repeat(5) {
-      val document = current.value.document
-      val pages = document.pages
-      if (ids.isEmpty() || !document.paginated || pages.count { it.id in ids } != ids.size) return false
-      val turned = withContext(Dispatchers.Default) {
-        pages.map { page -> if (page.id in ids) page.turnedClockwise() ?: return@withContext null else page }
-      } ?: return false
-      synchronized(this) {
-        if (finished) return false
-        if (current.value.document.pages === pages) {
-          lastGroup = null
-          replace(current.value.document.copy(pages = turned), index = current.value.index, sameAssets = true)
-          return true
-        }
-      }
-    }
-    return false
+    val document = current.value.document
+    return turnPdfPages(document.pages, withContext(Dispatchers.Default) { document.turned(ids) } ?: return false)
+  }
+
+  @Synchronized private fun turnPdfPages(before: List<NotePage>, turned: List<NotePage>): Boolean {
+    if (finished || current.value.document.pages !== before) return false
+    lastGroup = null
+    replace(current.value.document.copy(pages = turned), index = current.value.index, sameAssets = true)
+    return true
+  }
+
+  private fun NotebookDocument.turned(ids: Set<String>): List<NotePage>? {
+    if (ids.isEmpty() || !paginated || pages.count { it.id in ids } != ids.size) return null
+    return pages.map { page -> if (page.id in ids) page.turnedClockwise() ?: return null else page }
   }
 
   private fun orientation(page: NotePage): NotePage? {

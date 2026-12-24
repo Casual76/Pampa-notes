@@ -1750,8 +1750,9 @@ internal fun NotebookEditor(
         if (!readingOnly && note.paginated && page.pdf != null) add(NoteCommand(R.string.qlottoe_page_rotate, FluidIcons.RotateRight) {
           finish()
           focus.clearFocus()
-          val turned = setOf(page.id)
-          scope.launch { if (!session.turnPdfPagesAsync(turned)) onNotice(R.string.qlottocd_turn_refused) }
+          // At once, before a pen or a key can come between: what was being written has just ended.
+          if (session.turnPdfPages(setOf(page.id))) announceSheet(resources.getQuantityString(R.plurals.qlottocd_turned, 1, 1))
+          else onNotice(if (session.state.value.page.isTyped) R.string.qlottocd_turn_refused else R.string.qlottocd_turn_failed)
         })
         val editableImages = page.images.filterNot { page.isPaperBackgroundPhoto(it) }
         if (!readingOnly && editableImages.isNotEmpty()) {

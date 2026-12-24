@@ -24,15 +24,18 @@ import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageTextLayout
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.aria.SheetArea
+import dev.pampa.pampanotes.core.quaderno.ink.PrintedHighlight
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
+import dev.pampa.pampanotes.quaderno.editor.PrintedWords
 import dev.pampa.pampanotes.quaderno.editor.ThumbnailSources
 import dev.pampa.pampanotes.quaderno.editor.renderPageThumbnail
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.NotebookPdf
+import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
 import dev.pampa.pampanotes.quaderno.output.PrintBudget
 import dev.pampa.pampanotes.quaderno.output.PrintGraphics
 import java.io.File
@@ -93,7 +96,8 @@ class LottoCDTurnTest {
     override val locked = false
     override suspend fun size(index: Int) = IntSize(876, 620)
     override suspend fun render(index: Int, target: IntSize): ImageBitmap = Bitmap.createBitmap(target.width, target.height, Bitmap.Config.ARGB_8888).also {
-      it.eraseColor(Color.WHITE)
+      // Not white: where the page is missing it is seen.
+      it.eraseColor(Color.rgb(190, 220, 255))
       val canvas = Canvas(it)
       canvas.scale(target.width / 876f, target.height / 620f)
       canvas.translate(0f, 620f)
@@ -196,7 +200,10 @@ class LottoCDTurnTest {
     open()
     // Also on its side, where its letters are one above the other.
     choose("Rivoluzione", upright = false)
-    assertTrue("Rivoluzione".contains(rule.runOnUiThread { sheet().printed.chosen!!.text }))
+    val sideways = rule.runOnUiThread { sheet().printed.chosen!! }
+    assertEquals("Rivoluzione", sideways.text)
+    val there = sideways.words.linesOn(page, sideways.range).single()
+    assertTrue("only this word, along the line which goes up", there.vertical && there.height < 1080f * .45f && there.width < 1526f * .08f)
     shot("di-lato")
     tap(text(R.string.qn_options))
     tap(text(R.string.qlottoe_page_rotate))
@@ -217,6 +224,16 @@ class LottoCDTurnTest {
     assertEquals(Brush.HIGHLIGHTER, mark.brush)
     assertTrue(mark.points.x(0) in box[0]..box[2] && mark.points.x(1) in box[0]..box[2] && mark.points.y(0) in box[1]..box[3])
     assertEquals("the line of the words is flat", mark.points.y(0), mark.points.y(1), 0f)
+    // Turned once more it is the same word which has it, and which gives it back.
+    rule.runOnIdle { runBlocking { assertTrue(model.session!!.turnPdfPagesAsync(setOf("p0"))) } }
+    ready()
+    val down = rule.runOnUiThread { PrintedWords(page.pdf!!, runBlocking { Scan.pageText(0) }, page.width / page.height, page.pdfTurns) }
+    val from = Scan.text.indexOf("Bastiglia")
+    assertTrue(PrintedHighlight.covers(page, down.linesOn(page, from..from + 8)))
+    assertFalse(PrintedHighlight.covers(page, down.linesOn(page, from - 6..from - 2)))
+    assertEquals(1, PrintedHighlight.clear(page, down.linesOn(page, from..from + 8)).strokes.size)
+    rule.runOnIdle { model.session!!.undo() }
+    ready()
     // And looked for: the mark is on them.
     choose("fine")
     button(R.string.qlottoca_search).performClick()
@@ -282,12 +299,102 @@ class LottoCDTurnTest {
     assertSame("all of them or none", before, state.document.pages)
   }
 
-  /** How different two pictures are, from 0 to 255. */
+  /** The page turns while something is on it: nothing goes to the wrong place, and the next line is as always. */
+  @Test fun aPenOrAnEraserOnThePageWhichTurnsLeavesItWhole() {
+    open()
+    var now = 90_000L
+    var start = now
+    fun pen(action: Int, x: Double, y: Double) = rule.runOnUiThread {
+      val sheet = sheet()
+      val screen = sheet.transform!!.toScreen(SheetPoint(x, y))
+      if (action == MotionEvent.ACTION_DOWN) start = now
+      val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS })
+      val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = screen.x.toFloat(); this.y = screen.y.toFloat(); pressure = .6f })
+      val event = MotionEvent.obtain(start, now, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+      try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
+      now += 16
+    }
+    for (label in listOf(R.string.qtools_eraser, R.string.qtools_pen)) {
+      tap(text(label))
+      val before = page
+      pen(MotionEvent.ACTION_DOWN, 300.0, 300.0)
+      for (i in 1..8) pen(MotionEvent.ACTION_MOVE, 300.0 + i * 20, 300.0)
+      rule.runOnIdle { assertTrue(model.session!!.turnPdfPages(setOf("p0"))) }
+      ready()
+      pen(MotionEvent.ACTION_UP, 460.0, 300.0)
+      ready()
+      assertEquals(before.turnedClockwise(), page)
+      assertEquals(page, rule.runOnUiThread { sheet().page })
+    }
+    pen(MotionEvent.ACTION_DOWN, 300.0, 500.0)
+    for (i in 1..8) pen(MotionEvent.ACTION_MOVE, 300.0 + i * 20, 500.0)
+    pen(MotionEvent.ACTION_UP, 460.0, 500.0)
+    ready()
+    assertEquals(2, page.strokes.size)
+    assertEquals(300f, page.strokes.last().points.x(0), 3f)
+  }
+
+  /** A line across, and a column of numbers which has more letters than all of the rest: the line is still a line. */
+  @Test fun aColumnOfNumbersDoesNotTurnTheOtherLines() {
+    val value = "ab cd\n123456789"
+    val boxes = FloatArray(value.length * 4)
+    fun put(i: Int, x: Float, y: Float) = floatArrayOf(x, y, x + .02f, y + .02f).copyInto(boxes, i * 4)
+    for ((n, i) in listOf(0, 1, 3, 4).withIndex()) put(i, .1f + n * .02f + if (n > 1) .01f else 0f, .1f)
+    for (n in 0 until 9) put(6 + n, .8f, .2f + n * .02f)
+    val words = PrintedWords(asset().let { PdfBackground(it.first, 0) }, FluidPageTextLayout(value, boxes))
+    val ab = words.lines(0..1).single()
+    assertFalse(ab.vertical)
+    assertEquals(.1f, ab.area.left, 1e-4f)
+    assertEquals(.14f, ab.area.right, 1e-4f)
+    assertEquals(0, words.near(.11f, .11f))
+    val numbers = words.lines(6..8).single()
+    assertTrue("read from the top to the bottom", numbers.vertical)
+    assertEquals(.2f, numbers.area.top, 1e-4f)
+    assertEquals(.26f, numbers.area.bottom, 1e-4f)
+    assertEquals(8, words.near(.81f, .245f))
+
+    // Letters alone have a way too, and so has each half of a divided word.
+    fun first(value: String, vararg at: Pair<Float, Float>?): PrintedWords.Line {
+      val all = FloatArray(value.length * 4)
+      at.forEachIndexed { i, place -> if (place != null) floatArrayOf(place.first, place.second, place.first + .02f, place.second + .02f).copyInto(all, i * 4) }
+      return PrintedWords(words.source, FluidPageTextLayout(value, all)).lines(0..0).single()
+    }
+    val down = Array(9) { .8f to .2f + it * .02f }
+    val a = first("A B\n123456789", .1f to .1f, null, .125f to .1f, null, *down)
+    assertEquals(.12f, a.area.right, 1e-4f)
+    val halves = first("ab cd\u0002efghijkl", .1f to .1f, .12f to .1f, null, .145f to .1f, .165f to .1f, .185f to .1f, *down.copyOf(8).requireNoNulls())
+    assertFalse(halves.vertical)
+    assertEquals(.12f, halves.area.right, 1e-4f)
+  }
+
+  /** The same page of the file on two sheets which are not alike: what is a line on one can be two columns on the other. */
+  @Test fun theWordsOfAPageAreReadForItsOwnShape() {
+    val (asset, file) = asset()
+    val one = NotePage(id = "p0", width = 1526f, height = 1080f, pdf = PdfBackground(asset, 0))
+    val note = store.save(NotebookDocument(info = NoteInfo(id = "a"), paginated = true, pages = listOf(one, one.copy(id = "p1", height = 3000f))), mapOf(asset.sha256 to file))
+    val reader = NotebookPdfReader("a", NotebookMedia(app, store) { _, _ -> Scan })
+    try {
+      val shapes = runBlocking { note.pages.map { reader.words(note, it.id)!!.aspect } }
+      assertEquals(listOf(1526f / 1080f, 1526f / 3000f), shapes)
+    } finally { runBlocking { reader.dispose() } }
+  }
+
+  private fun keep(name: String, image: Bitmap) = System.getenv("QUADERNO_SHOTS")?.let { folder ->
+    File(folder, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+  }
+
+  /** The worst square of two pictures, from 0 to 255: a band which is missing along an edge does not hide in the rest of the page. */
   private fun difference(a: Bitmap, b: Bitmap): Double {
     assertEquals(a.width to a.height, b.width to b.height)
     val one = IntArray(a.width * a.height).also { a.getPixels(it, 0, a.width, 0, 0, a.width, a.height) }
     val two = IntArray(a.width * a.height).also { b.getPixels(it, 0, a.width, 0, 0, a.width, a.height) }
-    return one.indices.sumOf { i -> abs(Color.red(one[i]) - Color.red(two[i])) + abs(Color.green(one[i]) - Color.green(two[i])) + abs(Color.blue(one[i]) - Color.blue(two[i])) } / (3.0 * one.size)
+    val squares = HashMap<Int, IntArray>()
+    for (i in one.indices) {
+      val square = squares.getOrPut(i / a.width / 12 * 10_000 + i % a.width / 12) { IntArray(2) }
+      square[0] += abs(Color.red(one[i]) - Color.red(two[i])) + abs(Color.green(one[i]) - Color.green(two[i])) + abs(Color.blue(one[i]) - Color.blue(two[i]))
+      square[1] += 3
+    }
+    return squares.values.filter { it[1] >= 3 * 36 }.maxOf { it[0].toDouble() / it[1] }
   }
   private fun Bitmap.turned(degrees: Float) = Bitmap.createBitmap(this, 0, 0, width, height, Matrix().apply { postRotate(degrees) }, false)
 
@@ -309,24 +416,31 @@ class LottoCDTurnTest {
     val sources = ThumbnailSources("a", media)
     var before = note.pages.single()
     try {
-      repeat(3) { step ->
+      repeat(4) { step ->
         val after = checkNotNull(before.turnedClockwise())
         val small = renderPageThumbnail(app, before, emptySet(), sources, (before.width / 3).toInt())
         val next = renderPageThumbnail(app, after, emptySet(), sources, (after.width / 3).toInt())
         val expected = Bitmap.createScaledBitmap(small.turned(90f), next.width, next.height, true)
         val same = difference(expected, next)
         val other = difference(expected.turned(180f), next)
-        assertTrue("thumbnail, turn $step: $same against $other", same < 2.5 && other > 10)
+        keep("miniatura-$step-attesa", expected)
+        keep("miniatura-$step", next)
+        assertTrue("thumbnail, turn $step: $same against $other", same < 75 && other > 120)
 
         // A part of the page, as it is cut out: also the PDF under it is only that part.
-        val area = SheetArea(250.0, 150.0, before.width - 200.0, before.height - 120.0)
+        for (area in listOf(SheetArea(250.0, 150.0, before.width - 200.0, before.height - 120.0), SheetArea(0.0, 0.0, before.width.toDouble(), before.height.toDouble()))) {
         val there = SheetArea(before.height - area.bottom, area.left, before.height - area.top, area.right)
         var cut: Bitmap? = null
         PrintGraphics(media, "a", before, PrintBudget()).selection(area) { cut = it.copy(Bitmap.Config.ARGB_8888, false) }
         PrintGraphics(media, "a", after, PrintBudget()).selection(there) {
+          // The page has a colour of its own to its last corner: a mask in the wrong place would leave white.
+          for ((x, y) in listOf(1 to 1, it.width - 2 to 1, 1 to it.height - 2, it.width - 2 to it.height - 2)) {
+            assertNotEquals("turn $step at $x, $y of $there", Color.WHITE, it.getPixel(x, y))
+          }
           val print = difference(cut!!.turned(90f), it)
           val wrong = difference(cut!!.turned(270f), it)
-          assertTrue("print, turn $step: $print against $wrong", print < 2.5 && wrong > 10)
+          assertTrue("print, turn $step: $print against $wrong", print < 75 && wrong > 120)
+        }
         }
         before = after
       }
