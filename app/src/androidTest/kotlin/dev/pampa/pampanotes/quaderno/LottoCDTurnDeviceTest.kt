@@ -66,11 +66,13 @@ class LottoCDTurnDeviceTest : LongNoteDeviceBench() {
         fun dark(left: Float, top: Float, right: Float, bottom: Float): Int {
           var n = 0
           for (x in (left * scale).toInt() until (right * scale).toInt()) for (y in (top * scale).toInt() until (bottom * scale).toInt()) {
-            if (Color.red(image.getPixel(x, y)) < 110) n++
+            // Black under the marker is 96, and the edges of thin letters are lighter than that.
+            if (Color.red(image.getPixel(x, y)) < 150) n++
           }
           return n
         }
-        assertTrue(what, dark(line.left, line.top, line.right, line.bottom) > 100)
+        val inside = dark(line.left, line.top, line.right, line.bottom)
+        assertTrue("$what: $inside dark points in $line of ${page.width}×${page.height}, all ${dark(0f, 0f, page.width, page.height)}", inside > 100)
         assertEquals("$what, above", 0, dark(line.left, line.top - 12f, line.right, line.top - 2f))
         assertEquals("$what, below", 0, dark(line.left, line.bottom + 2f, line.right, line.bottom + 12f))
         // The colour is on the word: yellow has no blue.
@@ -78,7 +80,7 @@ class LottoCDTurnDeviceTest : LongNoteDeviceBench() {
         val y = ((line.top + 2f) * scale).toInt()
         assertTrue(what, Color.blue(image.getPixel(x, y)) < Color.red(image.getPixel(x, y)) - 30)
       }
-      val seen = renderPageThumbnail(real, marked, emptySet(), sources, page.width.toInt())
+      val seen = renderPageThumbnail(real, marked, emptySet(), sources, page.width.toInt() * 2)
       check("thumbnail", seen)
       seen.recycle()
 
@@ -89,7 +91,7 @@ class LottoCDTurnDeviceTest : LongNoteDeviceBench() {
           assertEquals(1, pdf.pageCount)
           pdf.openPage(0).use { sheet ->
             assertTrue(sheet.height > sheet.width)
-            val image = Bitmap.createBitmap(page.width.toInt(), page.height.toInt(), Bitmap.Config.ARGB_8888)
+            val image = Bitmap.createBitmap(page.width.toInt() * 2, page.height.toInt() * 2, Bitmap.Config.ARGB_8888)
             image.eraseColor(Color.WHITE)
             sheet.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             check("print", image)
