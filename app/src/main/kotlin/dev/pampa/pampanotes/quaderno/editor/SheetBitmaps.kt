@@ -365,16 +365,19 @@ private val previewSlots = Semaphore(1)
  * shown only after the file has said that it is still that note. */
 internal object ThumbnailCache {
   private const val BYTES = 24 shl 20
-  private val images = object : LruCache<Pair<String, Long>, Bitmap>(BYTES) {
-    override fun sizeOf(key: Pair<String, Long>, value: Bitmap) = value.allocationByteCount
+
+  /** [content] says of which pages it is: a copy of the note put in its place can have the same revision. */
+  class Drawn(val content: String, val image: Bitmap)
+  private val images = object : LruCache<Pair<String, Long>, Drawn>(BYTES) {
+    override fun sizeOf(key: Pair<String, Long>, value: Drawn) = value.image.allocationByteCount
   }
 
-  operator fun get(info: NoteInfo, revision: Long): Bitmap? =
+  operator fun get(info: NoteInfo, revision: Long): Drawn? =
     if (info.locked || info.trashedAt != null) null else images[info.id to revision]
 
   /** Under the check of the revision, as the picture on the screen. */
-  fun put(info: NoteInfo, revision: Long, image: Bitmap) {
-    if (!info.locked && info.trashedAt == null) images.put(info.id to revision, image)
+  fun put(info: NoteInfo, revision: Long, content: String, image: Bitmap) {
+    if (!info.locked && info.trashedAt == null) images.put(info.id to revision, Drawn(content, image))
   }
 
   fun forget(id: String) {
@@ -415,21 +418,21 @@ internal fun NoteThumbnail(
   val thumbnail by key(info, revision) {
     produceState<Bitmap?>(null) {
       try {
-        // Drawn before, it only has to be asked whether the note is still that one: not protected, not in the trash (D54).
+        // Drawn before, it only has to be asked whether the note is still that one: not protected, not in the trash (D54),
+        // and with the same pages.
         ThumbnailCache[info, revision]?.let { drawn ->
-          if (withContext(Dispatchers.IO) { store.inspect(info.id) }.let { it.supported && it.info == info && it.revision == revision } &&
+          if (withContext(Dispatchers.IO) { store.inspect(info.id) }.let {
+              it.supported && it.info == info && it.revision == revision && it.content == drawn.content
+            } &&
             (info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId))) {
-            value = drawn
+            value = drawn.image
             return@produceState
           }
           ThumbnailCache.forget(info.id)
         }
         renderThumbnail(context, info, revision, store, media, allowed = {
           info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId)
-        }) {
-          ThumbnailCache.put(info, revision, it)
-          value = it
-        }
+        }) { value = it }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -445,7 +448,7 @@ internal fun NoteThumbnail(
   }
 }
 
-/** Publication runs under the final revision check. The callback must only assign the new bitmap. */
+/** Publication runs under the final revision check, and there the picture is also kept. The callback must only assign it. */
 internal suspend fun renderThumbnail(
   context: Context, info: NoteInfo, revision: Long, store: NotebookStore, media: NotebookMedia,
   allowed: suspend () -> Boolean,
@@ -520,6 +523,7 @@ internal suspend fun renderThumbnail(
       if (!allowed()) throw SecurityException()
       store.deliver(expected) {
         task.ensureActive()
+        ThumbnailCache.put(info, revision, preview.content, rendered)
         publish(rendered)
         result = null
       }

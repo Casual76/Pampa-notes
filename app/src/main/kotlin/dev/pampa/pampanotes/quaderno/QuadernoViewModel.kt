@@ -192,8 +192,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // Include copie, duplicazioni e la destinazione dello spostamento anche se la sorgente fallisce.
       if (doc.info.locked) {
         runCatching { WaveformCache.forget(doc.audioDigests()) }
-        ThumbnailCache.forget(doc.info.id)
       }
+      if (doc.info.locked || doc.info.trashedAt != null) ThumbnailCache.forget(doc.info.id)
       // H1 / H3 / M5 · Mutazioni serializzate in ordine: nessuna revisione stantia può mai resuscitare una nota D54,
       // e i salvataggi ordinari accodano il flush su disco con debounce (rimozioni/D54 invece persistono subito).
       changeIndex {

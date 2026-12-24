@@ -72,12 +72,15 @@ data class DocumentInspection(
   val revision: Long,
   val supported: Boolean,
   val containerVersion: Int,
+  /** The digest of its pages, where this version can read them: two copies of a note can have the same revision. */
+  val content: String? = null,
 )
 
 data class ReviewedChat(val chat: ChatContext, val pageNumbers: Map<LightRegion, Int>)
 
 internal data class ReplicaState(val note: NotebookDocument, val receipt: String?)
-data class SheetPreview(val page: NotePage, val missingMedia: Set<String>)
+/** [content] is the one of [DocumentInspection.content], of the file which was read. */
+data class SheetPreview(val page: NotePage, val missingMedia: Set<String>, val content: String)
 
 fun interface ImageProjection {
   fun writePng(image: PageImage, source: File, output: OutputStream)
@@ -451,7 +454,12 @@ class NotebookStore internal constructor(
         // Without its leftovers there is nothing to put right, and asking for each of them costs as much as the rest.
         val leftovers = LEFTOVERS.any { file.name + it in present }
         if (leftovers) recoverDocument(file)
-        if (!file.exists()) return@mapNotNull null
+        if (!file.exists()) {
+          // The first writing of a note by a newer version: ready, and only that one can finish it. Without this error a
+          // backup would call itself complete.
+          if (leftovers && File(file.path + ".pending").exists()) errors++
+          return@mapNotNull null
+        }
         val card = card(file, checkCancelled)
         seen += file.name
         val id = card.entry.info.id
@@ -515,10 +523,11 @@ class NotebookStore internal constructor(
   /** How many files were opened for the catalog, for the tests: the others were still the same. */
   var cardsRead = 0
     private set
+  internal var clock: () -> Long = System::currentTimeMillis
 
   /** Opening a thousand files takes seconds, and asking whether they are still the same does not. */
   private fun card(file: File, checkCancelled: () -> Unit): Card {
-    val now = System.currentTimeMillis()
+    val now = clock()
     val state = FileState.of(file)
     cards[file.name]?.let {
       if (it.file == state) return it
@@ -532,8 +541,10 @@ class NotebookStore internal constructor(
     }
     require(entry.info.id == file.nameWithoutExtension)
     val card = Card(state, entry.copy(indexRecord = null), durationMs, recording)
-    // Two writes in the same instant leave the same time: a file which has just changed is read again the next time.
-    if (state.modified.toMillis() < now - SETTLED_MS) cards[file.name] = card
+    // Two writes in the same instant leave the same times: a file which has just changed is read again the next time. The
+    // first of the two can be any time, a copy brings its own, and where the second is not known nothing can be trusted.
+    fun settled(time: FileTime) = time.toMillis() < now - SETTLED_MS
+    if (settled(state.modified) && (state.changed as? FileTime)?.let(::settled) == true) cards[file.name] = card
     return card
   }
 
@@ -584,7 +595,7 @@ class NotebookStore internal constructor(
         }, write = plan::write)
         // The strokes in memory were those of the generation before.
         InkMemory.revoke(id)
-        written = DocumentInspection(plan.info, plan.revision, true, NotebookArchive.VERSION)
+        written = DocumentInspection(plan.info, plan.revision, true, NotebookArchive.VERSION, plan.index.content)
       }
     }
     written?.let { runCatching { onInfoChanged?.invoke(it.info, it.revision) } }
@@ -598,7 +609,8 @@ class NotebookStore internal constructor(
     ZipFile(source(id)).use { zip ->
       val entry = NotebookArchive.privateIndexEntry(zip)
       require(entry.info.id == id)
-      DocumentInspection(entry.info, entry.revision, entry.supported && !waitsForNewer(File(directory, "$id.pn")), entry.containerVersion)
+      DocumentInspection(entry.info, entry.revision, entry.supported && !waitsForNewer(File(directory, "$id.pn")), entry.containerVersion,
+        entry.indexRecord?.content)
     }
   }
 
@@ -780,7 +792,8 @@ class NotebookStore internal constructor(
       val note = synchronized(monitor) {
         resumeImport()
         owner?.checkGeneration()
-        ZipFile(source(id)).use { zip ->
+        // Not an editor which could never save.
+        ZipFile(writable(id)).use { zip ->
           val entry = NotebookArchive.privateIndexEntry(zip, checkCancelled = checkCancelled)
           require(entry.info.id == id)
           if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
@@ -805,7 +818,8 @@ class NotebookStore internal constructor(
   /** Read the confirmation and the document from one generation, even during crash recovery. */
   internal fun replicaState(id: String, allowed: (NoteInfo) -> Boolean): ReplicaState? = synchronized(monitor) {
     resumeImport()
-    val file = source(id)
+    // What another device sends waits, as long as a newer version has its own work to finish here.
+    val file = writable(id)
     if (Files.notExists(file.toPath())) return@synchronized null
     ZipFile(file).use { zip ->
       var receipt: String? = null
@@ -1132,7 +1146,7 @@ class NotebookStore internal constructor(
   ) = DocumentLocks.hold(directory, listOf(id)) {
     synchronized(monitor) {
       val transcriptionReady = resumePublications()
-      val target = source(id)
+      val target = writable(id)
       if (target.exists()) {
         var recording = false
         val entry = ZipFile(target).use { zip ->
@@ -1252,8 +1266,9 @@ class NotebookStore internal constructor(
     DocumentLocks.hold(directory, listOf(sourceId, targetId)) {
       val (srcZip, dstZip, scratch) = synchronized(monitor) {
         resumeImport()
-        val srcFile = source(sourceId)
-        val dstFile = source(targetId)
+        // Both, before either is written: the recording would stay in one and in the other.
+        val srcFile = writable(sourceId)
+        val dstFile = writable(targetId)
         require(srcFile.isFile && dstFile.isFile) { "Nota sorgente o destinazione assente" }
         val sZip = ZipFile(srcFile)
         val dZip = try {
@@ -1386,6 +1401,7 @@ class NotebookStore internal constructor(
 
         // Riacquisisce `monitor` solo per il commit atomico (destinazione prima, poi sorgente).
         synchronized(monitor) {
+          writable(sourceId)
           savedTarget = saveLocked(updatedTarget, extracted, allowed = allowed)
           savedSource = saveLocked(updatedSource, emptyMap(), allowed = allowed)
         }

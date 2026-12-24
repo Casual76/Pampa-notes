@@ -525,7 +525,7 @@ object NotebookArchive {
       if (asset.sha256 in body.missingMedia) waiting.add(asset.sha256)
       else require(zip.getEntry(blob(asset.sha256))?.size == asset.bytes)
     }
-    return SheetPreview(page, waiting)
+    return SheetPreview(page, waiting, record.content)
   }
 
   private fun sheetMetadata(zip: ZipFile, record: Index, budget: ReadBudget, checkCancelled: () -> Unit): ByteArray {

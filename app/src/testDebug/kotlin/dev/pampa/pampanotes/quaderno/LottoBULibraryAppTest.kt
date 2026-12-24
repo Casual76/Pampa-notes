@@ -55,7 +55,8 @@ class LottoBULibraryAppTest {
     while (!done()) { assertTrue(what, System.nanoTime() < end); ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); Thread.sleep(2) }
   }
   private fun note(id: String, words: String) = store.save(NotebookDocument(info = NoteInfo(id = id, title = id), pages = listOf(NotePage(text = PageText(words)))))
-  private fun age() = directory.listFiles()!!.filter { it.extension == "pn" }.forEach { assertTrue(it.setLastModified(System.currentTimeMillis() - 60_000L)) }
+  /** Only a note which nobody touched for two seconds is not read again, and a file cannot be told to be older than it is. */
+  private fun age() = Thread.sleep(2_200)
 
   @Test fun startingReadsEveryNoteOnce() {
     val notes = List(8) { note("n$it", "Lezione $it") }
@@ -68,7 +69,6 @@ class LottoBULibraryAppTest {
 
   @Test fun theTrashLeavesTheSearchAtOnceAndComesBackWithTheNote() {
     note("onde", "Interferenza"); note("altra", "Interferenza")
-    age()
     val model = QuadernoViewModel(app, SavedStateHandle())
     fun found() = model.searchIndex.search("interferenza").noteHits.mapTo(hashSetOf()) { it.noteId }
     until("indexed") { !model.busy && found().size == 2 }
@@ -86,8 +86,9 @@ class LottoBULibraryAppTest {
     val note = note("onde", "Interferenza")
     val media = NotebookMedia(app, store)
     var shown by mutableStateOf(true)
+    var card by mutableStateOf(note.info)
     rule.setContent {
-      PampaTheme(EngineSettings()) { Box(Modifier.size(200.dp)) { if (shown) NoteThumbnail(note.info, note.revision, store, media) } }
+      PampaTheme(EngineSettings()) { Box(Modifier.size(200.dp)) { if (shown) NoteThumbnail(card, note.revision, store, media) } }
     }
     rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); ThumbnailCache[note.info, note.revision] != null }
     rule.waitForIdle()
@@ -98,18 +99,30 @@ class LottoBULibraryAppTest {
       rule.runOnIdle { shown = true }
       repeat(200) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); Thread.sleep(2) }
       rule.waitForIdle()
-      return rule.onNodeWithContentDescription("onde").getUnclippedBoundsInRoot().width > 150.dp
+      return rule.onNodeWithContentDescription(card.title).getUnclippedBoundsInRoot().width > 150.dp
     }
-    // Another picture in its place says which one is shown: the one which was kept, and not one drawn again.
-    ThumbnailCache.put(note.info, note.revision, Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) })
-    assertTrue(again())
-    val pixel = rule.runOnIdle {
+    fun pixel() = rule.runOnIdle {
       val view = rule.activity.window.decorView
       Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }.getPixel(100, 100)
     }
-    assertEquals(Color.RED, pixel)
+    fun red() = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+    // Another picture in its place says which one is shown: the one which was kept, and not one drawn again.
+    ThumbnailCache.put(note.info, note.revision, checkNotNull(store.inspect("onde").content), red())
+    assertTrue(again())
+    assertEquals(Color.RED, pixel())
+    // Another copy of the note is put in its place, with other pages and by chance the same revision: it has its own picture.
+    val elsewhere = File(app.cacheDir, "altrove")
+    val other = NotebookStore(elsewhere).save(NotebookDocument(info = note.info.copy(title = "copia"), pages = listOf(NotePage(text = PageText("Diffrazione")))))
+    assertEquals(note.revision, other.revision)
+    File(elsewhere, "onde.pn").copyTo(File(directory, "onde.pn"), overwrite = true)
+    elsewhere.deleteRecursively()
+    val pages = store.inspect("onde").content
+    rule.runOnIdle { card = other.info }
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); ThumbnailCache[other.info, other.revision]?.content == pages }
+    assertTrue(again())
+    assertNotEquals(Color.RED, pixel())
     // D54 · Protected by somebody else, with the library still showing the list of before: the picture does not come back.
-    store.save(note.copy(info = note.info.copy(locked = true)))
+    store.save(other.copy(info = other.info.copy(locked = true)))
     assertFalse(again())
     assertNull(ThumbnailCache[note.info, note.revision])
   }
@@ -117,12 +130,12 @@ class LottoBULibraryAppTest {
   @Test fun aPictureIsOnlyOfItsRevisionAndNeverOfAProtectedNote() {
     fun picture() = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
     val info = NoteInfo(id = "a")
-    ThumbnailCache.put(info, 1L, picture())
+    ThumbnailCache.put(info, 1L, "pagine", picture())
     assertNotNull(ThumbnailCache[info, 1L])
     assertNull(ThumbnailCache[info, 2L])
     assertNull(ThumbnailCache[info.copy(locked = true), 1L])
     assertNull(ThumbnailCache[info.copy(trashedAt = 1L), 1L])
-    ThumbnailCache.put(info.copy(id = "b", locked = true), 1L, picture())
+    ThumbnailCache.put(info.copy(id = "b", locked = true), 1L, "pagine", picture())
     assertNull(ThumbnailCache[info.copy(id = "b"), 1L])
     ThumbnailCache.forget("a")
     assertNull(ThumbnailCache[info, 1L])
