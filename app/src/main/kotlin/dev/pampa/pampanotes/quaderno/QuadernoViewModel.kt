@@ -4684,12 +4684,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       try {
         when (target) {
           is ScanTarget.IntoOpenNote -> when (format) {
-            QuadernoScanFormat.PHOTOS -> placeInNote(target) {
-              withContext(Dispatchers.IO) { stageScanImages(result) }.also {
-                // H2 · Libera subito i file sorgente di `engine-scan` una volta copiati in staging privato.
-                onClearScanner()
-                withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR)) }
-              }
+            QuadernoScanFormat.PHOTOS -> placeInNote(target) { copies ->
+              withContext(NonCancellable + Dispatchers.IO) { copies += stageScanImages(result) }
+              // H2 · Libera subito i file sorgente di `engine-scan` una volta copiati in staging privato.
+              onClearScanner()
+              withContext(NonCancellable + Dispatchers.IO) { deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR)) }
             }
             QuadernoScanFormat.PDF -> {
               val active = session ?: return@operation
@@ -4811,10 +4810,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     whenReady {
       if (scanTarget !== target) shot.recycle()
       else operation(R.string.qn_photo_failed) {
+        // What the voice had to say while the picture waited is still to be read.
+        val before = message
         try {
-          placeInNote(target) { withContext(NonCancellable + Dispatchers.IO) { listOf(writeShot(shot)) } }
-        } catch (_: OutOfMemoryError) {
-          message = context.getString(R.string.qn_photo_failed)
+          placeInNote(target) { copies -> withContext(NonCancellable + Dispatchers.IO) { copies += writeShot(shot) } }
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (problem: Throwable) {
+          if (before == null && problem is Exception) throw problem
+          message = listOfNotNull(before, context.getString(R.string.qn_photo_failed)).joinToString("\n")
         } finally {
           scanTarget = null
         }
@@ -4836,8 +4840,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     shot.recycle()
   }
 
-  /** The files which [stage] prepares are deleted here if they do not enter the note. */
-  private suspend fun placeInNote(target: ScanTarget.IntoOpenNote, stage: suspend () -> List<File>) {
+  /** The files which [stage] adds are deleted here if they do not enter the note, also when the window goes away in the meantime. */
+  private suspend fun placeInNote(target: ScanTarget.IntoOpenNote, stage: suspend (MutableList<File>) -> Unit) {
     val active = session ?: return
     val state = active.state.value
     check(active.noteId == target.noteId && state.save != SaveState.CONFLICT)
@@ -4848,9 +4852,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     checkUnlocked()
     val page = state.document.pages.firstOrNull { it.id == target.pageId } ?: state.page
     val paginated = state.document.paginated
-    val copies = stage()
+    val copies = mutableListOf<File>()
     val owned = hashSetOf<File>()
     try {
+      stage(copies)
       if (copies.isEmpty()) throw IllegalStateException("Nessuna pagina scansionata")
       checkUnlocked()
       val placed = withContext(Dispatchers.IO) { stagePlacementsFrom(page, copies, target.center, paginated) }

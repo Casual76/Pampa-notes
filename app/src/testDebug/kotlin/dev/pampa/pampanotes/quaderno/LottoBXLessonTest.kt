@@ -34,6 +34,8 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.media.QuadernoScanFormat
+import dev.pampa.pampanotes.quaderno.media.ScanFormat
+import dev.pampa.pampanotes.quaderno.media.scanFormat
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -63,7 +65,10 @@ class LottoBXLessonTest {
   @Before fun receivers() {
     org.robolectric.Shadows.shadowOf(app).grantPermissions("${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
   }
-  @After fun clean() { directory.deleteRecursively() }
+  @After fun clean() {
+    directory.deleteRecursively()
+    app.getSharedPreferences("quaderno.device", Application.MODE_PRIVATE).edit().clear().commit()
+  }
 
   private class Blackboard : FluidScanCamera {
     override var aspect by mutableStateOf(4f / 3f)
@@ -218,8 +223,8 @@ class LottoBXLessonTest {
     return checkNotNull(find(ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single().window.decorView))
   }
   private var now = 10_000L
-  /** One contact from a point of the page to another. */
-  private fun touch(from: Pair<Float, Float>, to: Pair<Float, Float> = from, tool: Int = MotionEvent.TOOL_TYPE_FINGER) {
+  /** One contact from a point of the page to another. With no [steps] only its end says where it went. */
+  private fun touch(from: Pair<Float, Float>, to: Pair<Float, Float> = from, tool: Int = MotionEvent.TOOL_TYPE_FINGER, steps: Int = 6) {
     rule.runOnUiThread {
       val sheet = sheet()
       val view = checkNotNull(sheet.transform)
@@ -234,7 +239,7 @@ class LottoBXLessonTest {
         now += 16
       }
       send(MotionEvent.ACTION_DOWN, from.first, from.second)
-      if (to != from) for (step in 1..6) send(MotionEvent.ACTION_MOVE, from.first + (to.first - from.first) * step / 6, from.second + (to.second - from.second) * step / 6)
+      if (to != from) for (step in 1..steps) send(MotionEvent.ACTION_MOVE, from.first + (to.first - from.first) * step / steps, from.second + (to.second - from.second) * step / steps)
       send(MotionEvent.ACTION_UP, to.first, to.second)
     }
     rule.waitForIdle()
@@ -246,13 +251,14 @@ class LottoBXLessonTest {
   }
   private val chosen get() = rule.runOnUiThread { sheet().selection.ids.toSet() }
 
-  private fun withPhoto(): NotebookDocument {
+  private fun withPhoto(pages: Int = 1): NotebookDocument {
     val file = File(app.cacheDir, "lavagna.png").apply {
       outputStream().use { Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
     val asset = Asset(NotebookArchive.sha256(file), file.length(), "image/png")
     val image = PageImage(id = "foto", asset = asset, left = 200f, top = 100f, width = 300f, height = 200f)
-    return NotebookDocument(info = NoteInfo(id = "a", title = "Lezione"), pages = listOf(NotePage(id = "p", images = listOf(image)))).also {
+    return NotebookDocument(info = NoteInfo(id = "a", title = "Lezione"), paginated = pages > 1,
+      pages = List(pages) { NotePage(id = "p$it", height = 700f, images = if (it == 0) listOf(image) else emptyList()) }).also {
       open(it, files = mapOf(asset.sha256 to file))
     }
   }
@@ -272,10 +278,14 @@ class LottoBXLessonTest {
     assertEquals(zoom, rule.runOnUiThread { sheet().transform!!.zoom }, .001)
     settle()
     assertEquals(setOf("foto"), chosen)
+    touch(450f to 260f, 430f to 300f, steps = 0)
+    val again = page.images.single()
+    assertEquals("a short pull too", 200f, again.top, 4f)
+    settle()
     touch(900f to 400f)
     settle()
     assertTrue("a touch elsewhere lets it go", chosen.isEmpty())
-    assertEquals(moved, page.images.single())
+    assertEquals(again, page.images.single())
   }
 
   @Test fun twoTouchesOnAPhotoStillZoom() {
@@ -327,6 +337,41 @@ class LottoBXLessonTest {
     touch(-25f to 200f)
     settle()
     assertTrue(chosen.isEmpty())
+  }
+
+  @Test fun aTouchBetweenTwoSheetsLetsThePhotoGo() {
+    withPhoto(pages = 3)
+    touch(350f to 200f)
+    settle()
+    assertEquals(setOf("foto"), chosen)
+    assertNull("there is paper only over and under it", rule.runOnUiThread { sheet().slotAtScreen(sheet().transform!!.toScreen(SheetPoint(350.0, 706.0))) })
+    touch(350f to 706f)
+    settle()
+    assertTrue(chosen.isEmpty())
+  }
+
+  /** One page at a time, all alike: the photo of the first does not call back who has gone to the second. */
+  @Test fun thePageDoesNotTurnBackForAPhoto() {
+    DevicePreferences(app.getSharedPreferences("quaderno.device", Application.MODE_PRIVATE)).choosePageScrollMode(PageScrollMode.HORIZONTAL)
+    withPhoto(pages = 2)
+    touch(350f to 200f)
+    button(R.string.qn_next).performClick()
+    rule.waitForIdle()
+    assertEquals("p1", page.id)
+    settle()
+    assertEquals("p1", page.id)
+    assertTrue(chosen.isEmpty())
+  }
+
+  @Test fun aLessonWhichIsRecordedTakesOnlyPictures() {
+    val photos = ScanFormat.Enter(QuadernoScanFormat.PHOTOS)
+    assertEquals(ScanFormat.Ask, scanFormat(images = 3, pdf = true, photosOnly = false))
+    assertEquals(photos, scanFormat(images = 3, pdf = true, photosOnly = true))
+    for (recording in listOf(true, false)) {
+      assertEquals(photos, scanFormat(images = 1, pdf = true, photosOnly = recording))
+      assertEquals(ScanFormat.Nothing, scanFormat(images = 0, pdf = false, photosOnly = recording))
+    }
+    assertEquals(ScanFormat.Enter(QuadernoScanFormat.PDF), scanFormat(images = 0, pdf = true, photosOnly = false))
   }
 
   @Test fun aPenOnAPhotoWritesAndAFingerWhichScrollsChoosesNothing() {

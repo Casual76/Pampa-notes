@@ -261,7 +261,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     sheet.onImage(image)
   }
   /** What a finger touched, and how the sheet was then: [image] is null where there was no photo. */
-  private class PhotoTouch(val page: String?, val image: String?, val tool: EditorTool, val zoom: Double, val at: ScreenPoint)
+  private class PhotoTouch(
+    val page: String?, val image: String?, val tool: EditorTool, val active: String, val zoom: Double, val at: ScreenPoint,
+  )
   private var photoTouch: PhotoTouch? = null
 
   /** A photo touched with a finger is chosen, to move it or make it smaller without the lasso, and a touch elsewhere lets it go.
@@ -270,7 +272,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val touch = photoTouch ?: return@Runnable
     photoTouch = null
     val view = sheet.transform ?: return@Runnable
-    if (sheet.readingOnly || isInteracting || sheet.tools.selected != touch.tool || view.zoom != touch.zoom || view.origin != touch.at) return@Runnable
+    if (sheet.readingOnly || isInteracting || sheet.tools.selected != touch.tool || sheet.page.id != touch.active || view.zoom != touch.zoom || view.origin != touch.at) return@Runnable
     if (touch.image == null) {
       if (sheet.selection.byFinger) sheet.clearSelection()
       return@Runnable
@@ -1319,6 +1321,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       sheet.invalidate()
       return
     }
+    // The first and only sign of a short pull can be the end of it.
+    if (held && !suppressed && !palm && !pinched && travelled > gripSlop()) {
+      pendingGrip = Grip.MOVE
+      panning = false
+    }
+    held = false
     val waiting = pendingGrip
     if (waiting != null) {
       lastTapTime = 0L
@@ -1380,7 +1388,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           val slot = sheet.slotAtScreen(down)
           val page = slot?.let { sheet.pages[it.index] }
           val image = slot?.let { sheet.screenToPage(down, it) }?.let { at -> page!!.images.lastOrNull { !it.locked && it.contains(at) } }
-          photoTouch = PhotoTouch(page?.id, image?.id, current.selected, view.zoom, view.origin)
+          photoTouch = PhotoTouch(page?.id, image?.id, current.selected, sheet.page.id, view.zoom, view.origin)
           sheet.postDelayed(choosePhoto, doubleTapTimeout)
         }
       }
