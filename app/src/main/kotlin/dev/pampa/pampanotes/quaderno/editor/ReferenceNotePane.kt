@@ -72,6 +72,7 @@ internal fun ReferenceNotePane(
   onPickAnother: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   clipboardAllowed: () -> Boolean = { true },
+  words: BesideWords = remember { BesideWords() },
 ) {
   val info = document.info
   val context = LocalContext.current
@@ -104,6 +105,20 @@ internal fun ReferenceNotePane(
   val readPrinted = remember(cache) { scope.printedReader(cache.pdf) { shown } }
   var loadError by remember(info.id, page.id, page.pdf, document.missingMedia) { mutableStateOf(false) }
   var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
+
+  fun copyWords() {
+    val printed = canvas?.printed ?: return
+    val chosen = printed.chosen ?: return
+    when {
+      !clipboardAllowed() -> printed.clear()
+      NoteTextClipboard.copy(context, info.id, chosen.text, info.locked) -> {
+        printed.clear()
+        if (Build.VERSION.SDK_INT < 33) onNotice(R.string.qn_pdf_copied)
+      }
+      else -> onNotice(R.string.qn_clipboard_failed)
+    }
+  }
+  SideEffect { words.copy = ::copyWords }
 
   LifecycleStartEffect(cache) {
     cache.resume()
@@ -259,6 +274,7 @@ internal fun ReferenceNotePane(
           factory = { ctx ->
             NotebookSheet(ctx).also { sheet ->
               canvas = sheet
+              words.printed = sheet.printed
               sheet.focusForReading = false
               sheet.readingOnly = true
               sheet.wet.enabled = false
@@ -269,6 +285,7 @@ internal fun ReferenceNotePane(
             cache.onFailure = { loadError = true }
             sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, allowLoad = true) }
             sheet.readPrinted = readPrinted
+            sheet.onCopyPrinted = ::copyWords
             sheet.onActivePage = ::showPage
             sheet.onReadingView = { pageId, zoom, x, y ->
               reading.view(info.id, pageId).also {
@@ -315,24 +332,14 @@ internal fun ReferenceNotePane(
           onReset = null,
           onRelease = {
             it.editor.finishEditing()
+            if (words.printed === it.printed) words.printed = null
             canvas = null
           },
         )
       }
       DockCapsule(Modifier.align(Alignment.BottomCenter)) {
         canvas?.printed?.let { printed ->
-          printed.chosen?.let { chosen ->
-            printedDock(chosen, copy = {
-              when {
-                !clipboardAllowed() -> printed.clear()
-                NoteTextClipboard.copy(context, info.id, chosen.text, info.locked) -> {
-                  printed.clear()
-                  if (Build.VERSION.SDK_INT < 33) onNotice(R.string.qn_pdf_copied)
-                }
-                else -> onNotice(R.string.qn_clipboard_failed)
-              }
-            }, everything = printed::everything, dismiss = printed::clear)
-          }
+          printed.chosen?.let { printedDock(it, ::copyWords, everything = printed::everything, dismiss = printed::clear) }
         }
       }
       if (document.paginated) {

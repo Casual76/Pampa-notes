@@ -163,12 +163,16 @@ internal fun printedDock(
   label = stringResource(R.string.qlottoca_chosen),
   trailing = { FluidCapsuleAction(FluidIcons.Close, stringResource(R.string.qn_clear_selection), dismiss) },
 ) {
-  FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qlottoca_copy), copy)
-  mark()
-  // A word or a name: a whole paragraph is nowhere else.
-  if (search != null) FluidCapsuleAction(FluidIcons.Search, stringResource(R.string.qlottoca_search), search,
-    enabled = remember(chosen) { chosen.text.length <= 80 && '\n' !in chosen.text })
-  FluidCapsuleAction(FluidIcons.Description, stringResource(R.string.qlottoca_all), everything, enabled = chosen.range != chosen.words.everything)
+  // On a phone, or next to another note, they may not all fit.
+  Row(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+    val grip = FluidPressGrip.YieldsToScroll
+    FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qlottoca_copy), copy, grip = grip)
+    mark()
+    // A word or a name: a whole paragraph is nowhere else.
+    if (search != null) FluidCapsuleAction(FluidIcons.Search, stringResource(R.string.qlottoca_search), search,
+      enabled = remember(chosen) { chosen.text.length <= 80 && '\n' !in chosen.text }, grip = grip)
+    FluidCapsuleAction(FluidIcons.Description, stringResource(R.string.qlottoca_all), everything, enabled = chosen.range != chosen.words.everything, grip = grip)
+  }
 }
 
 @Composable
@@ -185,7 +189,7 @@ internal fun PrintedHighlightAction(
       modifier = Modifier.guardDockEdit()
         .semantics { if (next != null) stateDescription = next; customActions = listOf(CustomAccessibilityAction(colors) { chooseColor(); true }) }
         .nextColor(Color(color)),
-      onLongClick = chooseColor, selected = marked)
+      onLongClick = chooseColor, selected = marked, grip = FluidPressGrip.YieldsToScroll)
   }
 }
 

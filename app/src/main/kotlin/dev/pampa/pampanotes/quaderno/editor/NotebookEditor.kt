@@ -147,6 +147,8 @@ internal fun NotebookEditor(
   /** The same, over the words of a PDF. */
   printedHighlight: Int = PRINTED_HIGHLIGHTS.first().first,
   onPrintedHighlight: (Int) -> Unit = {},
+  /** The words chosen in the note on the side: the keys and Back arrive here. */
+  beside: BesideWords? = null,
   /** N5 · Salto pendente dalla ricerca globale verso una pagina e una parola specifica (con Trova precompilato). */
   searchJump: SearchJump? = null,
   canVisitSearchJump: (SearchJump) -> Boolean = { true },
@@ -532,7 +534,8 @@ internal fun NotebookEditor(
     val lines = chosen.words.linesOn(current, chosen.range)
     val next = if (color == null) PrintedHighlight.clear(current, lines)
       else PrintedHighlight.mark(current, lines, color and 0xffffff or PRINTED_ALPHA, session.recordingTime())
-    if (next !== current && session.editFrom(current, next) == null) onNotice(R.string.qlottoca_refused)
+    if (!PrintedHighlight.fits(session.state.value.document, next)) onNotice(R.string.qn_selection_limit)
+    else if (next !== current && session.editFrom(current, next) == null) onNotice(R.string.qlottoca_refused)
     else sheet.clearSelection()
   }
 
@@ -830,6 +833,7 @@ internal fun NotebookEditor(
     else if (hits.isNotEmpty()) hits = emptyList()
     else if (pasteOffer != null) pasteOffer = null
     else if (selection.isNotEmpty() || canvas?.printed?.chosen != null) canvas?.clearSelection()
+    else if (beside?.active == true) beside.clear()
     else if (rulerVisible) rulerVisible = false
     else if (fullScreen) toggleFullScreen()
     else if (readingOnly) toggleReading()
@@ -882,7 +886,7 @@ internal fun NotebookEditor(
             return@onPreviewKeyEvent true
           }
           android.view.KeyEvent.KEYCODE_ESCAPE -> if (eyedropperActive || rulerVisible || fullScreen || readingOnly || wheel != null || selection.isNotEmpty() ||
-            canvas?.printed?.chosen != null) {
+            canvas?.printed?.chosen != null || beside?.active == true) {
             if (event.repeatCount == 0) back()
             return@onPreviewKeyEvent true
           }
@@ -892,11 +896,12 @@ internal fun NotebookEditor(
         (event.isCtrlPressed || event.isMetaPressed)) {
         when (event.keyCode) {
           android.view.KeyEvent.KEYCODE_F -> if (event.repeatCount == 0) openSearch()
-          android.view.KeyEvent.KEYCODE_C -> if (canvas?.printed?.chosen != null) {
-            if (event.repeatCount == 0) copyPrinted()
+          // The words chosen on the side are copied from here, unless some of these are chosen too.
+          android.view.KeyEvent.KEYCODE_C -> if (beside?.active == true && selection.isEmpty() && canvas?.let { sheet ->
+              sheet.printed.chosen == null && (sheet.isFocused || sheet.editor.isFocused && !sheet.editor.hasSelection())
+            } == true) {
+            if (event.repeatCount == 0) beside.copy()
           } else return@onPreviewKeyEvent false
-          android.view.KeyEvent.KEYCODE_A -> if (canvas?.printed?.chosen != null) canvas?.printed?.everything()
-            else return@onPreviewKeyEvent false
           android.view.KeyEvent.KEYCODE_Z -> if (!readingOnly) { if (event.isShiftPressed) redo() else undo() }
           android.view.KeyEvent.KEYCODE_Y -> if (!readingOnly) redo()
           android.view.KeyEvent.KEYCODE_S -> if (!event.isShiftPressed) {
@@ -1250,6 +1255,7 @@ internal fun NotebookEditor(
                 sheet.onFingerScrolls = onFingerScrolls
                 sheet.onPen = onPen
                 sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, session.canRead(asset)) }
+                sheet.onCopyPrinted = ::copyPrinted
                 sheet.readPrinted = scope.printedReader(cache.pdf) { session.state.value.document }
                 val latest = session.state.value
                 sheet.offersPicture = acceptsClipboard(false)

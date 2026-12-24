@@ -67,7 +67,7 @@ class LottoCAPrintedDeviceTest : LongNoteDeviceBench() {
         until("the sheet has a size") { sheet.transform != null }
         fun at(word: String): ScreenPoint {
           val from = words.text.indexOf(word).also { assertTrue("$word in ${words.text}", it >= 0) }
-          val box = words.lines(from until from + word.length).first()
+          val box = words.lines(from until from + word.length).first().area
           return main { sheet.pageToScreen(SheetPoint(box.center.x * page.width.toDouble(), box.center.y * page.height.toDouble())) }
         }
         var down = 0L

@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.icu.text.BreakIterator
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,6 +21,7 @@ import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.text.PrintedText
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
+import java.util.Locale
 import kotlin.math.hypot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -27,14 +29,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** The words printed on a page of a PDF, and where each of them is. */
-internal class PrintedWords(val source: PdfBackground, private val layout: FluidPageTextLayout) {
+/** The words printed on a page of a PDF, and where each of them is. [aspect] is the width of the page over its height: the places of the
+ * letters are fractions of the one and of the other. */
+internal class PrintedWords(val source: PdfBackground, private val layout: FluidPageTextLayout, private val aspect: Float = 1f) {
   /** A line of the page, or its part in a column: every choice in it is as tall as the whole line, also over «ace». */
-  private class Row(val first: Int, val last: Int, val top: Float, val bottom: Float)
+  private class Row(val first: Int, val last: Int, val top: Float, val bottom: Float, val fromRight: Boolean)
+
+  /** Some words of a line. In Arabic the first of them is at the right end. */
+  class Line(val area: Rect, val fromRight: Boolean)
 
   val text: String get() = layout.text
   private val rows: List<Row> = buildList {
     var row: Row? = null
+    var start: Rect? = null
     var last: Rect? = null
     var broken = false
     for (i in text.indices) {
@@ -42,24 +49,26 @@ internal class PrintedWords(val source: PdfBackground, private val layout: Fluid
       val box = layout.box(i)?.takeIf { it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() } ?: continue
       val line = row
       val before = last
-      row = if (line != null && before != null && line.goesOn(before, box, broken)) Row(line.first, i, minOf(line.top, box.top), maxOf(line.bottom, box.bottom)) else {
+      row = if (!broken && line != null && before != null && line.goesOn(before, box)) {
+        Row(line.first, i, minOf(line.top, box.top), maxOf(line.bottom, box.bottom), box.center.x < checkNotNull(start).center.x)
+      } else {
         line?.let(::add)
-        Row(i, i, box.top, box.bottom)
+        start = box
+        Row(i, i, box.top, box.bottom, false)
       }
       last = box
-      broken = false
+      // The sign of a divided word is on the line which it ends.
+      broken = PrintedText.secondHalf(text, i) >= 0
     }
     row?.let(::add)
   }
 
   /** [next] is on this line, just after [last]: to its right, or to its left in Arabic. A comma or an underscore stand below the
-   * letters, and are on their line all the same if nothing has broken it. */
-  private fun Row.goesOn(last: Rect, next: Rect, broken: Boolean): Boolean {
+   * letters, and are on their line all the same. */
+  private fun Row.goesOn(last: Rect, next: Rect): Boolean {
     val high = maxOf(bottom - top, next.height)
     val away = if (next.left >= last.left) next.left - last.right else last.left - next.right
-    if (away > high * 3) return false
-    val apart = maxOf(next.top - bottom, top - next.bottom)
-    return if (broken) -apart >= minOf(bottom - top, next.height) / 2 else apart <= high * .35f
+    return away * aspect <= high * 3 && maxOf(next.top - bottom, top - next.bottom) <= high * .35f
   }
 
   /** The word under the finger, or nothing: a finger on the margin does not choose the nearest line. */
@@ -84,53 +93,45 @@ internal class PrintedWords(val source: PdfBackground, private val layout: Fluid
   /** The character nearest to the finger wherever it is, the line first. */
   fun near(x: Float, y: Float): Int = layout.charAt(x, y, Float.MAX_VALUE)
 
-  /** The end of a line inside a word: the sign which PDFium puts there, or the hyphen as it is printed. */
-  private fun divided(at: Int): Boolean {
-    val sign = text.getOrNull(at) ?: return false
-    if (PrintedText.isDivision(sign)) return true
-    if (sign != '-' || text.getOrNull(at - 1)?.isLetter() != true || text.getOrNull(at + 1)?.let { it == '\r' || it == '\n' } != true) return false
-    return text.getOrNull(after(at))?.isLowerCase() == true
-  }
-  private fun after(at: Int): Int { var i = at + 1; while (text.getOrNull(i)?.isWhitespace() == true) i++; return i }
-  private fun before(at: Int): Int { var i = at - 1; while (text.getOrNull(i)?.isWhitespace() == true) i--; return i }
-
   /** With the two halves of a word divided at the end of a line, and never half of a character. */
   fun word(index: Int): IntRange {
+    fun divided(at: Int) = PrintedText.secondHalf(text, at) >= 0
+    fun before(at: Int): Int { var i = at - 1; while (text.getOrNull(i)?.isWhitespace() == true) i--; return i }
     var (start, end) = if (divided(index)) index to index else layout.wordAt(index).let { it.first to it.last }
     // The sign is one end of what has been taken, or stands just outside of it.
     while (true) {
-      val sign = if (divided(end)) end else end + 1
-      val next = after(sign)
-      if (!divided(sign) || text.getOrNull(next)?.isLetter() != true) break
+      val next = PrintedText.secondHalf(text, if (divided(end)) end else end + 1)
+      if (next < 0) break
       end = layout.wordAt(next).last
     }
     while (true) {
       val sign = if (divided(start)) start else before(start)
-      if (!divided(sign) || text.getOrNull(sign - 1)?.isLetter() != true) break
+      if (!divided(sign)) break
       start = layout.wordAt(sign - 1).first
     }
     return whole(start..end)
   }
 
+  private val letters by lazy { BreakIterator.getCharacterInstance(Locale.ROOT).also { it.setText(text) } }
+
+  /** Never half of a letter: neither one of two units, nor «e» without its accent. */
   private fun whole(range: IntRange): IntRange {
-    val start = if (text.getOrNull(range.first)?.isLowSurrogate() == true && range.first > 0) range.first - 1 else range.first
-    val end = if (text.getOrNull(range.last)?.isHighSurrogate() == true && range.last < text.lastIndex) range.last + 1 else range.last
-    return start..end
+    val after = range.last + 1
+    val start = if (letters.isBoundary(range.first)) range.first else letters.preceding(range.first)
+    val end = if (after >= text.length || letters.isBoundary(after)) after else letters.following(after)
+    return start until end
   }
 
   /** From one character to the other, whichever comes first. */
   fun between(a: Int, b: Int): IntRange = whole(minOf(a, b)..maxOf(a, b))
 
   /** What a page has to be read: all of it. */
-  val everything: IntRange? get() {
-    val first = text.indices.firstOrNull { !text[it].isWhitespace() } ?: return null
-    return first..text.indices.last { !text[it].isWhitespace() }
-  }
+  val everything: IntRange? = text.indices.firstOrNull { !text[it].isWhitespace() }?.let { it..text.indexOfLast { c -> !c.isWhitespace() } }
 
   fun copy(range: IntRange): String = PrintedText.unwrap(layout.textOf(range))
 
   /** Where [range] is, a line at a time, in fractions of the page and with some air above and below. */
-  fun lines(range: IntRange): List<Rect> = rows.mapNotNull { row ->
+  fun lines(range: IntRange): List<Line> = rows.mapNotNull { row ->
     if (row.last < range.first || row.first > range.last) return@mapNotNull null
     var left = Float.MAX_VALUE
     var right = -Float.MAX_VALUE
@@ -141,11 +142,12 @@ internal class PrintedWords(val source: PdfBackground, private val layout: Fluid
       right = maxOf(right, box.right)
     }
     val air = (row.bottom - row.top) * .12f
-    if (right > left) Rect(left.coerceIn(0f, 1f), (row.top - air).coerceIn(0f, 1f), right.coerceIn(0f, 1f), (row.bottom + air).coerceIn(0f, 1f)) else null
+    if (right <= left) null else Line(Rect(left.coerceIn(0f, 1f), (row.top - air).coerceIn(0f, 1f), right.coerceIn(0f, 1f),
+      (row.bottom + air).coerceIn(0f, 1f)), row.fromRight)
   }
 
-  fun linesOn(page: NotePage, range: IntRange): List<PrintedLine> = lines(range).map {
-    PrintedLine(it.left * page.width, it.top * page.height, it.right * page.width, it.bottom * page.height)
+  fun linesOn(page: NotePage, range: IntRange): List<PrintedLine> = lines(range).map { line ->
+    with(line.area) { PrintedLine(left * page.width, top * page.height, right * page.width, bottom * page.height) }
   }
 }
 
@@ -157,6 +159,14 @@ internal fun CoroutineScope.printedReader(pdf: NotebookPdfReader, note: () -> No
     }
   }
 
+/** The words chosen in the note on the side, for who receives the keys: the note in which one writes. */
+internal class BesideWords {
+  var printed by mutableStateOf<PrintedChoice?>(null)
+  var copy: () -> Unit = {}
+  val active get() = printed?.chosen != null
+  fun clear() { printed?.clear() }
+}
+
 /** The two ends of a choice, to make it longer or shorter. */
 internal enum class ChoiceEnd { START, FINISH }
 
@@ -166,7 +176,7 @@ internal enum class ChoiceEnd { START, FINISH }
  */
 internal class PrintedChoice(private val sheet: NotebookSheet) {
   class Chosen(val pageId: String, val words: PrintedWords, val range: IntRange) {
-    val text get() = words.copy(range)
+    val text = words.copy(range)
   }
 
   /** What the capsule acts on: it changes when the finger lifts, not at every letter it passes over. */
@@ -175,53 +185,71 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
   private var pageId = ""
   private var words: PrintedWords? = null
   private var range: IntRange? = null
-  private var lines = emptyList<Rect>()
+  private var lines = emptyList<PrintedWords.Line>()
   private var request: Job? = null
+  /** What to do if the words asked for do not become a choice. */
+  private var refused: (() -> Unit)? = null
   /** The word it began from, which stays chosen while the finger goes back over it. */
   private var origin: IntRange? = null
   private var end: ChoiceEnd? = null
+  /** As it was before an end was moved. */
+  private var before: IntRange? = null
   private var gripX = 0.0
   private var gripY = 0.0
   private val wash = Paint(Paint.ANTI_ALIAS_FLAG)
   private val drop = Path()
 
   val active get() = range != null
-  /** A finger is moving one of its ends, or has not yet left the word it chose. */
-  val moving get() = origin != null || end != null
+  /** The words have been asked for and are not here yet. */
+  val waiting get() = refused != null
 
   /** Reads the words of [page] and takes the one at [at], if when they arrive it is still [wanted]. [held] says whether the finger is
-   * still there, and goes on to take the words after it. */
-  fun press(page: NotePage, at: SheetPoint, wanted: () -> Boolean, activate: (Int) -> Unit, held: () -> Boolean) {
+   * still there, and goes on to take the words after it. [none] is called once if no word is taken, whatever the reason. */
+  fun press(page: NotePage, at: SheetPoint, wanted: () -> Boolean, activate: (Int) -> Unit, held: () -> Boolean, none: () -> Unit) {
     val read = sheet.readPrinted ?: return
     if (page.pdf == null) return
-    request?.cancel()
+    forget()
+    refused = none
     request = read(page) { found ->
       request = null
-      val now = sheet.pages.indexOfFirst { it.id == page.id }
-      if (found == null || now < 0 || sheet.pages[now].pdf != found.source || !wanted()) return@read
-      val reach = sheet.resources.displayMetrics.density * REACH_DP / sheet.pageScale(sheet.strip.slot(now))
-      val word = found.wordAt((at.x / page.width).toFloat(), (at.y / page.height).toFloat(), (reach / page.width).toFloat(), (reach / page.height).toFloat())
-        ?: return@read
-      if (now != sheet.activeIndex) activate(now)
-      if (sheet.page.id != page.id) return@read
-      sheet.clearSelection()
-      val on = held()
-      sheet.editor.finishEditing()
-      pageId = page.id
-      words = found
-      origin = word.takeIf { on }
-      take(word)
-      if (!on) settle()
+      val taken = refused != null && found != null && wanted() && take(page, at, found, activate, held)
+      if (taken) refused = null else forget()
     }
+  }
+
+  private fun take(page: NotePage, at: SheetPoint, found: PrintedWords, activate: (Int) -> Unit, held: () -> Boolean): Boolean {
+    val now = sheet.pages.indexOfFirst { it.id == page.id }
+    if (now < 0 || sheet.pages[now].pdf != found.source) return false
+    val reach = sheet.resources.displayMetrics.density * REACH_DP / sheet.pageScale(sheet.strip.slot(now))
+    val word = found.wordAt((at.x / page.width).toFloat(), (at.y / page.height).toFloat(), (reach / page.width).toFloat(), (reach / page.height).toFloat())
+      ?: return false
+    // From here on it is not a dot any more, and the choice of before goes away.
+    refused = null
+    if (now != sheet.activeIndex) activate(now)
+    if (sheet.page.id != page.id) return true
+    sheet.clearSelection()
+    val on = held()
+    sheet.editor.finishEditing()
+    // So that the keys act on it: but a note on the side does not take them away from where one writes.
+    if (sheet.focusForReading && !sheet.isFocused) sheet.requestFocus()
+    pageId = page.id
+    words = found
+    origin = word.takeIf { on }
+    show(word)
+    if (!on) settle()
+    return true
   }
 
   /** The finger has moved away before the words arrived, or it is another gesture. */
   fun forget() {
     request?.cancel()
     request = null
+    val none = refused
+    refused = null
+    none?.invoke()
   }
 
-  private fun take(next: IntRange) {
+  private fun show(next: IntRange) {
     if (next == range) return
     range = next
     lines = words?.lines(next).orEmpty()
@@ -234,7 +262,7 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
   }
 
   fun everything() {
-    take(words?.everything ?: return)
+    show(words?.everything ?: return)
     settle()
   }
 
@@ -248,9 +276,11 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
   }
 
   fun hold(end: ChoiceEnd, point: ScreenPoint) {
-    val at = edge(end) ?: return
+    val line = lineAt(end) ?: return
     this.end = end
+    before = range
     // The finger is below the words it moves over: they stay in sight.
+    val at = onScreen(line.edge(end), line.area.center.y)
     gripX = at.x - point.x
     gripY = at.y - point.y
   }
@@ -266,21 +296,31 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
     if (index < 0) return
     if (from != null) {
       val word = all.word(index)
-      take(minOf(from.first, word.first)..maxOf(from.last, word.last))
+      show(minOf(from.first, word.first)..maxOf(from.last, word.last))
     } else if (held != null) {
       // Past the other end, it becomes that one.
       val fixed = if (held == ChoiceEnd.START) now.last else now.first
-      take(all.between(fixed, index))
+      show(all.between(fixed, index))
       end = if (index < fixed) ChoiceEnd.START else if (index > fixed) ChoiceEnd.FINISH else held
     }
   }
 
+  /** The finger has lifted: this is the choice. */
   fun release() {
-    if (!moving) return
+    if (origin == null && end == null) return
     origin = null
     end = null
     settle()
     sheet.invalidate()
+  }
+
+  /** The system has taken the contact back, because it was a hand: it had chosen nothing, and moved nothing. */
+  fun abandon() {
+    if (origin != null) clear()
+    if (end != null) {
+      end = null
+      before?.let(::show)
+    }
   }
 
   fun clear() {
@@ -295,20 +335,17 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
     sheet.invalidate()
   }
 
-  /** The middle of the line at one end, on the screen: what [drag] looks for. */
-  private fun edge(end: ChoiceEnd): ScreenPoint? {
-    val line = (if (end == ChoiceEnd.START) lines.firstOrNull() else lines.lastOrNull()) ?: return null
-    val x = if (end == ChoiceEnd.START) line.left else line.right
-    return sheet.pageToScreen(SheetPoint(x * sheet.page.width.toDouble(), line.center.y * sheet.page.height.toDouble()))
-  }
+  private fun lineAt(end: ChoiceEnd) = if (end == ChoiceEnd.START) lines.firstOrNull() else lines.lastOrNull()
+  private fun PrintedWords.Line.onRight(end: ChoiceEnd) = (end == ChoiceEnd.FINISH) != fromRight
+  private fun PrintedWords.Line.edge(end: ChoiceEnd) = if (onRight(end)) area.right else area.left
+  private fun onScreen(x: Float, y: Float) = sheet.pageToScreen(SheetPoint(x * sheet.page.width.toDouble(), y * sheet.page.height.toDouble()))
 
   /** The drop hanging from the line, outside the words. */
   private fun knob(end: ChoiceEnd): ScreenPoint? {
-    val line = (if (end == ChoiceEnd.START) lines.firstOrNull() else lines.lastOrNull()) ?: return null
-    val x = if (end == ChoiceEnd.START) line.left else line.right
-    val at = sheet.pageToScreen(SheetPoint(x * sheet.page.width.toDouble(), line.bottom * sheet.page.height.toDouble()))
+    val line = lineAt(end) ?: return null
+    val at = onScreen(line.edge(end), line.area.bottom)
     val r = sheet.resources.displayMetrics.density * KNOB_DP
-    return ScreenPoint(if (end == ChoiceEnd.START) at.x - r else at.x + r, at.y + r)
+    return ScreenPoint(if (line.onRight(end)) at.x + r else at.x - r, at.y + r)
   }
 
   fun draw(canvas: Canvas, matrix: Matrix) {
@@ -317,20 +354,20 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
     wash.alpha = 70
     val w = sheet.page.width
     val h = sheet.page.height
-    canvas.withMatrix(matrix) { for (line in lines) drawRect(line.left * w, line.top * h, line.right * w, line.bottom * h, wash) }
+    canvas.withMatrix(matrix) { for (line in lines) with(line.area) { drawRect(left * w, top * h, right * w, bottom * h, wash) } }
   }
 
   fun drawEnds(canvas: Canvas) {
-    if (lines.isEmpty() || origin != null) return
+    if (origin != null) return
     val r = sheet.resources.displayMetrics.density * KNOB_DP
     for (end in ChoiceEnd.entries) {
-      val at = knob(end) ?: continue
+      val at = knob(end) ?: return
       val x = at.x.toFloat()
       val y = at.y.toFloat()
       drop.rewind()
       drop.addCircle(x, y, r, Path.Direction.CW)
       // The corner towards the words, as in the text of the system.
-      if (end == ChoiceEnd.START) drop.addRect(x, y - r, x + r, y, Path.Direction.CW) else drop.addRect(x - r, y - r, x, y, Path.Direction.CW)
+      if (lineAt(end)?.onRight(end) == true) drop.addRect(x - r, y - r, x, y, Path.Direction.CW) else drop.addRect(x, y - r, x + r, y, Path.Direction.CW)
       wash.color = Color.argb(60, 0, 0, 0)
       canvas.withTranslation(y = r * .15f) { drawPath(drop, wash) }
       wash.color = sheet.sheetAccent(false)

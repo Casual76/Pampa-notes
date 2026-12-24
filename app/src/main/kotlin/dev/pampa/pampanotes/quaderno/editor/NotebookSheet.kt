@@ -302,6 +302,8 @@ internal open class NotebookSheet(
   val printed = PrintedChoice(this)
   /** The words printed on a page of a PDF, read by who knows the note. Null: here they cannot be chosen. */
   var readPrinted: ((NotePage, (PrintedWords?) -> Unit) -> Job)? = null
+  /** Ctrl+C with some of them chosen. */
+  var onCopyPrinted: () -> Unit = {}
   val readingMark = ReadingMatch(this)
   var recordingTime: () -> AudioAnchor? = { null }
   var recordedSince: (AudioAnchor) -> AudioAnchor? = { null }
@@ -1901,8 +1903,13 @@ internal open class NotebookSheet(
     if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && !event.isAltPressed && scroll.key(event.keyCode)) {
       return true
     }
-    if (readingOnly) return super.dispatchKeyEvent(event)
     val command = !event.isAltPressed && (event.isCtrlPressed || event.isMetaPressed)
+    if (printed.chosen != null && !editor.isFocused && event.action == KeyEvent.ACTION_DOWN && command &&
+      (event.keyCode == KeyEvent.KEYCODE_C || event.keyCode == KeyEvent.KEYCODE_A)) {
+      if (event.repeatCount == 0) { if (event.keyCode == KeyEvent.KEYCODE_C) onCopyPrinted() else printed.everything() }
+      return true
+    }
+    if (readingOnly) return super.dispatchKeyEvent(event)
     if (!editor.isFocused && event.action == KeyEvent.ACTION_DOWN && command && selection.ids.isNotEmpty() &&
       (event.keyCode == KeyEvent.KEYCODE_C || event.keyCode == KeyEvent.KEYCODE_X)) {
       if (event.repeatCount == 0) copySelection(cut = event.keyCode == KeyEvent.KEYCODE_X)

@@ -290,18 +290,30 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var choosing = false
   /** When the pen was last seen, on the glass or above it: a hand which rests near it does not choose words. */
   private var penSeen = Long.MIN_VALUE / 2
+  /** The dot of a finger which lifted while the words under it were still being read: it is one only if there are no words. */
+  private var lateDot: PenStroke? = null
   private val chooseWord = Runnable {
     val press = wordPress ?: return@Runnable
-    if (!stylus && lastHover != null) return@Runnable
+    val byPen = stylus
+    val landed = downTime
+    fun hand() = !byPen && (lastHover != null || penSeen > landed)
+    if (hand()) return@Runnable
     val at = last ?: return@Runnable
     val view = sheet.transform ?: return@Runnable
     val slot = sheet.slotAtScreen(at) ?: return@Runnable
     val page = sheet.pages[slot.index]
     sheet.printed.press(page, sheet.screenToPage(at, slot),
-      wanted = { wordPress === press && !suppressed && sheet.transform?.zoom == view.zoom },
+      wanted = { wordPress === press && !suppressed && !hand() && sheet.transform?.zoom == view.zoom },
       activate = { fromContact { sheet.activatePage(it, notifySession = true) } },
+      none = {
+        wordPress = null
+        val dot = lateDot
+        lateDot = null
+        if (dot != null && dot.points.size > 0) addStroke(dot)
+      },
       held = {
         wordPress = null
+        lateDot = null
         choosing = pointer != -1
         if (choosing && !panning) {
           // The finger draws, and until now it was drawing a dot.
@@ -319,6 +331,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private fun leaveWord() {
     sheet.removeCallbacks(chooseWord)
     wordPress = null
+    sheet.printed.forget()
+  }
+
+  private fun addStroke(stroke: PenStroke) {
+    val next = sheet.extendAt((0 until stroke.points.size).maxOf { stroke.points.y(it) }.toDouble())
+    sheet.change(next.copy(strokes = StrokeAppend(next.strokes, stroke)))
   }
   /** The finger is on the photo it has chosen: farther than a touch, it moves that and not the sheet. */
   private var held = false
@@ -780,6 +798,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   private fun begin(event: MotionEvent, index: Int, stoppedFling: Boolean, fromWheel: Boolean = false) {
     stopGesture(notify = false)
+    leaveWord()
     val view = sheet.transform ?: run {
       sheet.updateInteracting()
       return
@@ -866,7 +885,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         return
       }
     }
-    val choice = sheet.printed.endAt(last!!)
+    // The pen writes, also next to them.
+    val choice = if (stylus && !sheet.readingOnly) null else sheet.printed.endAt(last!!)
     if (choice != null) {
       rulerEdgeLock = null
       rulerSheetOrigin = null
@@ -1346,13 +1366,15 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     travelled = max(travelled, hypot(event.getX(index) - down.x, event.getY(index) - down.y))
     if (choosing) {
       if (travelled > slop) sheet.printed.drag(event.screen(index))
+      choosing = false
+      sheet.printed.release()
       lastTapTime = 0L
       stopGesture()
       sheet.invalidate()
       return
     }
     // The words of a big page can arrive after the finger has lifted.
-    val reading = wordPress?.takeIf { panning && !suppressed && !palm && !pinched && travelled <= slop && event.eventTime - downTime > TAP_MS }
+    val reading = wordPress?.takeIf { !suppressed && !palm && !pinched && travelled <= slop && event.eventTime - downTime > TAP_MS }
     if (fingerInterrupted && !beyondDrift()) {
       // The one remaining fingertip never went on to write. A little drift
       // before a rejected second contact is not a request to add a dot.
@@ -1507,7 +1529,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         else -> {
           // The up event may carry the first turn that gives the writing guide its baseline.
           val guideOnUp = sample(event, index)
-          skipSheetInvalidate = finishInk(previous, guideOnUp, sheet.recordingTime())
+          val dot = if (reading != null && sheet.printed.waiting && closed == null) live() else null
+          if (dot == null) skipSheetInvalidate = finishInk(previous, guideOnUp, sheet.recordingTime()) else {
+            lateDot = finished(dot, sheet.recordingTime())
+            sheet.writing.cancel()
+          }
         }
       }
     }
@@ -1529,6 +1555,15 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     }
   }
 
+  /** With the voice which was heard while it was drawn, until [finish]. */
+  private fun finished(stroke: PenStroke, finish: AudioAnchor?): PenStroke {
+    val start = anchor
+    val audio = if (start != null && finish?.partId == start.partId) {
+      start.copy(endMs = max(start.startMs, finish.endMs))
+    } else start?.let(sheet.recordedSince)
+    return stroke.copy(audio = audio, points = stroke.points.compacted())
+  }
+
   private fun finishInk(previous: NotePage, guideOnUp: Boolean, finish: AudioAnchor?): Boolean {
     var skipSheetInvalidate = false
     val realignedOnUp = shapeDropped
@@ -1538,11 +1573,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     // the preview. Offer the entire original at lift, including its tail.
     val rawOriginal = shape?.copy(points = checkNotNull(drawing).snapshot())
     live()?.let { stroke ->
-      val start = anchor
-      val audio = if (start != null && finish?.partId == start.partId) {
-        start.copy(endMs = max(start.startMs, finish.endMs))
-      } else start?.let(sheet.recordedSince)
-      val committed = stroke.copy(audio = audio, points = stroke.points.compacted())
+      val committed = finished(stroke, finish)
+      val audio = committed.audio
       // The lowest point and not the last one: a «u» ends higher than where it went.
       val next = sheet.extendAt((0 until committed.points.size).maxOf { committed.points.y(it) }.toDouble())
       val wetActive = wet && sheet.wet.drawing
@@ -2066,8 +2098,9 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     cancelRuler(notify = false)
     cancelEyedropper(notify = false)
     sheet.study.cancel()
-    leaveWord()
-    if (choosing) sheet.printed.release()
+    sheet.removeCallbacks(chooseWord)
+    wordPress = null
+    if (choosing) sheet.printed.abandon()
     choosing = false
     sheet.removeCallbacks(inspect)
     sheet.removeCallbacks(pasteHere)
@@ -2352,7 +2385,16 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       ignoredHands = 0
       fingers.begin(event.getPointerId(0))
     }
-    if (action == MotionEvent.ACTION_POINTER_DOWN) ignoredHands = ignoredHands and (1 shl event.getPointerId(at)).inv()
+    if (action == MotionEvent.ACTION_POINTER_DOWN) {
+      ignoredHands = ignoredHands and (1 shl event.getPointerId(at)).inv()
+      // Two contacts choose no words, and the ones already taken stay.
+      leaveWord()
+      if (choosing) {
+        choosing = false
+        suppressed = true
+        sheet.printed.release()
+      }
+    }
     if (action == MotionEvent.ACTION_CANCEL) return false
     for (i in 0 until event.pointerCount) if (event.isStylus(i)) {
       if (action == MotionEvent.ACTION_POINTER_DOWN && i == at && !stylus) {
@@ -2416,6 +2458,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     awaitingContact = true
     sheet.listening.cancelTap()
     stopGesture()
+    leaveWord()
     clearMultiTap()
     lastTapTime = 0L
     sheet.invalidate()
@@ -2430,6 +2473,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     // A cancelled touch or a lost focus (a palm, the notification shade) keeps the laser's trail.
     pointerLight?.takeIf { it.drawing }?.finish()
     stopGesture()
+    leaveWord()
     clearMultiTap()
     clearHover()
     lastTapTime = 0L

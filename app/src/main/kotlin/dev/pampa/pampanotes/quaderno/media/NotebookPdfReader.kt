@@ -12,6 +12,7 @@ import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.search.SearchPosition
+import dev.pampa.pampanotes.core.quaderno.text.PrintedText
 import dev.pampa.pampanotes.quaderno.editor.PrintedWords
 import android.icu.text.BreakIterator
 import java.util.Locale
@@ -283,7 +284,8 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
       }
     }
     if (layout == null || layout.isBlank) return@reading null
-    PrintedWords(source, layout).also { words ->
+    val paper = note.pages[page.index]
+    PrintedWords(source, layout, paper.width / paper.height).also { words ->
       synchronized(lately) {
         lately.addFirst(words)
         while (lately.size > 3) lately.removeLast()
@@ -368,10 +370,13 @@ private suspend fun FluidPageTextLayout.findOnPage(
   if (isBlank) return emptyList()
   val positions = IntArray(text.length + 1)
   val task = currentCoroutineContext()
+  var after = 0
   val flat = buildString(text.length) {
     text.forEachIndexed { index, c ->
       if (index % 2048 == 0) task.ensureActive()
-      if (c.isWhitespace() && lastOrNull() == ' ') return@forEachIndexed
+      // A word divided at the end of a line is looked for whole.
+      if (index >= after) after = PrintedText.secondHalf(text, index)
+      if (index < after || c.isWhitespace() && lastOrNull() == ' ') return@forEachIndexed
       positions[length] = index
       append(if (c.isWhitespace()) ' ' else c)
     }

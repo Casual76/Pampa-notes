@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -29,6 +30,10 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.quaderno.capture.FakePcm
+import dev.pampa.pampanotes.quaderno.capture.MicPhase
+import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
+import dev.pampa.pampanotes.quaderno.capture.notebookRecorder
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.editor.PRINTED_ALPHA
 import dev.pampa.pampanotes.quaderno.editor.PRINTED_HIGHLIGHTS
@@ -38,6 +43,9 @@ import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -254,7 +262,7 @@ class LottoCAPrintedTest {
     open()
     choose("Bastiglia")
     fun edge(range: IntRange, start: Boolean): Pair<Float, Float> {
-      val line = PrintedWords(page.pdf!!, handout.layout).lines(range).let { if (start) it.first() else it.last() }
+      val line = PrintedWords(page.pdf!!, handout.layout).lines(range).let { if (start) it.first() else it.last() }.area
       return (if (start) line.left else line.right) * 1080f to line.bottom * 1526f
     }
     fun range(words: String) = handout.layout.text.indexOf(words).let { it until it + words.length }
@@ -318,19 +326,27 @@ class LottoCAPrintedTest {
     // «ace, a_l», and «no» on the next line: every sign with its own height, as PDFium gives them.
     val low = words("ace, a_l\r\nno", box(0, 8, 0), box(1, 8, 0), box(2, 8, 0), box(3, 1, 3), box(4, 0, 0), box(5, 8, 0), box(6, -2, 3), box(7, 12, 0),
       null, null, box(0, 8, 0, line = 1), box(1, 8, 0, line = 1))
-    val lines = low.lines(0..11)
+    val lines = low.lines(0..11).map { it.area }
     assertEquals(2, lines.size)
     assertEquals(.1f, lines[0].left, .001f)
     assertEquals(.18f, lines[0].right, .001f)
-    assertEquals("as tall over «ace» as over «l»", lines[0].top, low.lines(0..2).single().top, 0f)
+    assertEquals("as tall over «ace» as over «l»", lines[0].top, low.lines(0..2).single().area.top, 0f)
     assertTrue(lines[0].bottom < lines[1].top)
     // A line of two letters under one of two: they are near, and are two lines.
     assertEquals(2, words("a\r\nb", box(0, 8, 0), null, null, box(0, 12, 0, line = 1)).lines(0..3).size)
     // From the right to the left.
     val arabic = words("\u0645\u0631\u062D\u0628\u0627", box(4, 8, 3), box(3, 6, 4), box(2, 8, 4), box(1, 8, 3), box(0, 12, 0)).lines(0..4)
     assertEquals(1, arabic.size)
-    assertEquals(.1f, arabic[0].left, .001f)
-    assertEquals(.15f, arabic[0].right, .001f)
+    assertTrue("its first letter is at the right", arabic[0].fromRight && !low.lines(0..2).single().fromRight)
+    assertEquals(.1f, arabic[0].area.left, .001f)
+    assertEquals(.15f, arabic[0].area.right, .001f)
+    // Two columns at the same height: the white between them is of nobody.
+    val columns = words("si\r\nno", box(0, 8, 0), box(1, 8, 0), null, null, box(4, 8, 0), box(5, 8, 0)).lines(0..5).map { it.area }
+    assertEquals(listOf(.1f to .12f, .14f to .16f), columns.map { Math.round(it.left * 100) / 100f to Math.round(it.right * 100) / 100f })
+    // On a tall page the fractions are not alike: a gap of three letters across is not three letters high.
+    fun pair(aspect: Float) = PrintedWords(asset, FluidPageTextLayout("ab", floatArrayOf(.1f, .1f, .11f, .11f) + floatArrayOf(.15f, .1f, .16f, .11f)), aspect).lines(0..1).size
+    assertEquals(1, pair(.7f))
+    assertEquals(2, pair(1.4f))
   }
 
   @Test fun aLetterOfTwoUnitsIsNeverCutInHalf() {
@@ -338,9 +354,13 @@ class LottoCAPrintedTest {
     val x = handout.layout.text.indexOf('\uD835')
     assertEquals(x..x + 1, words.word(x))
     assertEquals(x..x + 1, words.word(x + 1))
+    val accent = "caffe\u0300 nero"
+    val apart = PrintedWords(words.source, FluidPageTextLayout(accent, FloatArray(accent.length * 4)))
+    assertEquals("the accent goes with its letter", "caffe\u0300", apart.copy(apart.between(0, 4)))
+    assertEquals("e\u0300 nero", apart.copy(apart.between(5, accent.lastIndex)))
     assertEquals(0..x + 1, words.between(x, 0))
-    val low = words.lines(words.word(handout.layout.text.indexOf("ace"))).single()
-    val tall = words.lines(handout.layout.text.indexOf("con la").let { it..it + 2 }).single()
+    val low = words.lines(words.word(handout.layout.text.indexOf("ace"))).single().area
+    val tall = words.lines(handout.layout.text.indexOf("con la").let { it..it + 2 }).single().area
     assertTrue("a line is as tall over «con» as over all of it", tall.height > low.height * 1.2f)
     assertNull("the margin is not a word", words.wordAt(.01f, .5f, .02f, .01f))
   }
@@ -381,6 +401,22 @@ class LottoCAPrintedTest {
     rule.waitForIdle()
     assertEquals("Bastiglia", clip)
     assertFalse(active)
+    // The keys arrive where one writes, and Back closes one thing at a time.
+    choose("fine")
+    beside = false
+    rule.runOnUiThread { sheet().requestFocus() }
+    key(KeyEvent.KEYCODE_C, ctrl = true)
+    assertEquals("fine", clip)
+    beside = true
+    assertFalse(active)
+    rule.runOnUiThread { model.dismissMessage() }
+    rule.waitForIdle()
+    choose("presa")
+    rule.runOnUiThread { (ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single() as androidx.activity.ComponentActivity).onBackPressedDispatcher.onBackPressed() }
+    rule.mainClock.advanceTimeBy(800)
+    rule.waitForIdle()
+    assertFalse(active)
+    assertEquals("the note is still open", "b", model.session?.noteId)
     assertTrue("the handout is only looked at", store.load("a").pages.single().strokes.isEmpty())
   }
 
@@ -391,6 +427,15 @@ class LottoCAPrintedTest {
     rule.waitUntil(10_000) { ShadowLooper.idleMainLooper(); rule.mainClock.advanceTimeBy(100); rule.onAllNodesWithText("1 di 2", substring = true).fetchSemanticsNodes().isNotEmpty() }
     rule.onNode(hasSetTextAction() and hasText("Bastiglia")).assertExists()
     shot("cerca")
+    rule.onNodeWithText(text(R.string.qn_close)).performScrollTo().performClick()
+    rule.mainClock.advanceTimeBy(800)
+    rule.waitForIdle()
+    // Divided at the end of its line, it is looked for whole and is found there.
+    choose("monar")
+    button(R.string.qlottoca_search).performClick()
+    rule.waitUntil(10_000) { ShadowLooper.idleMainLooper(); rule.mainClock.advanceTimeBy(100)
+      rule.onAllNodes(hasSetTextAction() and hasText("monarchia")).fetchSemanticsNodes().isNotEmpty() &&
+        rule.onAllNodesWithText("1 di 2", substring = true).fetchSemanticsNodes().isNotEmpty() }
     rule.onNodeWithText(text(R.string.qn_close)).performScrollTo().performClick()
     rule.mainClock.advanceTimeBy(800)
     rule.waitForIdle()
@@ -418,6 +463,42 @@ class LottoCAPrintedTest {
     assertFalse(active)
     assertEquals(1, page.strokes.size)
     assertEquals(0, handout.reads)
+  }
+
+  /** The page is slow, and the finger does not wait for it: the dot waits for the words. */
+  @Test fun whereTheFingerDrawsTheDotWaitsForTheWords() {
+    open(prepare = { model.device.chooseDrawWithFinger(true) })
+    fun pressAndLift(point: Pair<Float, Float>, reads: Int) {
+      send(MotionEvent.ACTION_DOWN, point)
+      hold()
+      rule.waitUntil(10_000) { ShadowLooper.idleMainLooper(); handout.reads == reads }
+      send(MotionEvent.ACTION_UP, point)
+      assertFalse(active)
+    }
+    fun answer(done: () -> Boolean) {
+      handout.gate!!.complete(Unit)
+      rule.waitUntil(10_000) { ShadowLooper.idleMainLooper(); rule.runOnIdle { done() } }
+      handout.gate = CompletableDeferred()
+    }
+    handout.gate = CompletableDeferred()
+    handout.scanned = true
+    pressAndLift(700f to 1_000f, 1)
+    assertTrue(page.strokes.isEmpty())
+    answer { page.strokes.size == 1 }
+    assertEquals("a dot where there are no words", 700f, page.strokes.single().points.x(0), 3f)
+    // Another movement does not wait either: the dot is before it.
+    pressAndLift(700f to 1_100f, 2)
+    send(MotionEvent.ACTION_DOWN, 300f to 1_200f)
+    assertEquals(2, page.strokes.size)
+    send(MotionEvent.ACTION_MOVE, 500f to 1_220f)
+    send(MotionEvent.ACTION_UP, 500f to 1_220f)
+    assertEquals(listOf(700f, 700f, 300f), page.strokes.map { Math.round(it.points.x(0) / 10) * 10f })
+    now += 1_000
+    handout.scanned = false
+    handout.gate = CompletableDeferred()
+    pressAndLift(at("Bastiglia"), 3)
+    answer { chosen == "Bastiglia" }
+    assertEquals("and no dot under the word", 3, page.strokes.size)
   }
 
   @Test fun whereTheFingerDrawsAStillOneTakesTheWord() {
@@ -448,7 +529,11 @@ class LottoCAPrintedTest {
     assertFalse(active)
     button(R.string.qlottoca_copy).assertDoesNotExist()
     choose("Bastiglia")
-    send(MotionEvent.ACTION_DOWN, 300f to 700f, MotionEvent.TOOL_TYPE_STYLUS)
+    // Just where the finger would carry the end of the choice.
+    val word = rule.runOnUiThread { sheet().printed.chosen!! }.let { it.words.lines(it.range).last().area }
+    val near = word.right * 1080f + 10f to word.bottom * 1526f + 10f
+    assertNotNull(rule.runOnUiThread { sheet().printed.endAt(sheet().transform!!.toScreen(SheetPoint(near.first.toDouble(), near.second.toDouble()))) })
+    send(MotionEvent.ACTION_DOWN, near, MotionEvent.TOOL_TYPE_STYLUS)
     send(MotionEvent.ACTION_MOVE, 420f to 720f, MotionEvent.TOOL_TYPE_STYLUS)
     send(MotionEvent.ACTION_UP, 420f to 720f, MotionEvent.TOOL_TYPE_STYLUS)
     assertFalse(active)
@@ -478,6 +563,59 @@ class LottoCAPrintedTest {
     assertFalse(active)
     assertEquals(0, handout.reads)
     assertEquals("only what the pen wrote", 1, page.strokes.size)
+  }
+
+  /** The words arrive when the pen is already there, or Android says that the finger was a hand. */
+  @Test fun aHandRecognisedLateGivesEverythingBack() {
+    open()
+    handout.gate = CompletableDeferred()
+    send(MotionEvent.ACTION_DOWN, at("fine"))
+    hold()
+    rule.waitUntil(10_000) { ShadowLooper.idleMainLooper(); handout.reads == 1 }
+    rule.runOnUiThread {
+      val props = arrayOf(MotionEvent.PointerProperties().apply { id = 3; toolType = MotionEvent.TOOL_TYPE_STYLUS })
+      val hover = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_ENTER, 1, props, arrayOf(MotionEvent.PointerCoords().apply { x = 400f; y = 400f }),
+        0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+      try { sheet().dispatchGenericMotionEvent(hover) } finally { hover.recycle() }
+    }
+    handout.gate!!.complete(Unit)
+    repeat(10) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); Thread.sleep(10) }
+    assertFalse(active)
+    send(MotionEvent.ACTION_UP, at("fine"))
+    now += 2_000
+    press("fine")
+    send(MotionEvent.ACTION_CANCEL, at("fine"))
+    assertFalse("it was a hand", active)
+    choose("Bastiglia")
+    val before = rule.runOnUiThread { sheet().printed.chosen }
+    val line = PrintedWords(page.pdf!!, handout.layout).lines(before!!.range).last().area
+    val end = line.right * 1080f to line.bottom * 1526f
+    send(MotionEvent.ACTION_DOWN, end, dy = 10f)
+    send(MotionEvent.ACTION_MOVE, at("della monar"), dy = 14f)
+    send(MotionEvent.ACTION_CANCEL, at("della monar"), dy = 14f)
+    assertSame("nor did it move this end", before, rule.runOnUiThread { sheet().printed.chosen })
+    button(R.string.qlottoca_copy).performClick()
+    assertEquals("Bastiglia", clip)
+  }
+
+  @Test fun twoFingersAtRestChooseNothing() {
+    open(prepare = { model.device.chooseDrawWithFinger(true) })
+    send(MotionEvent.ACTION_DOWN, at("Bastiglia"))
+    send(MotionEvent.ACTION_MOVE, at("Bastiglia"), dy = 3f)
+    rule.runOnUiThread {
+      val props = Array(2) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+      val first = checkNotNull(sheet().transform).toScreen(at("Bastiglia").let { SheetPoint(it.first.toDouble(), it.second.toDouble()) })
+      val coords = Array(2) { i -> MotionEvent.PointerCoords().apply { x = first.x.toFloat() + i * 300; y = first.y.toFloat() + 3 + i * 80; pressure = 1f; size = .05f } }
+      for (action in listOf(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), MotionEvent.ACTION_MOVE)) {
+        val event = MotionEvent.obtain(start, now, action, 2, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        try { sheet().dispatchTouchEvent(event) } finally { event.recycle() }
+        now += 16
+      }
+    }
+    hold()
+    repeat(10) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); Thread.sleep(10) }
+    assertFalse(active)
+    assertEquals(0, handout.reads)
   }
 
   @Test fun theWordsOfASlowPageArriveAfterTheLift() {
@@ -530,9 +668,30 @@ class LottoCAPrintedTest {
     assertTrue(page.strokes.isEmpty())
   }
 
-  @Test fun anotherColourIsRememberedAndTheVoiceIsKept() {
+  /** During a lesson the highlighted words are tied to what was being said, as the handwriting. */
+  @Test fun theHighlighterRemembersTheVoice() {
     open()
     assertTrue(model.session!!.reserveRecording(CaptureDraft(partId = "voce", title = "Lezione")))
+    val mic = FakePcm()
+    val wave = File(File(app.filesDir, "voice-drafts").apply { mkdirs() }, "voce.wav")
+    val started = CoroutineScope(Dispatchers.IO).async { notebookRecorder.start("voce", wave, app.filesDir, { true }, { it.confirm {} }) { mic } }
+    try {
+      rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); NotebookCapture.state.value.phase == MicPhase.RECORDING }
+      repeat(10) { mic.send(ShortArray(320)) }
+      rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); started.isCompleted && NotebookCapture.elapsedMs() >= 200L }
+      choose("Bastiglia")
+      button(R.string.qlottoca_highlight).performClick()
+      rule.waitForIdle()
+      assertEquals(AudioAnchor("voce", 200), page.strokes.single().audio)
+    } finally {
+      NotebookCapture.finish("voce")
+      rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); NotebookCapture.state.value.let { it.terminal || it.phase == MicPhase.IDLE } }
+      NotebookCapture.release("voce")
+    }
+  }
+
+  @Test fun anotherColourIsRemembered() {
+    open()
     choose("Bastiglia")
     button(R.string.qlottoca_highlight).performTouchInput { longClick() }
     rule.mainClock.advanceTimeBy(800)
@@ -551,13 +710,53 @@ class LottoCAPrintedTest {
     assertTrue(page.strokes.all { it.color and 0xffffff == green and 0xffffff })
   }
 
-  @Test fun theLassoAndTheTextToolKeepTheirOwnTouches() {
+  @Test fun oneChoiceAtATimeAndTheTextToolKeepsItsTouches() {
     val stroke = PenStroke(points = InkPoints.Builder().apply { add(300f, 700f, 0); add(500f, 720f, 10) }.snapshot())
     open(strokes = listOf(stroke))
     rule.runOnUiThread { sheet().selection.select(setOf(stroke.id)) }
     choose("Bastiglia")
-    assertTrue("one choice at a time", rule.runOnUiThread { sheet().selection.ids.isEmpty() })
+    assertTrue(rule.runOnUiThread { sheet().selection.ids.isEmpty() })
     assertEquals("Bastiglia", chosen)
-    assertEquals(EditorTool.PEN, rule.runOnUiThread { sheet().tools.selected })
+    button(R.string.qn_clear_selection).performClick()
+    button(R.string.qtools_keyboard).performClick()
+    rule.waitForIdle()
+    assertEquals(EditorTool.TEXT, rule.runOnUiThread { sheet().tools.selected })
+    send(MotionEvent.ACTION_DOWN, at("Bastiglia"))
+    hold()
+    send(MotionEvent.ACTION_UP, at("Bastiglia"))
+    assertEquals("a long touch is for the text", 0, handout.reads - 1)
+    assertFalse(active)
+  }
+
+  private fun key(code: Int, ctrl: Boolean = false) {
+    rule.runOnUiThread {
+      val meta = if (ctrl) KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON else 0
+      val window = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single().window.decorView
+      for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) window.dispatchKeyEvent(KeyEvent(now, now, action, code, 0, meta))
+    }
+    rule.waitForIdle()
+  }
+
+  @Test fun theKeysActOnTheWordsAndLeaveTheTitleItsOwn() {
+    open()
+    choose("fine")
+    key(KeyEvent.KEYCODE_A, ctrl = true)
+    assertTrue(chosen!!.startsWith("La Rivoluzione"))
+    key(KeyEvent.KEYCODE_ESCAPE)
+    assertFalse(active)
+    assertNotNull("only the choice", model.session)
+    choose("fine")
+    val title = rule.onNode(hasSetTextAction() and hasText("Dispensa"))
+    title.performClick()
+    rule.waitForIdle()
+    title.assertIsFocused()
+    key(KeyEvent.KEYCODE_A, ctrl = true)
+    assertEquals("it is the title which is written now", "fine", chosen)
+    key(KeyEvent.KEYCODE_C, ctrl = true)
+    assertEquals("fine", chosen)
+    choose("Bastiglia")
+    key(KeyEvent.KEYCODE_C, ctrl = true)
+    assertEquals("Bastiglia", clip)
+    assertFalse(active)
   }
 }

@@ -4,6 +4,7 @@ import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.InkPoints
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 import org.junit.Assert.*
 import org.junit.Test
@@ -12,7 +13,13 @@ class PrintedHighlightTest {
   private val yellow = 0x80ffda27.toInt()
   private val green = 0x8058d858.toInt()
   private fun line(left: Float, right: Float, top: Float = 100f) = PrintedLine(left, top, right, top + 20f)
-  private val PenStroke.reach get() = (points.x(0) - width / 2) to (points.x(points.size - 1) + width / 2)
+  /** What the square tip covers: half its side beyond every point. */
+  private val PenStroke.area: List<Float> get() {
+    val xs = List(points.size) { points.x(it) }
+    val ys = List(points.size) { points.y(it) }
+    return listOf(xs.min() - width / 2, ys.min() - width / 2, xs.max() + width / 2, ys.max() + width / 2)
+  }
+  private val PenStroke.reach get() = area[0] to area[2]
 
   @Test fun eachLineIsAStrokeAsTallAndAsLongAsItsWords() {
     val voice = AudioAnchor("lezione", 5_000)
@@ -54,17 +61,53 @@ class PrintedHighlightTest {
       points = InkPoints.Builder().apply { xy.forEachIndexed { i, (x, y) -> add(x, y, i * 8, .5f) } }.snapshot())
     val drawn = listOf(hand(100f to 110f, 300f to 111f, 500f to 110f), hand(100f to 110f, 500f to 110f),
       PenStroke(brush = Brush.MONOLINE, width = 20f, points = InkPoints.Builder().apply { add(100f, 110f, 0); add(500f, 110f, 0) }.snapshot()))
-    val page = NotePage(strokes = drawn)
+    // A finger has no pressure, and a dot of it has only one point.
+    val dot = PenStroke(brush = Brush.HIGHLIGHTER, color = yellow, width = 20f, points = InkPoints.Builder().apply { add(300f, 110f, 0) }.snapshot())
+    val finger = dot.copy(id = "finger", points = InkPoints.Builder().apply { add(100f, 110f, 0); add(500f, 110f, 90) }.snapshot())
+    val page = NotePage(strokes = drawn + dot + finger)
     assertSame(page, PrintedHighlight.clear(page, listOf(line(90f, 510f))))
     assertFalse(PrintedHighlight.covers(page, listOf(line(100f, 500f))))
-    assertEquals(drawn, PrintedHighlight.mark(page, listOf(line(90f, 510f)), green).strokes.dropLast(1))
+    assertEquals(page.strokes, PrintedHighlight.mark(page, listOf(line(90f, 510f)), green).strokes.dropLast(1))
+  }
+
+  @Test fun aPieceThinnerThanTheLineCoversOnlyItself() {
+    val page = PrintedHighlight.mark(NotePage(), listOf(line(100f, 200f)), yellow)
+    val left = PrintedHighlight.clear(page, listOf(line(108f, 200f)))
+    assertEquals(listOf(100f, 100f, 108f, 120f), left.strokes.single().area)
+    assertTrue(PrintedHighlight.covers(left, listOf(line(100f, 108f))))
+    assertTrue("and it can still go away", PrintedHighlight.clear(left, listOf(line(100f, 108f))).strokes.isEmpty())
+    // A narrow letter is not already green because another word is.
+    assertFalse(PrintedHighlight.covers(page, listOf(line(300f, 305f))))
+    assertFalse(PrintedHighlight.covers(page, listOf(line(198f, 203f))))
+    // As it comes back from the disk.
+    val note = NotebookDocument(pages = listOf(PrintedHighlight.mark(left, listOf(line(300f, 305f)), green)))
+    val folder = java.nio.file.Files.createTempDirectory("ca").toFile()
+    try {
+      val store = dev.pampa.pampanotes.core.quaderno.storage.NotebookStore(folder)
+      val read = store.load(store.save(note).info.id).pages.single()
+      assertTrue(PrintedHighlight.covers(read, listOf(line(300f, 305f))))
+      assertTrue(PrintedHighlight.clear(read, listOf(line(90f, 310f))).strokes.isEmpty())
+    } finally { folder.deleteRecursively() }
+  }
+
+  @Test fun theLimitsOfTheNoteAreKnownBeforeWriting() {
+    val dot = InkPoints.Builder().apply { add(1f, 1f, 0) }.snapshot()
+    val full = NotePage(id = "p", strokes = List(NotebookDocument.editableStrokes - 1) { PenStroke(id = "s$it", points = dot) })
+    val note = NotebookDocument(pages = listOf(full))
+    fun with(more: Int) = full.copy(strokes = full.strokes + List(more) { PenStroke(id = "n$it", points = dot) })
+    assertTrue("the page takes the place of its own", PrintedHighlight.fits(note, with(1)))
+    assertFalse(PrintedHighlight.fits(note, with(2)))
+  }
+
+  @Test fun aLineTallerThanTheWidestTipIsStillAValidStroke() {
+    val page = PrintedHighlight.mark(NotePage(width = 4_000f, height = 4_000f), listOf(PrintedLine(0f, 0f, 3_000f, 2_000f)), yellow)
+    NotebookDocument(pages = listOf(page)).validate()
   }
 
   @Test fun aShortWordAndALineOutOfThePageAreStillGood() {
     val page = PrintedHighlight.mark(NotePage(), listOf(line(100f, 108f), PrintedLine(-20f, -4f, 60f, 20f), PrintedLine(10f, 5_000f, 90f, 5_020f)), yellow)
     assertEquals(2, page.strokes.size)
-    assertEquals(1, page.strokes[0].points.size)
-    assertEquals(104f, page.strokes[0].points.x(0))
+    assertEquals(listOf(100f, 100f, 108f, 120f), page.strokes[0].area)
     assertEquals(0f to 60f, page.strokes[1].reach)
     assertTrue(PrintedHighlight.covers(page, listOf(line(100f, 108f))))
     assertTrue(PrintedHighlight.clear(page, listOf(line(100f, 108f))).strokes.size == 1)

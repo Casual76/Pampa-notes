@@ -69,6 +69,7 @@ import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
 import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.quaderno.diagnostics.ObserveEditorFrameMetrics
+import dev.pampa.pampanotes.quaderno.editor.BesideWords
 import dev.pampa.pampanotes.quaderno.editor.FullScreenBars
 import dev.pampa.pampanotes.quaderno.editor.LOW_WINDOW
 import dev.pampa.pampanotes.quaderno.editor.NoteThumbnail
@@ -692,6 +693,7 @@ private fun NotebookPages(
           onView = { model.unlockActiveNote(authenticator) },
           modifier = Modifier.fillMaxSize().statusBarsPadding(),
         ) {
+          val beside = remember { BesideWords() }
           Row(Modifier.fillMaxSize().onSizeChanged { splitWidthPx = it.width }) {
             Box(Modifier.weight(if (refDoc != null) dragRatio.coerceIn(0.35f, 0.65f) else 1f).fillMaxHeight()) {
               NoteClipboardScope(
@@ -770,6 +772,7 @@ private fun NotebookPages(
                     onTextHighlight = model.device::chooseTextHighlight,
                     printedHighlight = model.device.printedHighlight,
                     onPrintedHighlight = model.device::choosePrintedHighlight,
+                    beside = beside,
                     onFingerScrolls = onFingerScrolls,
                     onPen = model.device::fingerExplained,
                     searchJump = model.pendingSearchJump,
@@ -861,6 +864,7 @@ private fun NotebookPages(
                   document = refDoc,
                   reading = model.reading,
                   clipboardAllowed = { model.visibleReferenceDoc === refDoc && !model.relocked },
+                  words = beside,
                   media = model.media,
                   dark = model.referenceDark ?: initialDark ?: isSystemInDarkTheme(),
                   onDark = model::chooseReferenceDark,
