@@ -6,6 +6,7 @@
   <string name="qlottocc_pdf_here">In questa nota</string>
   <string name="qlottocc_pdf_new">In una nota nuova</string>
   <string name="qlottocc_favorite">Preferito: %1$s</string>
+  <string name="qlottocc_favorite_used">In uso</string>
   <plurals name="qlottocc_pdf_too_many">
     <item quantity="one">In questa nota non c’è posto per un’altra pagina.</item>
     <item quantity="other">In questa nota non c’è posto per altre %1$d pagine.</item>

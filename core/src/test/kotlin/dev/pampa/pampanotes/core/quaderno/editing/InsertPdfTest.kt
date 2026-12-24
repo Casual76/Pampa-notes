@@ -49,6 +49,57 @@ class InsertPdfTest {
     session.redo()
     assertTrue(session.flush())
     assertEquals(order, store.load(session.noteId).pages.map { it.id })
+    val again = folder.newFile()
+    again.outputStream().use { store.copyAsset(saved.info.id, pages[0].pdf!!.asset, it) }
+    assertEquals(pages[0].pdf!!.asset.sha256, NotebookArchive.sha256(again))
+  }
+
+  @Test fun takenBackBeforeItIsSavedAndPutThereAgainItIsWhole() = runBlocking {
+    val (store, session) = open()
+    val (file, pages) = handout(2)
+    val gone = AtomicInteger()
+    assertTrue(session.insertPdf("p2", pages, file) { gone.incrementAndGet() })
+    session.undo()
+    session.redo()
+    assertTrue(session.flush())
+    assertEquals(listOf("p0", "p1", "p2", pages[0].id, pages[1].id), store.load(session.noteId).pages.map { it.id })
+    val copy = folder.newFile()
+    copy.outputStream().use { store.copyAsset(session.noteId, pages[0].pdf!!.asset, it) }
+    assertEquals(pages[0].pdf!!.asset.sha256, NotebookArchive.sha256(copy))
+    assertEquals(1, gone.get())
+  }
+
+  @Test fun theSameHandoutTwiceIsOneFileAndItsPagesAreDifferentOnes() = runBlocking {
+    val (store, session) = open(pages = 1)
+    val (file, pages) = handout(1)
+    assertTrue(session.insertPdf("p0", pages, file))
+    val second = folder.newFile().apply { writeBytes(file.readBytes()) }
+    val gone = AtomicInteger()
+    val more = listOf(pages.single().copy(id = "altra"))
+    assertTrue(session.insertPdf("p0", more, second) { gone.incrementAndGet() })
+    assertTrue(session.flush())
+    val saved = store.load(session.noteId)
+    assertEquals(listOf("p0", "altra", pages[0].id), saved.pages.map { it.id })
+    assertEquals(1, saved.assets().size)
+    assertEquals("the second copy is given back too", 1, gone.get())
+  }
+
+  @Test fun aFullDiskKeepsThePagesAndTheirFileForTheNextTry() = runBlocking {
+    val store = NotebookStore(folder.newFolder())
+    val note = store.save(NotebookDocument(paginated = true, pages = listOf(NotePage(id = "p0"))))
+    var full = true
+    val session = NotebookSession(note) { next, files -> if (full) throw java.io.IOException("No space left on device") else store.save(next, files) }
+    val (file, pages) = handout(1)
+    val gone = AtomicInteger()
+    assertTrue(session.insertPdf("p0", pages, file) { gone.incrementAndGet() })
+    assertFalse(session.flush())
+    assertEquals(0, gone.get())
+    assertEquals(2, session.state.value.document.pages.size)
+    full = false
+    session.retry()
+    assertTrue(session.flush())
+    assertEquals(1, gone.get())
+    assertEquals(2, store.load(session.noteId).pages.size)
   }
 
   @Test fun aPageWhichHasGoneMeansTheOneWhichIsShown() {

@@ -586,7 +586,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun importPdf(request: PdfRequest) {
-    if (request.after != null) return insertPdf(request, request.after)
+    if (request.after != null) return whenUncovered { insertPdf(request, request.after) }
     val (noteId, folder, sourceRevision, uri) = request
     val input = inputSequence
     operation(R.string.qn_import_failed) {
@@ -647,6 +647,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       check(session === active && !relocked)
       kept = active.insertPdf(after, pages, file) { CoroutineScope(Dispatchers.IO).launch { file.delete() } }
       if (!kept) message = context.resources.getQuantityString(R.plurals.qlottocc_pdf_too_many, pages.size, pages.size)
+      // Its words are read from the note on the disk: what opens now must find them there.
+      else if (!active.flush()) message = context.getString(R.string.qn_failed)
     } catch (failure: FluidViewerException) {
       if (failure.failure != FluidViewerFailure.Unsupported || failure.cause != null || failure.notice != null) throw failure
       pdfRetry = request
@@ -654,6 +656,20 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     } finally {
       if (!kept) withContext(NonCancellable + Dispatchers.IO) { file.delete() }
     }
+  }
+
+  /** What was chosen for a protected note, which the system's picker has covered meanwhile. It goes in when the note is opened again. */
+  private var chosenBefore: Pair<NotebookSession, () -> Unit>? = null
+
+  private fun whenUncovered(action: () -> Unit) {
+    val active = session
+    if (active != null && relocked) chosenBefore = active to action else action()
+  }
+
+  private fun uncovered(active: NotebookSession) {
+    val (owner, action) = chosenBefore ?: return
+    chosenBefore = null
+    if (owner === active) whenReady { if (session === active) whenUncovered(action) }
   }
 
   private fun whenReady(action: () -> Unit) {
@@ -2517,7 +2533,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (!activeLocked || !relocked || authenticating) return
     viewModelScope.launch {
       if (authenticateLock(authenticator, R.string.qlock_prompt_open, info.title, targetNoteId = info.id)) {
-        if (session === active && activeLocked) access = access.grant(info.id)
+        if (session === active && activeLocked) {
+          access = access.grant(info.id)
+          uncovered(active)
+        }
       }
     }
   }
@@ -4018,6 +4037,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun leaveEditor(active: NotebookSession) {
     editorDrafts.retireInput(active)
     separateInk = null
+    chosenBefore = null
     dismissConflictResolution()
     voiceEdits = VoiceEditing(::editorInput)
     editorDrafts.clear()
@@ -4440,17 +4460,19 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val pageId = saved.remove<String>("imagePage")
     val noteId = saved.remove<String>("imageNote")
     uri ?: return@whenReady
-    operation(R.string.qn_photo_failed) {
-      val active = requireNotNull(session)
-      val state = active.state.value
-      check(state.document.info.id == noteId)
-      val index = state.document.pages.indexOfFirst { it.id == pageId }
-      require(index >= 0)
-      active.showPage(index)
-      val page = state.document.pages[index]
-      val center = if (point?.size == 2) SheetPoint(point[0], point[1])
-        else SheetPoint(page.width / 2.0, page.height / 2.0)
-      placePhoto(active, page, center, IncomingPhoto(uri))
+    whenUncovered {
+      operation(R.string.qn_photo_failed) {
+        val active = requireNotNull(session)
+        val state = active.state.value
+        check(state.document.info.id == noteId)
+        val index = state.document.pages.indexOfFirst { it.id == pageId }
+        require(index >= 0)
+        active.showPage(index)
+        val page = state.document.pages[index]
+        val center = if (point?.size == 2) SheetPoint(point[0], point[1])
+          else SheetPoint(page.width / 2.0, page.height / 2.0)
+        placePhoto(active, page, center, IncomingPhoto(uri))
+      }
     }
   }
 
