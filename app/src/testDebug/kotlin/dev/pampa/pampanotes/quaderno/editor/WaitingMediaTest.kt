@@ -104,6 +104,24 @@ class WaitingMediaTest {
     } finally { cache.dispose(); cache.pdf.dispose() }
   }
 
+  /** Lotto BR · After each stroke the sheet is drawn again only if something was waiting for the save to end. */
+  @Test fun onlyWhatWasPutOffAsksForAnotherDrawing() = runBlocking {
+    val sheet = sheet(page.copy(pdf = null))
+    val picture = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888)
+    val cache = SheetBitmaps("nota", NotebookMedia(app, NotebookStore(folder.newFolder())), this, loadPhoto = { _, _, locked -> locked(); picture })
+    try {
+      cache.bind(page.copy(pdf = null))
+      assertFalse(cache.takePutOff())
+      assertNull(cache.get(sheet, photo.asset, null, allowLoad = false))
+      assertTrue(cache.takePutOff())
+      assertFalse("once", cache.takePutOff())
+      cache.get(sheet, photo.asset, null, allowLoad = true)
+      coroutineContext.job.children.toList().joinAll()
+      assertNotNull(cache.get(sheet, photo.asset, null, allowLoad = false))
+      assertFalse("it is already on the sheet", cache.takePutOff())
+    } finally { cache.dispose(); cache.pdf.dispose() }
+  }
+
   @Test fun samePageOmissionDropsCachedPdfReleasesReaderAndCancelsPendingLoads() = runBlocking {
     val store = NotebookStore(folder.newFolder())
     val source = folder.newFile().apply { writeText("%PDF-1.6\n%%EOF") }

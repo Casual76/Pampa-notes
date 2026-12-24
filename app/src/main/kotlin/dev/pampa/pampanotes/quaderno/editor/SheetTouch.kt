@@ -541,7 +541,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       }
       MotionEvent.ACTION_POINTER_DOWN -> {
         lastTapTime = 0L
-        if (rulerMode == RulerMode.TWO_FINGER || rulerMode == RulerMode.ROTATE_HANDLE) {
+        // The hand holds the ruler and the pen draws along it, however many fingers hold it.
+        if ((rulerMode == RulerMode.TWO_FINGER || rulerMode == RulerMode.ROTATE_HANDLE) && !event.isStylus(index)) {
           return true
         }
         val activeRuler = sheet.effectiveRuler
@@ -1380,7 +1381,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         start.copy(endMs = max(start.startMs, finish.endMs))
       } else start?.let(sheet.recordedSince)
       val committed = stroke.copy(audio = audio, points = stroke.points.compacted())
-      val next = sheet.extendAt(committed.points.y(committed.points.size - 1).toDouble())
+      // The lowest point and not the last one: a «u» ends higher than where it went.
+      val next = sheet.extendAt((0 until committed.points.size).maxOf { committed.points.y(it) }.toDouble())
       val wetActive = wet && sheet.wet.drawing
       // Layout changes invalidate immediately. Otherwise use this gesture's single final redraw below.
       sheet.change(next.copy(strokes = StrokeAppend(next.strokes, committed)), invalidateNow = false)
@@ -1950,6 +1952,15 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (waiting == null || waiting.page == before.id) settle(before, if (waiting != null) waiting.finish else sheet.recordingTime())
     cancel()
     return sheet.page !== before
+  }
+
+  /**
+   * Another app, the notifications or a turn of the tablet take the sheet away from under the pen: the stroke stays as far
+   * as it got. A pass of the eraser and a selection being moved are given up, and nothing is lost with them. While the
+   * sheet is still in view only the pen counts: a finger may be the one pulling down the notifications.
+   */
+  fun keepStroke(inView: Boolean) {
+    if (drawing != null && erasing == null && !manipulating && travelled > slop && (stylus || !inView)) closeMark(leaving = true)
   }
 
   fun cancelFingerDrawing() {

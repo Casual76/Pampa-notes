@@ -1437,16 +1437,16 @@ internal open class NotebookSheet(
         if (isActive) writing.draw(canvas, view)
         val live = if (isActive) touch.live() else null
         val darkInk = dark && current.paperFollowsTheme
-        // Sullo schermo il tratto in corso e quelli appena finiti li mostra lo strato bagnato (D40); in una copia no.
-        if (live?.brush == Brush.HIGHLIGHTER) pageInk.renderer.drawLive(canvas, live, slotMatrix, darkInk)
         val hasTape = if (isActive) study.count > 0 else study.hasRevealedAny || study.animating
         inkViewport.set(slotRect.left, slotRect.top, width, height, pageScale(slot).toFloat(),
           if (hasTape) resources.displayMetrics.density else 0f)
         pageInk.renderer.drawSnapshot(canvas, current.strokes, slotMatrix, darkInk, deferTape = true,
           uncovered = if (hasTape) study::reveal else null,
           skip = if (isActive && onScreen) wet.pending else emptySet(),
-          pieces = erasedPieces(current), lifted = lifted?.lifted, viewport = inkViewport)
+          pieces = erasedPieces(current), lifted = lifted?.lifted, viewport = inkViewport,
+          marker = live?.takeIf { it.brush == Brush.HIGHLIGHTER })
         if (isActive) study.frame = pageInk.index
+        // Sullo schermo il tratto in corso e quelli appena finiti li mostra lo strato bagnato (D40); in una copia no.
         if (live != null && live.brush != Brush.HIGHLIGHTER && live.brush != Brush.TAPE && !(onScreen && wet.drawing)) {
           pageInk.renderer.drawLive(canvas, live, slotMatrix, darkInk)
         }
@@ -1987,6 +1987,7 @@ internal open class NotebookSheet(
       scroll.reset()
       cancelTextContact()
       study.cancel()
+      keepStroke(inView = true)
       touch.cancel()
       wet.handoff()
     } else wet.resume()
@@ -1999,6 +2000,7 @@ internal open class NotebookSheet(
       scroll.reset()
       commands.invalidateAccess()
       cancelTextContact()
+      keepStroke(inView = false)
       touch.cancel()
       wet.handoff(immediate = true)
       setInteracting(false)
@@ -2016,6 +2018,11 @@ internal open class NotebookSheet(
 
   /** Keeps the mark under the pen as it is now. [leaving] also settles a finger's one, before its note goes away. */
   internal fun closeMark(leaving: Boolean): Boolean = !readingOnly && touch.closeMark(leaving)
+
+  /** What is under the pen when the sheet is about to go out of view: see [SheetTouch.keepStroke]. */
+  internal fun keepStroke(inView: Boolean = false) {
+    if (!readingOnly) touch.keepStroke(inView)
+  }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()

@@ -754,6 +754,7 @@ internal fun NotebookEditor(
   KeepListening(player, allowed = !info.locked)
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
     eyedropperActive = false
+    canvas?.keepStroke()
     canvas?.editor?.finishEditing()
     val covered = session.state.value.document.info.locked
     reading.save(info.id, session.state.value.page.id, covered)
@@ -1143,7 +1144,7 @@ internal fun NotebookEditor(
                 sheet.editor.tableTooTall = { onNotice(R.string.qn_table_too_tall) }
                 cache.onFailure = { loadError = true }
                 sheet.onOverflow = { overflow = it }
-                sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, session.state.value.save == SaveState.SAVED) }
+                sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, session.canRead(asset)) }
                 val latest = session.state.value
                 sheet.offersPicture = acceptsClipboard(false)
                 sheet.selectionAllowed = acceptsClipboard
@@ -1211,7 +1212,8 @@ internal fun NotebookEditor(
                   horizontalPaging = pageScrollMode == PageScrollMode.HORIZONTAL,
                   fromLibrary = visit != null,
                 )
-                val allowMediaLoad = latest.save == SaveState.SAVED
+                // While a stroke is being saved it can wait. When a save has failed, what the file already has is still there.
+                val allowMediaLoad = latest.save == SaveState.SAVED || latest.save == SaveState.FAILED
                 val mediaBecameAllowed = allowMediaLoad && !lastAllowMediaLoad[0]
                 lastAllowMediaLoad[0] = allowMediaLoad
                 sheet.missingMedia = latest.document.missingMedia
@@ -1219,9 +1221,8 @@ internal fun NotebookEditor(
                 val visibleNow = sheet.visiblePages()
                 cache.bindVisible(visibleNow, sheet.prefetchPages(), latest.document.missingMedia, sheet,
                   allowPrefetch = allowMediaLoad)
-                if (mediaBecameAllowed && visibleNow.any { it.pdf != null || it.images.isNotEmpty() }) {
-                  sheet.invalidate()
-                }
+                // Only for what is missing: drawing a whole handout again after each stroke would slow the next one down.
+                if (mediaBecameAllowed && cache.takePutOff()) sheet.invalidate()
                 sheet.setWetHost(wetHostRef[0])
                 sheet.listening.index = if (hasAudioAnchors) built?.second else null
                 sheet.listening.currentDocument = if (hasAudioAnchors) ({ session.state.value.document }) else null

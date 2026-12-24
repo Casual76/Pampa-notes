@@ -350,7 +350,9 @@ class NotebookSession private constructor(
       page.images.size == previous.images.size && page.paper == previous.paper &&
       page.text.tables.size == previous.text.tables.size
     val addition = if (inkRecorder != null && old.document.inkAddition(previous, page) != null) page else null
-    replace(updated, if (textOnly) page.id else null, now, append = addition)
+    // Going through every page and attachment at each stroke is not needed when neither a photo nor the paper changed.
+    replace(updated, if (textOnly) page.id else null, now, append = addition,
+      sameAssets = page.images === previous.images && page.pdf == previous.pdf)
     return page
   }
 
@@ -463,6 +465,16 @@ class NotebookSession private constructor(
     }
     lastGroup = null
     return PasteResult.PASTED
+  }
+
+  /**
+   * The note on the disk has [asset] and can be read now. While a stroke is being saved it waits. After a save which did
+   * not succeed only what was arriving with it is not there.
+   */
+  fun canRead(asset: Asset): Boolean = when (current.value.save) {
+    SaveState.SAVED -> true
+    SaveState.FAILED -> synchronized(this) { asset.sha256 !in pendingFiles }
+    SaveState.SAVING, SaveState.CONFLICT -> false
   }
 
   /** N1 · La nota ha già il contenuto di questa foto (nel documento o nella sua storia): incollarla non chiede file. */

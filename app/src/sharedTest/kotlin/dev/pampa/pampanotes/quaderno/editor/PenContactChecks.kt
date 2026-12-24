@@ -493,6 +493,91 @@ internal class PenContactChecks(context: Context) {
     } finally { sheet.rulerVisible = false }
   }
 
+  /** Lotto BR · Another app, the notifications, a turn of the tablet: the stroke stays as far as it got. */
+  fun theSheetGoesAwayUnderThePen() {
+    for (hidden in listOf(false, true)) {
+      fun leave() {
+        for (back in listOf(false, true)) if (hidden) sheet.onVisibilityAggregated(back) else sheet.onWindowFocusChanged(back)
+      }
+      open()
+      send(ACTION_DOWN, pen)
+      send(ACTION_MOVE, pen.copy(x = 420f))
+      send(ACTION_MOVE, pen.copy(x = 520f, y = 380f))
+      leave()
+      val stroke = sheet.page.strokes.single()
+      assertEquals(3, stroke.points.size)
+      assertEquals(1, changes)
+      // What is left of that contact is nobody's.
+      send(ACTION_MOVE, pen.copy(x = 620f))
+      send(ACTION_UP, pen.copy(x = 620f))
+      assertSame(stroke, sheet.page.strokes.single())
+      freshDot(2)
+
+      // A pen which was only resting has not written.
+      open()
+      send(ACTION_DOWN, pen)
+      leave()
+      send(ACTION_UP, pen)
+      assertEquals(0, changes)
+
+      // A finger in view may be the one which pulls down the notifications.
+      open(useFinger = true)
+      send(ACTION_DOWN, finger)
+      send(ACTION_MOVE, finger.copy(x = 560f))
+      leave()
+      send(ACTION_UP, finger.copy(x = 560f))
+      assertEquals(if (hidden) 1 else 0, sheet.page.strokes.size)
+
+      // The eraser gives up, and what it was crossing is whole.
+      open()
+      dot()
+      val written = sheet.page
+      sheet.bind(sheet.pages, 0, sheet.tools.copy(selected = EditorTool.ERASER), false, false)
+      send(ACTION_DOWN, pen.copy(x = 200f))
+      send(ACTION_MOVE, pen.copy(x = 420f))
+      assertTrue(sheet.displayedStrokes().isEmpty())
+      leave()
+      send(ACTION_UP, pen.copy(x = 420f))
+      assertSame(written, sheet.page)
+    }
+  }
+
+  /** Lotto BR · Two fingers hold the ruler, and the pen draws along it. */
+  fun theHandHoldsTheRulerWhileThePenDraws() {
+    open()
+    sheet.rulerVisible = true
+    try {
+      val first = finger.copy(x = 400f, y = 390f)
+      val second = finger.copy(x = 700f, y = 390f, id = 9)
+      val third = 2 shl ACTION_POINTER_INDEX_SHIFT
+      send(ACTION_DOWN, first)
+      send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), first, second)
+      val held = requireNotNull(sheet.ruler)
+      val tip = pen.copy(x = 300f, y = 200f)
+      send(ACTION_POINTER_DOWN or third, first, second, tip)
+      send(ACTION_MOVE, first, second, tip.copy(x = 450f))
+      send(ACTION_MOVE, first, second, tip.copy(x = 600f))
+      send(ACTION_POINTER_UP or third, first, second, tip.copy(x = 600f))
+      send(ACTION_POINTER_UP or (1 shl ACTION_POINTER_INDEX_SHIFT), first, second)
+      send(ACTION_UP, first)
+      assertEquals(1, sheet.page.strokes.size)
+      assertTrue(sheet.page.strokes.single().points.size >= 3)
+      assertEquals(held, sheet.ruler)
+    } finally { sheet.rulerVisible = false }
+  }
+
+  /** Lotto BR · A «u» at the end of the sheet goes down and comes back up: there is room under it anyway. */
+  fun aLetterWhichComesBackUpMakesRoom() {
+    open()
+    sheet.bind(NotePage(height = 900f), sheet.tools, false, false)
+    size()
+    send(ACTION_DOWN, pen.copy(y = 400f))
+    send(ACTION_MOVE, pen.copy(x = 360f, y = 700f))
+    send(ACTION_UP, pen.copy(x = 400f, y = 400f))
+    assertEquals(1, sheet.page.strokes.size)
+    assertTrue("${sheet.page.height}", sheet.page.height > 900f)
+  }
+
   private fun size(width: Int = 1080) {
     sheet.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
       MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))

@@ -29,5 +29,8 @@ class PenContactTest {
   @Test fun turningOffFingerDrawingCancelsOnlyTheFingerEraser() = checks.turningOffFingerDrawingCancelsOnlyTheFingerEraser()
   @Test fun movementBetweenPointerTransitionsIsNotATap() = checks.movementBetweenPointerTransitionsIsNotATap()
   @Test fun navigationSeparatesTapsAndReleasesBothRulerHandles() = checks.navigationSeparatesTapsAndReleasesBothRulerHandles()
+  @Test fun aStrokeStaysWhenTheSheetGoesAwayUnderThePen() = checks.theSheetGoesAwayUnderThePen()
+  @Test fun thePenDrawsWhileTwoFingersHoldTheRuler() = checks.theHandHoldsTheRulerWhileThePenDraws()
+  @Test fun aLetterWhichComesBackUpMakesRoom() = checks.aLetterWhichComesBackUpMakesRoom()
   @Test fun anIndependentPalmDoesNotReleaseTheRulerHandle() = checks.draggingTheRulerIgnoresASeparatePalm()
 }
