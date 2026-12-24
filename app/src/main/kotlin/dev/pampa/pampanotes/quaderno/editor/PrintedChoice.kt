@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
  * letters are fractions of the one and of the other. */
 internal class PrintedWords(val source: PdfBackground, private val layout: FluidPageTextLayout, private val aspect: Float = 1f) {
   /** A line of the page, or its part in a column: every choice in it is as tall as the whole line, also over «ace». */
-  private class Row(val first: Int, val last: Int, val top: Float, val bottom: Float, val fromRight: Boolean)
+  private class Row(val first: Int, val last: Int, val top: Float, val bottom: Float)
 
   /** Some words of a line. In Arabic the first of them is at the right end. */
   class Line(val area: Rect, val fromRight: Boolean)
@@ -41,20 +41,18 @@ internal class PrintedWords(val source: PdfBackground, private val layout: Fluid
   val text: String get() = layout.text
   private val rows: List<Row> = buildList {
     var row: Row? = null
-    var start: Rect? = null
     var last: Rect? = null
     var broken = false
     for (i in text.indices) {
-      if (text[i] == '\n') broken = true
+      if (text[i] == '\n' || text[i] == '\r') broken = true
       val box = layout.box(i)?.takeIf { it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() } ?: continue
       val line = row
       val before = last
       row = if (!broken && line != null && before != null && line.goesOn(before, box)) {
-        Row(line.first, i, minOf(line.top, box.top), maxOf(line.bottom, box.bottom), box.center.x < checkNotNull(start).center.x)
+        Row(line.first, i, minOf(line.top, box.top), maxOf(line.bottom, box.bottom))
       } else {
         line?.let(::add)
-        start = box
-        Row(i, i, box.top, box.bottom, false)
+        Row(i, i, box.top, box.bottom)
       }
       last = box
       // The sign of a divided word is on the line which it ends.
@@ -95,8 +93,10 @@ internal class PrintedWords(val source: PdfBackground, private val layout: Fluid
 
   /** Letters, digits, and what can stand between them: an apostrophe, a hyphen, an accent of its own. */
   private fun plainWord(index: Int): IntRange {
-    fun part(i: Int) = text.getOrNull(i)?.let { it.isLetterOrDigit() || it in "'’-_" || PrintedText.isAccent(it) } == true
-    fun edge(i: Int) = text[i].isLetterOrDigit() || PrintedText.isAccent(text[i])
+    // An accent belongs to a letter: the one after a picture only says how to draw it.
+    fun letter(at: Int): Boolean { var i = at; while (i > 0 && PrintedText.isAccent(text[i])) i--; return text[i].isLetterOrDigit() }
+    fun part(i: Int) = i in text.indices && (text[i] in "'’-_" || letter(i))
+    fun edge(i: Int) = letter(i)
     if (!part(index)) return index..index
     var start = index
     var end = index
@@ -149,15 +149,19 @@ internal class PrintedWords(val source: PdfBackground, private val layout: Fluid
     if (row.last < range.first || row.first > range.last) return@mapNotNull null
     var left = Float.MAX_VALUE
     var right = -Float.MAX_VALUE
+    var begins = 0f
+    var ends = 0f
     for (i in maxOf(row.first, range.first)..minOf(row.last, range.last)) {
       val box = layout.box(i) ?: continue
       if (text[i].isWhitespace() && (i == range.first || i == range.last || i == row.first || i == row.last)) continue
+      if (right < left) begins = box.center.x
+      ends = box.center.x
       left = minOf(left, box.left)
       right = maxOf(right, box.right)
     }
     val air = (row.bottom - row.top) * .12f
     if (right <= left) null else Line(Rect(left.coerceIn(0f, 1f), (row.top - air).coerceIn(0f, 1f), right.coerceIn(0f, 1f),
-      (row.bottom + air).coerceIn(0f, 1f)), row.fromRight)
+      (row.bottom + air).coerceIn(0f, 1f)), fromRight = ends < begins)
   }
 
   fun linesOn(page: NotePage, range: IntRange): List<PrintedLine> = lines(range).map { line ->
@@ -204,7 +208,7 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
   /** The word it began from, which stays chosen while the finger goes back over it. */
   private var origin: IntRange? = null
   private var end: ChoiceEnd? = null
-  /** As it was before an end was moved. */
+  /** As it was before the last movement. Null when that is what has chosen the word. */
   private var before: IntRange? = null
   private var gripX = 0.0
   private var gripY = 0.0
@@ -219,18 +223,21 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
     if (page.pdf == null) return
     request?.cancel()
     val elsewhere = sheet.writesElsewhere()
+    val typing = sheet.editor.isFocused
     request = read(page) { found ->
       request = null
       // Who has gone to write the title in the meantime stays there. Who was there has come back to the page with this touch.
-      if (found != null && wanted() && (elsewhere || !sheet.writesElsewhere())) take(page, at, found, activate, held)
+      if (found != null && wanted() && (elsewhere || !sheet.writesElsewhere()) && (typing || !sheet.editor.isFocused)) take(page, at, found, activate, held)
     }
   }
 
-  private var preparing: Job? = null
+  private var prepared = ""
 
-  /** The words of [page] may be asked for in a moment. They are read to the end also if they are not, and are not read again. */
+  /** The words of [page] may be asked for in a moment. They are read to the end also if they are not, and once also if it goes wrong. */
   fun prepare(page: NotePage) {
-    if (preparing?.isActive != true) preparing = sheet.readPrinted?.invoke(page) {}
+    if (prepared == page.id) return
+    prepared = page.id
+    sheet.readPrinted?.invoke(page) {}
   }
 
   private fun take(page: NotePage, at: SheetPoint, found: PrintedWords, activate: (Int) -> Unit, held: () -> Boolean) {
@@ -248,6 +255,7 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
     if (sheet.focusForReading && !sheet.isFocused) sheet.requestFocus()
     pageId = page.id
     words = found
+    before = null
     origin = word.takeIf { on }
     show(word)
     if (!on) settle()
@@ -268,7 +276,7 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
 
   private fun settle() {
     val all = words ?: return
-    chosen = range?.let { Chosen(pageId, all, it) }
+    if (chosen?.range != range) chosen = range?.let { Chosen(pageId, all, it) }
   }
 
   fun everything() {
@@ -324,12 +332,14 @@ internal class PrintedChoice(private val sheet: NotebookSheet) {
     sheet.invalidate()
   }
 
-  /** The system has taken the contact back, because it was a hand: it had chosen nothing, and moved nothing. */
-  fun abandon() {
-    if (origin != null) clear()
-    if (end != null) {
-      end = null
-      before?.let(::show)
+  /** The system has taken the contact back, also a little after, because it was a hand: it had chosen nothing, and moved nothing. */
+  fun takeBack() {
+    val old = before
+    origin = null
+    end = null
+    if (old == null) clear() else if (active) {
+      show(old)
+      settle()
     }
   }
 

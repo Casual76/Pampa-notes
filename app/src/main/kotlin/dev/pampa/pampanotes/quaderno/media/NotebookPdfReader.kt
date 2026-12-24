@@ -376,7 +376,7 @@ private suspend fun FluidPageTextLayout.findOnPage(
       if (index % 2048 == 0) task.ensureActive()
       // A word divided at the end of a line is looked for whole.
       if (index >= after) after = PrintedText.secondHalf(text, index)
-      if (index < after || c.isWhitespace() && lastOrNull() == ' ') return@forEachIndexed
+      if (index < after || PrintedText.isSign(c) || c.isWhitespace() && lastOrNull() == ' ') return@forEachIndexed
       positions[length] = index
       append(if (c.isWhitespace()) ' ' else c)
     }

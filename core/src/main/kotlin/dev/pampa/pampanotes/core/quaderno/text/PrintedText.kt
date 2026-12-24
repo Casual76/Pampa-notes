@@ -10,7 +10,8 @@ object PrintedText {
   private const val DIVIDED_RAW = '\uFFFE'
   private const val SOFT_HYPHEN = '\u00AD'
 
-  private fun isSign(c: Char) = c == DIVIDED || c == DIVIDED_RAW || c == SOFT_HYPHEN
+  /** It is never seen on the page, whether it divides a word or not. */
+  fun isSign(c: Char) = c == DIVIDED || c == DIVIDED_RAW || c == SOFT_HYPHEN
 
   /** Where the second half begins of the word which the sign at [at] divides, or -1 when it divides none. */
   fun secondHalf(text: CharSequence, at: Int): Int {
@@ -21,7 +22,7 @@ object PrintedText {
     // One end of line, and not an empty line after it.
     if (next < text.length && (text[next] == '\n' || text[next] == '\r')) {
       next = spaces(if (text[next] == '\r' && text.getOrNull(next + 1) == '\n') next + 2 else next + 1)
-    } else if (!sign || next != at + 1) return -1
+    } else if (!sign) return -1
     val first = text.getOrNull(next) ?: return -1
     return if (if (sign) first.isLetter() else first.isLowerCase()) next else -1
   }

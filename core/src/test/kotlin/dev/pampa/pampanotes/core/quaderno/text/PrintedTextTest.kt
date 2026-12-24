@@ -14,6 +14,7 @@ class PrintedTextTest {
     check("la defini\u0002\r\nzione di limite", "la definizione di limite")
     check("la defini\u0002zione di limite", "la definizione di limite")
     check("la defini-\nzione di limite", "la definizione di limite")
+    check("la defini\u0002 zione di limite", "la definizione di limite")
     check("la prima rivoluzione anglo-\nAmericana", "la prima rivoluzione anglo- Americana")
   }
 

@@ -288,6 +288,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var wordPress: Any? = null
   /** The contact is taking the words it passes over, or carries one end of the choice. */
   private var choosing = false
+  /** The contact which has chosen, until the next one: the system can still say that it was a hand. */
+  private var chooser = -1
   /** When the pen was last seen, on the glass or above it: a hand which rests near it does not choose words. */
   private var penSeen = Long.MIN_VALUE / 2
   /** Also where the pen does nothing else, as in reading. */
@@ -308,6 +310,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       held = {
         wordPress = null
         choosing = pointer != -1
+        chooser = pointer
         if (choosing && !panning) {
           // The finger draws, and until now it was drawing a dot.
           drawing = null
@@ -883,6 +886,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       tapBox = null
       panning = false
       choosing = true
+      chooser = pointer
       sheet.printed.hold(choice, last!!)
       sheet.updateInteracting()
       return
@@ -2080,7 +2084,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     sheet.study.cancel()
     sheet.removeCallbacks(chooseWord)
     wordPress = null
-    if (choosing) sheet.printed.abandon()
+    if (choosing) sheet.printed.takeBack()
     choosing = false
     sheet.removeCallbacks(inspect)
     sheet.removeCallbacks(pasteHere)
@@ -2362,6 +2366,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (afterWriterLifted(event) || afterClosedMark(event)) return true
     val action = event.actionMasked
     val at = event.actionIndex
+    if (action == MotionEvent.ACTION_DOWN) chooser = -1
+    // It had stopped choosing when another contact arrived, and only now it is known for a hand.
+    if (!choosing && chooser == event.getPointerId(at) && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)) {
+      chooser = -1
+      if (event.flags and MotionEvent.FLAG_CANCELED != 0) sheet.printed.takeBack()
+    }
     if (action == MotionEvent.ACTION_DOWN) {
       ignoredHands = 0
       fingers.begin(event.getPointerId(0))
@@ -2379,7 +2389,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
           ignoredHands = ignoredHands or (1 shl event.getPointerId(finger))
         }
         // The pen comes down next to its hand: that contact had chosen nothing.
-        if (choosing) sheet.printed.abandon()
+        if (choosing) sheet.printed.takeBack()
         choosing = false
         if (ignoredHands != 0) fromContact { fingers.withdraw(ignoredHands) }
         fingers.clear()

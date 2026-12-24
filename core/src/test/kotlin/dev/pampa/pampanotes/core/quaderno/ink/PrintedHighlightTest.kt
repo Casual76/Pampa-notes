@@ -69,7 +69,8 @@ class PrintedHighlightTest {
     val finger = dot.copy(id = "finger", points = InkPoints.Builder().apply { add(100f, 110f, 0); add(500f, 110f, 90) }.snapshot())
     // From an app of before, upright and with no time.
     val old = dot.copy(id = "old", points = InkPoints.Builder().apply { add(300f, 20f, 0); add(300f, 400f, 0) }.snapshot())
-    val page = NotePage(strokes = drawn + dot + finger + old)
+    val upright = dot.copy(id = "upright", points = InkPoints.Builder().apply { add(110f, 110f, 0, null, 0f, 0f); add(490f, 110f, 0, null, 0f, 0f) }.snapshot())
+    val page = NotePage(strokes = drawn + dot + finger + old + upright)
     assertSame(page, PrintedHighlight.clear(page, listOf(line(90f, 510f))))
     assertFalse(PrintedHighlight.covers(page, listOf(line(100f, 500f))))
     assertEquals(page.strokes, PrintedHighlight.mark(page, listOf(line(90f, 510f)), green).strokes.dropLast(1))
@@ -106,9 +107,15 @@ class PrintedHighlightTest {
 
   @Test fun whatTheLassoHasMadeAsTallAsManyLinesIsNoLongerOfOneLine() {
     val narrow = PrintedHighlight.mark(NotePage(), listOf(line(100f, 105f)), yellow).strokes.single()
-    val tall = narrow.copy(points = InkPoints.Builder().apply { add(102f, 60f, 0, null, 0f, 0f); add(102f, 200f, 0, null, 0f, 0f) }.snapshot())
-    val page = NotePage(strokes = listOf(tall))
-    assertSame(page, PrintedHighlight.clear(page, listOf(line(95f, 110f))))
+    // Twice as large, over two lines: taking it away from the first must not take it away from the second.
+    fun sized(by: Float) = narrow.copy(width = narrow.width * by, points = InkPoints.Builder().apply {
+      for (i in 0..1) add(narrow.points.x(i), 100f + (narrow.points.y(i) - 100f) * by, 0, null, narrow.points.tilt(i), narrow.points.orientation(i))
+    }.snapshot())
+    assertTrue("as it was", PrintedHighlight.clear(NotePage(strokes = listOf(sized(1f))), listOf(line(95f, 110f))).strokes.isEmpty())
+    for (by in listOf(2f, 5f)) {
+      val page = NotePage(strokes = listOf(sized(by)))
+      assertSame(page, PrintedHighlight.clear(page, listOf(line(90f, 115f))))
+    }
   }
 
   @Test fun aLineTallerThanTheWidestTipIsStillAValidStroke() {

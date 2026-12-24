@@ -320,6 +320,9 @@ class LottoCAPrintedTest {
     // An empty line ends what is written before it.
     assertEquals("fine", words("fine-\n\nparte").let { it.copy(it.word(0)) })
     assertEquals("definizione", words("defini- \r\nzione").let { it.copy(it.word(0)) })
+    assertEquals("the sign can have a space after it", "definizione", words("defini\u0002 zione").let { it.copy(it.word(0)) })
+    // What follows a picture says how to draw it, and is not its accent.
+    assertEquals("sole", words("\u2600\uFE0Fsole").let { it.copy(it.word(4)) })
     // Three lines, and a sign which divides nothing.
     val long = words("pre\u0002\r\ncipite\u0002\r\nvolissimevolmente anglo-\r\nAmericana 12-\r\n14 -")
     assertEquals("precipitevolissimevolmente", long.copy(long.word(8)))
@@ -354,8 +357,15 @@ class LottoCAPrintedTest {
     assertEquals(.1f, arabic[0].area.left, .001f)
     assertEquals(.15f, arabic[0].area.right, .001f)
     // Two columns at the same height: the white between them is of nobody.
-    val columns = words("si\r\nno", box(0, 8, 0), box(1, 8, 0), null, null, box(4, 8, 0), box(5, 8, 0)).lines(0..5).map { it.area }
-    assertEquals(listOf(.1f to .12f, .14f to .16f), columns.map { Math.round(it.left * 100) / 100f to Math.round(it.right * 100) / 100f })
+    for (end in listOf("\r\n", "\n", "\r")) {
+      val gap = arrayOfNulls<FloatArray>(end.length)
+      val columns = words("si" + end + "no", box(0, 8, 0), box(1, 8, 0), *gap, box(4, 8, 0), box(5, 8, 0)).lines(0..3 + end.length).map { it.area }
+      assertEquals(listOf(.1f to .12f, .14f to .16f), columns.map { Math.round(it.left * 100) / 100f to Math.round(it.right * 100) / 100f })
+    }
+    // A word in Arabic in the middle of a line which is not: its drops are its own.
+    val mixed = words("a \u0628\u0627 b", box(0, 8, 0), box(1, 0, 0), box(3, 8, 0), box(2, 8, 0), box(4, 0, 0), box(5, 8, 0))
+    assertTrue(mixed.lines(2..3).single().fromRight)
+    assertFalse(mixed.lines(0..5).single().fromRight)
     // On a tall page the fractions are not alike: a gap of three letters across is not three letters high.
     fun pair(aspect: Float) = PrintedWords(asset, FluidPageTextLayout("ab", floatArrayOf(.1f, .1f, .11f, .11f) + floatArrayOf(.15f, .1f, .16f, .11f)), aspect).lines(0..1).size
     assertEquals(1, pair(.7f))
@@ -597,6 +607,23 @@ class LottoCAPrintedTest {
     send(MotionEvent.ACTION_MOVE, at("della monar"), dy = 14f)
     send(MotionEvent.ACTION_CANCEL, at("della monar"), dy = 14f)
     assertSame("nor did it move this end", before, rule.runOnUiThread { sheet().printed.chosen })
+    // Android can say it later, when another finger is already there and the choice was over.
+    fun two(action: Int, flags: Int = 0) = rule.runOnUiThread {
+      val props = Array(2) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+      val near = checkNotNull(sheet().transform).toScreen(at("della monar").let { SheetPoint(it.first.toDouble(), it.second.toDouble()) })
+      val coords = Array(2) { i -> MotionEvent.PointerCoords().apply { x = near.x.toFloat() + i * 200; y = near.y.toFloat() + 14 + i * 150; pressure = 1f; size = .05f } }
+      val event = MotionEvent.obtain(start, now, action, 2, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, flags)
+      try { sheet().dispatchTouchEvent(event) } finally { event.recycle() }
+      now += 16
+    }
+    send(MotionEvent.ACTION_DOWN, end, dy = 10f)
+    send(MotionEvent.ACTION_MOVE, at("della monar"), dy = 14f)
+    two(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT))
+    assertNotEquals("Bastiglia", chosen)
+    two(MotionEvent.ACTION_POINTER_UP, MotionEvent.FLAG_CANCELED)
+    assertEquals("Bastiglia", chosen)
+    send(MotionEvent.ACTION_CANCEL, at("della monar"))
+    assertEquals("Bastiglia", chosen)
     button(R.string.qlottoca_copy).performClick()
     assertEquals("Bastiglia", clip)
   }
@@ -648,6 +675,23 @@ class LottoCAPrintedTest {
     repeat(20) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); Thread.sleep(10) }
     assertFalse(active)
     title.assertIsFocused()
+  }
+
+  /** With a keyboard on the table, a letter begins to write without choosing the tool. */
+  @Test fun norForWhoHasBegunToWriteOnThePage() {
+    open()
+    handout.gate = CompletableDeferred()
+    send(MotionEvent.ACTION_DOWN, at("fine"))
+    hold()
+    rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(); handout.reads == 1 }
+    send(MotionEvent.ACTION_UP, at("fine"))
+    rule.runOnUiThread { sheet().editor.focusForTyping(false) }
+    rule.waitForIdle()
+    assertTrue(rule.runOnUiThread { sheet().editor.isFocused })
+    handout.gate!!.complete(Unit)
+    repeat(20) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); Thread.sleep(10) }
+    assertFalse(active)
+    assertTrue(rule.runOnUiThread { sheet().editor.isFocused })
   }
 
   @Test fun aFingerWhichLeavesBeforeTheWordsArriveChoosesNothing() {
