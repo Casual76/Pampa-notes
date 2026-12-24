@@ -127,6 +127,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** What is only a confirmation: during a lesson nobody stops writing to answer it. */
+private val IN_PASSING = setOf(
+  R.string.qlottoe_page_bookmarked_notice, R.string.qlottoe_page_bookmark_removed_notice, R.string.qlottoc_bookmark_added,
+  R.string.qlottoe_page_apply_paper_all_done, R.string.qlottoe_insert_space_done, R.string.qlottoe_saved_now, R.string.qn_pdf_copied,
+  R.string.qn_ink_copy_done, R.string.qlock_locked_done, R.string.qlock_unlocked_done, R.string.qnav_settings_clear_recents_done,
+)
+
 internal class QuadernoViewModel @JvmOverloads constructor(
   application: Application,
   private val saved: SavedStateHandle,
@@ -401,6 +408,20 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   val unsupportedRelocked get() = unsupportedOpen?.info?.let { it.locked && it.id !in unlockedNoteIds } == true
   var busy by mutableStateOf(false)
     private set
+  /** Said in passing, about something which has been done and can be seen: it goes away by itself, and nobody has to answer. */
+  class Passing(val text: String, val number: Long)
+  var passing by mutableStateOf<Passing?>(null)
+    private set
+  private var passed = 0L
+    private set
+  fun forgetPassing(said: Passing) { if (passing === said) passing = null }
+  fun say(text: Int) = context.getString(text).let { if (text in IN_PASSING) pass(it) else message = it }
+
+  /** Only to who is there: not over the cover of a note, nor to who comes back when it is old. */
+  private fun pass(text: String) {
+    if (foregroundGeneration.value != null && !relocked) passing = Passing(text, ++passed)
+  }
+
   private var said by mutableStateOf<String?>(null)
   /** Ink which could not be put back. It is said after every other message, and none of them takes its place: that a voice has come back
    * does not say that the page has. */
@@ -717,7 +738,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     separateInk = null
     refresh()
     if (session === current && backgroundGeneration == generation) {
-      message = context.getString(R.string.qn_ink_copy_done)
+      say(R.string.qn_ink_copy_done)
     }
   }
 
@@ -1789,11 +1810,29 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       info.id !in unsupportedIds && DocumentKind.isSupported(info.kind) &&
         info.trashedAt == null && !info.locked && info.id != access.protectedId && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
     }
-    val count = withContext(Dispatchers.IO) { store.batchUpdateTags(ids, add, remove, allowed = allowed) }
-    if (count > 0) {
-      refresh()
-      message = context.resources.getQuantityString(R.plurals.qlottoe_batch_tags_updated, count, count)
-    }
+    val failed = linkedSetOf<String>()
+    val count = withContext(Dispatchers.IO) { store.batchUpdateTags(ids, add, remove, failed, allowed) }
+    // One which is protected would not take the tag in any case: there is nothing to try again.
+    catalog.notes.forEach { if (it.locked) failed -= it.id }
+    val names = titled(failed)
+    if (count > 0) refresh()
+    tagged(R.plurals.qlottoe_batch_tags_updated, count, failed.size, names)
+  }
+
+  /** The first of these notes by name, as they are in the library now: a note which cannot be written may not be read either in a moment. */
+  private fun titled(ids: Set<String>): String {
+    val named = catalog.notes.filter { it.id in ids && !it.locked }.take(3)
+    val lines = listOfNotNull(named.joinToString(", ") { "«${it.title.ifBlank { context.getString(R.string.note_untitled) }}»" }.takeIf { named.isNotEmpty() },
+      if (named.isEmpty() || named.size == ids.size) null else context.getString(R.string.qn_more_files, ids.size - named.size))
+    return lines.joinToString("\n")
+  }
+
+  /** How it went: which notes have to be tried again, and not only how many have changed. */
+  private fun tagged(done: Int, count: Int, failed: Int, names: String) {
+    val said = if (count > 0) context.resources.getQuantityString(done, count, count) else context.getString(R.string.qlottocf_tags_same)
+    if (failed == 0) pass(said)
+    else message = listOfNotNull(said.takeIf { count > 0 }, context.resources.getQuantityString(R.plurals.qlottocf_tags_failed, failed, failed),
+      names.takeIf { it.isNotEmpty() }).joinToString("\n\n")
   }
 
   private suspend fun recoverBeforeTagChange(tag: String) {
@@ -1815,11 +1854,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       info.id !in unsupportedIds && DocumentKind.isSupported(info.kind) &&
         info.trashedAt == null && !info.locked && info.id != access.protectedId && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
     }
-    val count = withContext(Dispatchers.IO) { store.renameTagGlobally(from, to, allowed = allowed) }
-    if (count > 0) {
-      refresh()
-      message = context.resources.getQuantityString(R.plurals.qlottoe_tag_global_updated, count, count)
-    }
+    val failed = linkedSetOf<String>()
+    val count = withContext(Dispatchers.IO) { store.renameTagGlobally(from, to, failed, allowed) }
+    val names = titled(failed)
+    if (count > 0) refresh()
+    if (count > 0 || failed.isNotEmpty()) tagged(R.plurals.qlottoe_tag_global_updated, count, failed.size, names)
     onCompleted(count)
   }
 
@@ -1832,11 +1871,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       info.id !in unsupportedIds && DocumentKind.isSupported(info.kind) &&
         info.trashedAt == null && !info.locked && info.id != access.protectedId && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
     }
-    val count = withContext(Dispatchers.IO) { store.deleteTagGlobally(tag, allowed = allowed) }
-    if (count > 0) {
-      refresh()
-      message = context.resources.getQuantityString(R.plurals.qlottoe_tag_global_updated, count, count)
-    }
+    val failed = linkedSetOf<String>()
+    val count = withContext(Dispatchers.IO) { store.deleteTagGlobally(tag, failed, allowed) }
+    val names = titled(failed)
+    if (count > 0) refresh()
+    if (count > 0 || failed.isNotEmpty()) tagged(R.plurals.qlottoe_tag_global_updated, count, failed.size, names)
     onCompleted(count)
   }
 
@@ -2638,7 +2677,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         restoreInk(id)
       }
       refresh()
-      message = context.getString(when {
+      say(when {
         result.published != target -> R.string.qn_failed
         target -> R.string.qlock_locked_done
         else -> R.string.qlock_unlocked_done
@@ -2688,6 +2727,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun onAppBackground() {
+    // Of what was done in a note nothing is said over the cover of it, nor to who comes back later.
+    passing = null
     keepTable()
     separateInk = null
     foregroundGeneration.value = null
@@ -2852,7 +2893,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun clearRecentsAndPositions() {
     device.clearRecent()
     reading.clear()
-    message = context.getString(R.string.qnav_settings_clear_recents_done)
+    say(R.string.qnav_settings_clear_recents_done)
   }
 
   /** A voice which waits for room is not a recording which can be ended. */
@@ -3648,6 +3689,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       if (!saveAndFinish(active, leaveDraft = draft != null)) return@operation
       val left = active.noteId
       val path = previousNotes
+      // D54 · It can be seen again without asking only if it was protected and open, and nobody has gone away in the meantime.
+      val seen = backgroundGeneration.takeIf { activeLocked && !relocked }
       leaveEditor(active)
       val (target, returnTo) = if (next != null) {
         next to path.filter { it != left && it != next } + left
@@ -3672,9 +3715,18 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         throw cancelled
       } catch (_: Exception) {
         QuadernoMetrics.cancelOpen(target)
-        clearReference()
-        previousNotes = emptyList()
-        refresh()
+        // Who has asked for that note is told that it does not open, and stays in the one where they were writing.
+        val back = if (next == null) null else try { prepareEditor(left) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+        if (back != null) {
+          if (seen == backgroundGeneration && foregroundGeneration.value != null && back.document.info.locked) access = access.grant(left)
+          activate(back, returnTo = path)
+          if (message == null) message = context.getString(R.string.qlottocf_not_opened)
+        } else {
+          clearReference()
+          previousNotes = emptyList()
+          refresh()
+          if (next != null && message == null) message = context.getString(R.string.qlottocf_not_opened)
+        }
       }
     } finally {
       if (unlockedNext && next != null) access = access.revoke(next)
@@ -4121,6 +4173,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     editorDrafts.retireInput(active)
     separateInk = null
     chosenBefore = null
+    passing = null
     InkClipboard.leave(active.noteId)
     dismissConflictResolution()
     voiceEdits = VoiceEditing(::editorInput)

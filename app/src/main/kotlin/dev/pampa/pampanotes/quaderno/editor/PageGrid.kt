@@ -143,6 +143,8 @@ internal fun PageGrid(
   chosen: List<String>,
   /** Spostare e scegliere: in sola lettura non si offre né l'uno né l'altro. */
   editable: Boolean,
+  /** Pages can be chosen: always where they can be moved, and also where they can only be given to somebody. */
+  choosable: Boolean = editable,
   commandKey: Any? = null,
   onOpen: (Int) -> Unit,
   onToggle: (String) -> Unit,
@@ -194,8 +196,11 @@ internal fun PageGrid(
 
   // Il tocco fuori, il trascinamento dentro: nel passaggio principale chi trascina vede per primo il sollevamento
   // e sa se la pagina si è mossa (senza, si comincia a scegliere).
-  val taps = Modifier.pointerInput(ids, selecting, chosen, editable, commandKey) {
-    detectTapGestures(onLongPress = {}, onTap = { at ->
+  val taps = Modifier.pointerInput(ids, selecting, chosen, editable, choosable, commandKey) {
+    detectTapGestures(onLongPress = { at ->
+      // Where nothing can be moved, holding only begins to choose.
+      if (!editable && choosable) (itemAt(at)?.key as? String)?.let { latestStart(it) }
+    }, onTap = { at ->
       val id = itemAt(at)?.key as? String ?: return@detectTapGestures
       val index = ids.indexOf(id)
       if (latestSelecting) latestToggle(id) else if (index >= 0) latestOpen(index)
@@ -316,7 +321,7 @@ internal fun PageGrid(
           count = order.size,
           current = position == current && dragged == null,
           selected = if (selecting) id in chosen else null,
-          editable = editable,
+          choosable = choosable,
           thumbnails = thumbnails,
           // Il posto della pagina sollevata resta vuoto; le compagne del gruppo si attenuano.
           modifier = Modifier
@@ -359,7 +364,7 @@ private fun PageTile(
   count: Int,
   current: Boolean,
   selected: Boolean?,
-  editable: Boolean,
+  choosable: Boolean,
   thumbnails: PageThumbnails,
   modifier: Modifier,
   onOpen: () -> Unit,
@@ -415,7 +420,7 @@ private fun PageTile(
           if (marks.isNotEmpty()) stateDescription = marks
           role = Role.Button
           onClick(open) { onOpen(); true }
-          if (editable) onLongClick(select) { onSelect(); true }
+          if (choosable) onLongClick(select) { onSelect(); true }
           customActions = buildList {
             onEarlier?.let { add(CustomAccessibilityAction(earlier) { it(); true }) }
             onLater?.let { add(CustomAccessibilityAction(later) { it(); true }) }

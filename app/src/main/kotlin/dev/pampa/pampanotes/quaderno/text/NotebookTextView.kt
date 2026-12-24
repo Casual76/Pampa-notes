@@ -303,6 +303,9 @@ class NotebookTextView(context: Context) : EditText(context) {
     return clipboard.connection(outAttrs, input)
   }
 
+  /** With the keys, while nobody is writing: words go where the first letter would go, a photo on the sheet. */
+  internal fun pasteOnSheet(plain: Boolean) = reportClipboard(clipboard.paste(plain) { focusForTyping(false) })
+
   internal fun pastePhoto(): Boolean = clipboard.paste(imageOnly = true) == NotebookClipboard.Result.DONE
 
   private fun reportClipboard(result: NotebookClipboard.Result) {

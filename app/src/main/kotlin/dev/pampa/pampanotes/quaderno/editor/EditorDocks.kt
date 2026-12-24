@@ -237,7 +237,7 @@ internal fun tapeReadingDock(study: TapeStudy?): DockFace? {
     FluidCapsuleAction(
       if (allRevealed) FluidIcons.VisibilityOff else FluidIcons.Visibility,
       stringResource(if (allRevealed) R.string.qlottoe_tape_reading_cover_all else R.string.qlottoe_tape_reading_reveal_all),
-      { if (allRevealed) study.coverAll() else study.revealAll() },
+      { if (allRevealed) study.coverPage() else study.revealAll() },
     )
   }
 }

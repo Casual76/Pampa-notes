@@ -1631,7 +1631,7 @@ internal fun NotebookEditor(
   }
   if (note.paginated) PageList(state, session, pageList, media, readingOnly = readingOnly, onNotice = onNotice,
     onJump = { index -> canvas?.scrollToPage(index) }, isOpen = { pageList }, isReadingOnly = { readingOnly },
-    onSend = onSendPages, onShare = onSharePages) {
+    onSend = onSendPages, onShare = onSharePages.takeUnless { info.locked }) {
     pageList = false
   }
   if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf, sensitive = info.locked)
@@ -1685,6 +1685,7 @@ internal fun NotebookEditor(
         add(NoteCommand(R.string.qn6_table_insert, FluidIcons.TableChart) {
           finish()
           focus.clearFocus()
+          follow = false
           createTable = true
         })
         if (InkClipboard.entry != null) add(NoteCommand(R.string.qn_paste_ink, FluidIcons.Inbox) { pasteInk(null) })
@@ -1837,6 +1838,8 @@ internal fun NotebookEditor(
           if (onSharePdf != null || onSharePage != null || onSharePageRegion != null) {
             add(NoteCommand(R.string.qn6_share, FluidIcons.Share) {
               finish()
+              // The page which is shared is the one which is seen now, also if the voice goes on.
+              follow = false
               shareSheet = true
             })
           }

@@ -135,14 +135,21 @@ internal class NotebookPlayer internal constructor(
     }
   }
 
-  fun play(note: NotebookDocument, partId: String, positionMs: Long = 0L) =
-    playFrom(note, partId, positionMs, null)
+  /** The part of which a cut is being tried, from when it is asked until something else is. */
+  val previewing: String? get() = trying?.partId
+  private class Try(val partId: String)
+  @Volatile private var trying: Try? = null
+
+  fun play(note: NotebookDocument, partId: String, positionMs: Long = 0L, preview: Boolean = false) =
+    playFrom(note, partId, positionMs, null, preview)
 
   fun playLinked(note: NotebookDocument, anchor: AudioAnchor, leadSeconds: Int) =
     playFrom(note, anchor.partId, anchor.startMs, leadSeconds)
 
-  private fun playFrom(note: NotebookDocument, partId: String, positionMs: Long, leadSeconds: Int?) {
+  private fun playFrom(note: NotebookDocument, partId: String, positionMs: Long, leadSeconds: Int?, preview: Boolean = false) {
     if (!permit()) return
+    val attempt = if (preview) Try(partId) else null
+    trying = attempt
     val asked = taken.get()
     val queued = commands.trySend {
       wish = asked
@@ -150,7 +157,11 @@ internal class NotebookPlayer internal constructor(
         val index = recording.parts.indexOfFirst { it.id == partId }
         if (index < 0) continue
         val source = Source(note.info.id, recording.parts, index, note.missingMedia)
-        if (!source.available) return@trySend
+        if (!source.available) {
+          // What was heard before goes on: it is not a try.
+          if (trying === attempt) trying = null
+          return@trySend
+        }
         val cue = if (leadSeconds != null || source.part.isTrimmed) Cue(positionMs, leadSeconds) else null
         val current = active
         if (current != null && selected == source) {
@@ -220,6 +231,7 @@ internal class NotebookPlayer internal constructor(
   }
 
   fun stop() {
+    trying = null
     command { clear() }
   }
 

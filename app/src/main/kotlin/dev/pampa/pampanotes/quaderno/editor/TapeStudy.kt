@@ -118,6 +118,9 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
 
   fun revealAll() = show(strips.mapTo(mutableSetOf()) { it.id })
 
+  /** The strips of this page, which the counter speaks of. An answer left open on another page stays open. */
+  fun coverPage() = show(emptySet())
+
   fun coverAll() {
     if (sheet.reducedMotion) {
       motions.clear()

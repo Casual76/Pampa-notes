@@ -1192,10 +1192,13 @@ class NotebookSession private constructor(
     val inlineImageIds = page.text.figures.mapNotNullTo(hashSetOf()) { it.imageId }
     val movedImageIndices = HashSet<Int>()
     for ((idx, img) in page.images.withIndex()) {
-      if (!img.locked && img.id !in inlineImageIds && img.top >= cutoff) {
+      // As it is seen: a photo which has been turned reaches higher and lower than its own sides.
+      val middle = img.top + img.height / 2.0
+      val top = (middle - img.halfReach()).toFloat()
+      if (!img.locked && img.id !in inlineImageIds && top >= cutoff) {
         movedImageIndices += idx
-        if (img.top < minMovedTop) minMovedTop = img.top
-        val bottom = img.top + img.height
+        if (top < minMovedTop) minMovedTop = top
+        val bottom = (middle + img.halfReach()).toFloat()
         if (bottom > maxMovedBottom) maxMovedBottom = bottom
       }
     }

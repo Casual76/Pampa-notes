@@ -31,13 +31,14 @@ object PrintedHighlight {
   fun mark(page: NotePage, lines: List<PrintedLine>, color: Int, audio: AudioAnchor? = null): NotePage {
     val before = page.strokes.mapNotNull { stroke -> stroke.audio?.let { time -> stroke.band()?.let { it to time } } }
     val drawn = lines.mapNotNull {
-      it.onPage(page)?.let { line ->
+      it.onPage(page)?.let { seen ->
+        val line = seen.flat(seen.vertical)
         // In pieces, it is still the line which was highlighted then: what is left white of it counts, and not how many they are.
-        val had = before.filter { (band, _) -> band.lies(line) }.groupBy({ it.second }, { it.first }).mapValues { (_, bands) ->
+        val had = before.map { (band, time) -> band.flat(seen.vertical) to time }.filter { (band, _) -> band.lies(line) }.groupBy({ it.second }, { it.first }).mapValues { (_, bands) ->
           val white = bands.fold(listOf(line.left to line.right)) { left, band -> left.minus(band.left, band.right) }
           line.width - white.sumOf { (it.second - it.first).toDouble() }
         }.maxByOrNull { it.value }?.takeIf { it.value >= line.width / 2 }
-        stroke(line, color, had?.key ?: audio)
+        stroke(seen, color, had?.key ?: audio)
       }
     }
     return if (drawn.isEmpty()) page else page.copy(strokes = without(page.strokes, lines) + drawn)

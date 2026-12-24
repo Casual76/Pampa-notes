@@ -1092,6 +1092,10 @@ private fun AudioPartTrimEditor(
           )
         }
       }
+      DisposableEffect(part.id) {
+        // It was only a try: closing the cut ends it, and is not a lesson which goes on.
+        onDispose { if (player.previewing == part.id) player.stop() }
+      }
       FluidRangeSlider(
         value = range,
         onValueChange = { range = it },
@@ -1119,11 +1123,11 @@ private fun AudioPartTrimEditor(
             )
             val previewNote = note.copy(
               recordings = note.recordings.map { rec ->
-                if (rec.id != recordingId) rec
-                else rec.copy(parts = rec.parts.map { if (it.id == part.id) previewPart else it })
+                // Only what is being cut: at its end there is nothing after it.
+                if (rec.id != recordingId) rec else rec.copy(parts = listOf(previewPart))
               },
             )
-            player.play(previewNote, part.id, startMs)
+            player.play(previewNote, part.id, startMs, preview = true)
           },
           style = FluidButtonStyle.Plain,
           grip = FluidPressGrip.YieldsToScroll,

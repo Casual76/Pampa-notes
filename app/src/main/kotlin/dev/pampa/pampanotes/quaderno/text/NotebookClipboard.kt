@@ -104,7 +104,8 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     return Result.DONE
   }
 
-  fun paste(plain: Boolean = false, imageOnly: Boolean = false): Result {
+  /** What was copied is read once: Android says it to who is looking each time. [ready] is asked when there are words to put. */
+  fun paste(plain: Boolean = false, imageOnly: Boolean = false, ready: () -> Boolean = { true }): Result {
     if (!allowed) return Result.FAILED
     val clip = try {
       manager?.primaryClip
@@ -122,7 +123,7 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     }
     if (imageOnly) return Result.FAILED
     val content = item.text ?: return Result.FAILED
-    if (content.isEmpty()) return Result.FAILED
+    if (content.isEmpty() || !ready()) return Result.FAILED
     val fragment = if (plain) PageText(content.toString()) else BodyClipboard.decode(content)
     val rejoin = !plain && lastCut?.matches(clip) == true
     if (fragment.tables.isNotEmpty()) {
