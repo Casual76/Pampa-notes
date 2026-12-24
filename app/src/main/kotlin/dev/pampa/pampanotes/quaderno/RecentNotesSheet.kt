@@ -16,6 +16,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidMetrics
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffold
 import dev.antigravity.fluidengine.ui.fluid.fluidFormatLocale
 import dev.antigravity.fluidengine.ui.fluid.fluidGroupedItems
+import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
@@ -37,6 +38,8 @@ internal fun RecentNotesSheet(
   loadFolder: (suspend () -> List<NoteInfo>)? = null,
   activeNoteId: String? = null,
   title: String = stringResource(R.string.qnav_switch),
+  /** A note which is not there yet, before the others. */
+  onNew: (() -> Unit)? = null,
 ) {
   FluidGlassSheet(visible = visible, onDismissRequest = onDismiss, paneTitle = title) {
     var tab by rememberSaveable(visible, activeNoteId) { mutableStateOf(SwitchTab.Recent) }
@@ -69,6 +72,9 @@ internal fun RecentNotesSheet(
             onClick = { tab = SwitchTab.Folder },
           )
         }
+      }
+      if (onNew != null) FluidListGroup {
+        FluidListRow(title = stringResource(R.string.qlibrary_new_note), subtitle = stringResource(R.string.qlottoby_new_detail), onClick = onNew)
       }
       val shown = notes ?: return@FluidSheetScaffold
       if (shown.isEmpty()) {

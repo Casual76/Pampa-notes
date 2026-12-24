@@ -157,6 +157,8 @@ internal fun PageList(
   onJump: (Int) -> Unit = {},
   isOpen: (() -> Boolean)? = null,
   isReadingOnly: (() -> Boolean)? = null,
+  onSend: ((Set<String>, Boolean) -> Unit)? = null,
+  onShare: ((Set<String>) -> Unit)? = null,
   close: () -> Unit,
 ) {
   val pages = state.document.pages
@@ -291,7 +293,8 @@ internal fun PageList(
         val requested = if (many) chosen.toSet() else setOf(state.page.id)
         val page = state.page
         val index = state.index
-        val count = if (selecting) 4 else 6
+        val elsewhere = selecting && (onSend != null || onShare != null)
+        val count = if (elsewhere) 5 else if (selecting) 4 else 6
         val bookmarkFocus = remember(visit, index) { PageButtonFocus() }
         val selectFocus = remember(visit, index) { PageButtonFocus() }
         Row(
@@ -371,6 +374,25 @@ internal fun PageList(
                   deleting = true
                 }
               }, id("delete"), enabled = chosen.isNotEmpty() && chosen.size < pages.size)
+              if (elsewhere) {
+                val words = listOf(R.string.qlottoby_share, R.string.qlottoby_copy, R.string.qlottoby_move).map { stringResource(it) }
+                fun leave(act: () -> Unit) {
+                  if (!active()) return
+                  work.cancel()
+                  dismiss()
+                  act()
+                }
+                FluidBarAction(FluidIcons.MoreHoriz, stringResource(R.string.qlibrary_more), {}, id("elsewhere"),
+                  enabled = chosen.isNotEmpty() && !busy, opensOn = FluidMenuOpensOn.Tap, actions = {
+                    buildList {
+                      if (onShare != null) add(FluidContextAction(words[0], icon = FluidIcons.Share) { leave { onShare(requested) } })
+                      if (onSend != null) {
+                        add(FluidContextAction(words[1], icon = FluidIcons.ContentCopy, startsSection = onShare != null) { leave { onSend(requested, false) } })
+                        add(FluidContextAction(words[2], icon = FluidIcons.DriveFileMove, enabled = requested.size < pages.size) { leave { onSend(requested, true) } })
+                      }
+                    }
+                  })
+              }
             }
             FluidBarAction(if (selecting) FluidIcons.Check else FluidIcons.CheckCircle,
               stringResource(if (selecting) R.string.qpage_done else R.string.qpage_select), {

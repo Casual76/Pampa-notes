@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottoby_share">Share these pages</string>
+  <string name="qlottoby_copy">Copy to another note</string>
+  <string name="qlottoby_move">Move to another note</string>
+  <string name="qlottoby_new_detail">Made of these pages, in the same folder</string>
+  <string name="qlottoby_open">Open</string>
+  <string name="qlottoby_failed">The pages did not go. They are all still here.</string>
+  <string name="qlottoby_only_copied">The pages were copied but they also stay here, because they changed in the meantime.</string>
+  <plurals name="qlottoby_copy_title">
+    <item quantity="one">Copy %1$d page to…</item>
+    <item quantity="other">Copy %1$d pages to…</item>
+  </plurals>
+  <plurals name="qlottoby_move_title">
+    <item quantity="one">Move %1$d page to…</item>
+    <item quantity="other">Move %1$d pages to…</item>
+  </plurals>
+  <plurals name="qlottoby_copied">
+    <item quantity="one">%1$d page copied to “%2$s”</item>
+    <item quantity="other">%1$d pages copied to “%2$s”</item>
+  </plurals>
+  <plurals name="qlottoby_moved">
+    <item quantity="one">%1$d page moved to “%2$s”</item>
+    <item quantity="other">%1$d pages moved to “%2$s”</item>
+  </plurals>
+  <plurals name="qlottoby_pages_of">
+    <item quantity="one">%1$s · page %2$s</item>
+    <item quantity="other">%1$s · pages %2$s</item>
+  </plurals>
+</resources>

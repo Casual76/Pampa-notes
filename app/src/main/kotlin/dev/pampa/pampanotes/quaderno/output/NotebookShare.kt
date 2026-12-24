@@ -26,7 +26,11 @@ internal data class PreparedShare(
   val file: File,
   val mime: String,
   val title: String,
-)
+  /** With more notes, one file each. */
+  val more: List<File> = emptyList(),
+) {
+  fun delete() = (more + file).forEach { it.delete() }
+}
 
 /**
  * N6 · Prepara file temporanei in chiaro (PDF della nota, PNG della pagina o PNG della selezione) dentro
@@ -216,12 +220,13 @@ internal class NotebookShare(
     }
 
     fun buildChooserIntent(context: Context, share: PreparedShare, chooserTitle: String): Intent {
-      val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", share.file)
-      val send = Intent(Intent.ACTION_SEND).apply {
+      val uris = (listOf(share.file) + share.more).map { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }
+      val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
         type = share.mime
-        putExtra(Intent.EXTRA_STREAM, uri)
+        if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris.single())
+        else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
         putExtra(Intent.EXTRA_SUBJECT, share.title)
-        clipData = ClipData.newRawUri(share.title, uri)
+        clipData = ClipData.newRawUri(share.title, uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       }
       return Intent.createChooser(send, chooserTitle).apply {

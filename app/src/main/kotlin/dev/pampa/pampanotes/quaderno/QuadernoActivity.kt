@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -259,7 +260,7 @@ internal fun QuadernoApp(
     val intent = try {
       NotebookShare.buildChooserIntent(context, prepared, resources.getString(R.string.qn6_share_title))
     } catch (_: Exception) {
-      withContext(Dispatchers.IO) { prepared.file.delete() }
+      withContext(Dispatchers.IO) { prepared.delete() }
       model.message = resources.getString(R.string.qn6_share_failed)
       return@LaunchedEffect
     }
@@ -267,7 +268,7 @@ internal fun QuadernoApp(
       onShareIntent(intent)
     } else {
       runCatching { context.startActivity(intent) }.onFailure {
-        withContext(Dispatchers.IO) { prepared.file.delete() }
+        withContext(Dispatchers.IO) { prepared.delete() }
         model.message = resources.getString(R.string.qn6_share_failed)
       }
     }
@@ -359,6 +360,7 @@ internal fun QuadernoApp(
         FluidGlassModalHost(state = host, backdrop = backdrop)
         FluidNotificationHost(state = notices, backdrop = backdrop)
         UndoNotice(model, notices)
+        SentPagesNotice(model, notices) { model.switchTo(it, authenticator) }
         if (fingerNotice) FingerNotice(notices, { model.device.chooseDrawWithFinger(true) }) { fingerNotice = false }
       }
     }
@@ -374,6 +376,18 @@ private fun UndoNotice(model: QuadernoViewModel, notices: FluidNotificationHostS
     val notice = FluidNotification.undo(title = offer.title, seconds = UNDO_SECONDS, onUndo = { undone = true })
     notices.showForResult(notice)
     model.settleUndo(offer, undone)
+  }
+}
+
+@Composable
+private fun SentPagesNotice(model: QuadernoViewModel, notices: FluidNotificationHostState, open: (String) -> Unit) {
+  val sent = model.sentPages ?: return
+  val message = pluralStringResource(if (sent.moved) R.plurals.qlottoby_moved else R.plurals.qlottoby_copied, sent.count, sent.count, sent.title)
+  val action = stringResource(R.string.qlottoby_open)
+  LaunchedEffect(sent) {
+    notices.showForResult(FluidNotification(id = "quaderno-pages", title = "", message = message, durationMillis = 6_000L,
+      inlineActions = listOf(FluidNotificationAction(action) { open(sent.noteId) })))
+    model.forgetSentPages(sent)
   }
 }
 
@@ -441,6 +455,8 @@ private fun NotebookPages(
   ObserveEditorFrameMetrics(enabled = active != null && !model.relocked)
   var switching by rememberSaveable { mutableStateOf(false) }
   var pickingReference by rememberSaveable { mutableStateOf(false) }
+  // The pages which wait for a note to go to, and whether they leave this one.
+  var sendingPages by remember(id) { mutableStateOf<Pair<Set<String>, Boolean>?>(null) }
   // M9 / H7 / MEDIUM-4 · Chiude i selettori ⇄ e Affianca al cambio nota, riblocco o restringimento sotto 720 dp.
   LaunchedEffect(id, model.relocked, splitAllowed) {
     switching = false
@@ -477,6 +493,18 @@ private fun NotebookPages(
       model.openReference(picked, authenticator)
     },
     onDismiss = { pickingReference = false },
+  )
+  val sending = sendingPages
+  RecentNotesSheet(
+    visible = sending != null && !model.relocked,
+    load = model::recentPageTargets,
+    loadFolder = model::folderPageTargets,
+    activeNoteId = id,
+    title = pluralStringResource(if (sending?.second == true) R.plurals.qlottoby_move_title else R.plurals.qlottoby_copy_title,
+      sending?.first?.size ?: 1, sending?.first?.size ?: 1),
+    onNew = { sendingPages = null; sending?.let { (pages, move) -> model.sendPages(pages, null, move) } },
+    onPick = { picked -> sendingPages = null; sending?.let { (pages, move) -> model.sendPages(pages, picked, move) } },
+    onDismiss = { sendingPages = null },
   )
   IncomingShareSheet(
     share = model.incomingShare,
@@ -595,6 +623,7 @@ private fun NotebookPages(
           onConsumeInitialSearch = { model.consumeLibrarySearch() },
           onScan = model::startScanInFolder,
           onShare = model::shareNotePdf,
+          onShareMany = model::shareNotes,
           onNewTemplate = model::requestTemplate,
           onNewWith = model::createWith,
           viewSort = model.device.viewSort,
@@ -757,6 +786,8 @@ private fun NotebookPages(
                     referenceVisible = refDoc != null,
                     splitAvailable = splitAllowed,
                     onOpenReference = { pickingReference = true },
+                    onSendPages = { pages, move -> sendingPages = pages to move },
+                    onSharePages = model::sharePages,
                     onCloseReference = model::closeReference,
                     editorDrafts = model.editorDrafts,
                     place = model.editorPlace.takeIf { session === active },

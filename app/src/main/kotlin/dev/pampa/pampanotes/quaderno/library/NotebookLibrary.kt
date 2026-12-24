@@ -149,6 +149,7 @@ internal class LibraryExtras(
   /** N6 · Scansione documenti dalla cartella aperta e condivisione rapida PDF della nota selezionata. */
   val onScan: ((String) -> Unit)? = null,
   val onShare: ((String) -> Unit)? = null,
+  val onShareMany: ((List<String>) -> Unit)? = null,
   /** Lotto 5 · Apertura della galleria «Modelli di nota» per la cartella corrente. */
   val onNewTemplate: ((String) -> Unit)? = null,
   /** Q7 · Avvio registrazione vocale rapida dalla sezione Registrazioni o dal menu cartella. */
@@ -597,6 +598,7 @@ internal fun LibraryBrowser(
     }),
     onAria = onAria?.let { ask -> { withSelection(false, ask) } },
     onManage = if (onManage == null) null else ::manage,
+    onShareMany = extras.onShareMany?.let { share -> { picked -> choice.exit(); share(picked) } },
     onShare = extras.onShare?.let { share ->
       { id ->
         val selected = currentSelection.singleOrNull()

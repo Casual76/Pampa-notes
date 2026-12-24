@@ -16,6 +16,7 @@ import dev.pampa.pampanotes.core.quaderno.aria.onlyObjects
 import dev.pampa.pampanotes.core.quaderno.diagnostics.PerfSeries
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.editing.SaveTiming
+import dev.pampa.pampanotes.core.quaderno.editing.duplicated
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
 import dev.pampa.pampanotes.core.quaderno.transcription.*
@@ -41,6 +42,7 @@ class SamsungAlreadyImported : IOException("This Samsung source is already in th
 class SamsungCheckUnavailable : IOException("Some previous imports cannot be checked")
 class IncompleteSearch(val matches: Set<String>) : IOException("Unreadable documents")
 /** A full copy would miss a voice which is not in its note yet. */
+class TooManyPages : IllegalArgumentException("The note would have too many pages")
 class RecordingToRecover(val info: NoteInfo) : IllegalArgumentException("A recording is not in its note yet")
 class ImportAwaitingConfirmation internal constructor(cause: Throwable) : IOException("Import already published", cause)
 /** NUCLEO §5.1 · Documento con tipo o versione contenitore più nuovi di questa app: mai aperto né riscritto. */
@@ -1432,6 +1434,67 @@ class NotebookStore internal constructor(
       }
     }
     return requireNotNull(savedSource) to requireNotNull(savedTarget)
+  }
+
+  /**
+   * The pages [pageIds] of a note as it is on the disk, copied in their order at the end of [targetId], or into a new note with the
+   * card [fresh]. The source is not touched. What was written while listening loses its link: the voice stays where it is.
+   */
+  fun copyPages(
+    sourceId: String, pageIds: Set<String>, targetId: String, fresh: NoteInfo? = null,
+    allowed: (NoteInfo) -> Boolean = { true },
+  ): NotebookDocument {
+    require(sourceId != targetId && NotebookDocument.validId(sourceId) && NotebookDocument.validId(targetId))
+    require(pageIds.isNotEmpty() && (fresh == null || fresh.id == targetId))
+    return DocumentLocks.hold(directory, listOf(sourceId, targetId)) {
+      val opened = mutableListOf<ZipFile>()
+      val scratch = synchronized(monitor) {
+        resumeImport()
+        val from = source(sourceId)
+        val to = writable(targetId)
+        require(from.isFile && to.isFile == (fresh == null)) { "The note is not there" }
+        try {
+          opened += ZipFile(from)
+          if (fresh == null) opened += ZipFile(to)
+          Files.createTempDirectory(directory.toPath(), ".move-rec-").toFile().canonicalFile.also { activeScratch.add(it) }
+        } catch (error: Throwable) {
+          opened.forEach { it.close() }
+          throw error
+        }
+      }
+      try {
+        val extracted = linkedMapOf<String, File>()
+        val updated = try {
+          val zip = opened.first()
+          val from = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
+          val to = opened.getOrNull(1)?.let { NotebookArchive.read(it, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single() }
+          val card = to?.info ?: fresh!!
+          require(from.info.id == sourceId && card.id == targetId)
+          check(from.info.trashedAt == null && card.trashedAt == null)
+          if (to?.draft != null) throw RecordingToRecover(card)
+          if (!allowed(from.info) || !allowed(card) || from.info.locked && !card.locked) throw SecurityException("Note not available")
+          val pages = from.pages.filter { it.id in pageIds }.map { it.duplicated() }
+          require(pages.size == pageIds.size) { "A page is not there any more" }
+          if ((to?.pages?.size ?: 0) + pages.size > NotebookDocument.MAX_PAGES) throw TooManyPages()
+          val present = to?.let { note -> note.assets().mapTo(hashSetOf()) { it.sha256 } - note.missingMedia }.orEmpty()
+          val waiting = hashSetOf<String>()
+          for (asset in pages.flatMap { page -> page.images.map { it.asset } + listOfNotNull(page.pdf?.asset) }) {
+            val sha = asset.sha256
+            if (sha in present || sha in extracted) continue
+            if (sha in from.missingMedia) { waiting += sha; continue }
+            extracted[sha] = File(scratch, "$sha.bin").also { copy -> copy.outputStream().use { NotebookArchive.copyAsset(zip, asset, it) } }
+          }
+          val now = System.currentTimeMillis()
+          (to?.copy(info = card.copy(updatedAt = now), paginated = true, pages = to.pages + pages,
+            missingMedia = to.missingMedia - extracted.keys + waiting)
+            ?: NotebookDocument(info = card, paginated = true, pages = pages, missingMedia = waiting)).also { it.validate() }
+        } finally { opened.forEach { it.close() } }
+        synchronized(monitor) { saveLocked(updated, extracted, allowed = allowed) }
+      } finally {
+        scratch.deleteRecursively()
+        synchronized(monitor) { activeScratch.remove(scratch) }
+      }
+    }.also(::notifyChanged)
   }
 
   /** Q6 · Estrae un asset originale privato (es. `.sdocx` per «Riprova conversione») in [targetFile] verificandone il digest. */
