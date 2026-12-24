@@ -464,7 +464,7 @@ class LottoCAPrintedTest {
     open(pages = 2)
     choose("Bastiglia")
     button(R.string.qlottoca_search).performClick()
-    rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(); rule.mainClock.advanceTimeBy(100); rule.onAllNodesWithText("1 di 2", substring = true).fetchSemanticsNodes().isNotEmpty() }
+    rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(); rule.mainClock.advanceTimeBy(100); rule.onAllNodesWithText(app.getString(R.string.qn_find_count, 1, 2, 1)).fetchSemanticsNodes().isNotEmpty() }
     rule.onNode(hasSetTextAction() and hasText("Bastiglia")).assertExists()
     shot("cerca")
     rule.onNodeWithText(text(R.string.qn_close)).performScrollTo().performClick()
@@ -475,7 +475,7 @@ class LottoCAPrintedTest {
     button(R.string.qlottoca_search).performClick()
     rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(); rule.mainClock.advanceTimeBy(100)
       rule.onAllNodes(hasSetTextAction() and hasText("monarchia")).fetchSemanticsNodes().isNotEmpty() &&
-        rule.onAllNodesWithText("1 di 2", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithText(app.getString(R.string.qn_find_count, 1, 2, 1)).fetchSemanticsNodes().isNotEmpty() }
     rule.onNodeWithText(text(R.string.qn_close)).performScrollTo().performClick()
     rule.mainClock.advanceTimeBy(800)
     rule.waitForIdle()
