@@ -571,6 +571,10 @@ class LottoCAPrintedTest {
     send(MotionEvent.ACTION_DOWN, at("Bastiglia"))
     hold()
     send(MotionEvent.ACTION_UP, at("Bastiglia"))
+    // The time for the words to arrive, if they had been asked for: the next touch would withdraw the question.
+    repeat(20) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); Thread.sleep(10) }
+    assertFalse(active)
+    assertEquals(0, handout.reads)
     now += 2_000
     // It lands first, and the pen comes down over it.
     send(MotionEvent.ACTION_DOWN, at("Bastiglia"))
