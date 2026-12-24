@@ -299,29 +299,59 @@ class LottoCDTurnTest {
     assertSame("all of them or none", before, state.document.pages)
   }
 
-  /** The page turns while the pen is on it: what it has written is where it was written, on the turned page. */
-  @Test fun aLineUnderThePenEndsWhereItBegan() {
+  /** The page turns while something is on it: nothing goes to the wrong place, and the next line is as always. */
+  @Test fun aPenOrAnEraserOnThePageWhichTurnsLeavesItWhole() {
     open()
     var now = 90_000L
+    var start = now
     fun pen(action: Int, x: Double, y: Double) = rule.runOnUiThread {
       val sheet = sheet()
       val screen = sheet.transform!!.toScreen(SheetPoint(x, y))
+      if (action == MotionEvent.ACTION_DOWN) start = now
       val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS })
       val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = screen.x.toFloat(); this.y = screen.y.toFloat(); pressure = .6f })
-      val event = MotionEvent.obtain(90_000L, now, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+      val event = MotionEvent.obtain(start, now, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
       try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
       now += 16
     }
-    pen(MotionEvent.ACTION_DOWN, 600.0, 200.0)
-    for (i in 1..8) pen(MotionEvent.ACTION_MOVE, 600.0 + i * 20, 200.0)
-    rule.runOnIdle { runBlocking { assertTrue(model.session!!.turnPdfPagesAsync(setOf("p0"))) } }
+    for (label in listOf(R.string.qtools_eraser, R.string.qtools_pen)) {
+      tap(text(label))
+      val before = page
+      pen(MotionEvent.ACTION_DOWN, 300.0, 300.0)
+      for (i in 1..8) pen(MotionEvent.ACTION_MOVE, 300.0 + i * 20, 300.0)
+      rule.runOnIdle { assertTrue(model.session!!.turnPdfPages(setOf("p0"))) }
+      ready()
+      pen(MotionEvent.ACTION_UP, 460.0, 300.0)
+      ready()
+      assertEquals(before.turnedClockwise(), page)
+      assertEquals(page, rule.runOnUiThread { sheet().page })
+    }
+    pen(MotionEvent.ACTION_DOWN, 300.0, 500.0)
+    for (i in 1..8) pen(MotionEvent.ACTION_MOVE, 300.0 + i * 20, 500.0)
+    pen(MotionEvent.ACTION_UP, 460.0, 500.0)
     ready()
-    assertEquals(1, page.pdfTurns)
-    assertEquals("not lost", 2, page.strokes.size)
-    val points = page.strokes.last().points
-    assertEquals(880f, points.x(0), 3f)
-    assertEquals(600f, points.y(0), 3f)
-    assertTrue(points.y(points.size - 1) > 700f)
+    assertEquals(2, page.strokes.size)
+    assertEquals(300f, page.strokes.last().points.x(0), 3f)
+  }
+
+  /** A line across, and a column of numbers which has more letters than all of the rest: the line is still a line. */
+  @Test fun aColumnOfNumbersDoesNotTurnTheOtherLines() {
+    val value = "ab cd\n123456789"
+    val boxes = FloatArray(value.length * 4)
+    fun put(i: Int, x: Float, y: Float) = floatArrayOf(x, y, x + .02f, y + .02f).copyInto(boxes, i * 4)
+    for ((n, i) in listOf(0, 1, 3, 4).withIndex()) put(i, .1f + n * .02f + if (n > 1) .01f else 0f, .1f)
+    for (n in 0 until 9) put(6 + n, .8f, .2f + n * .02f)
+    val words = PrintedWords(asset().let { PdfBackground(it.first, 0) }, FluidPageTextLayout(value, boxes))
+    val ab = words.lines(0..1).single()
+    assertFalse(ab.vertical)
+    assertEquals(.1f, ab.area.left, 1e-4f)
+    assertEquals(.14f, ab.area.right, 1e-4f)
+    assertEquals(0, words.near(.11f, .11f))
+    val numbers = words.lines(6..8).single()
+    assertTrue("read from the top to the bottom", numbers.vertical)
+    assertEquals(.2f, numbers.area.top, 1e-4f)
+    assertEquals(.26f, numbers.area.bottom, 1e-4f)
+    assertEquals(8, words.near(.81f, .245f))
   }
 
   /** The same page of the file on two sheets which are not alike: what is a line on one can be two columns on the other. */

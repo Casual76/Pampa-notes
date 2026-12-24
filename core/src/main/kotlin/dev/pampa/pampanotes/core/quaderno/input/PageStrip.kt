@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.input
 
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.pdfTurns
 
 /**
  * N2b (D49) · Disposizione verticale continua di una nota a pagine o di un PDF.
@@ -31,6 +32,7 @@ class PageStrip(
     val top: Double,
     val bottom: Double,
     val scale: Double,
+    val turns: Int = 0,
   ) {
     val height: Double get() = bottom - top
 
@@ -66,10 +68,10 @@ class PageStrip(
         val scale = width / page.width.toDouble()
         val top = if (i == 0) 0.0 else y + gap
         val bottom = top + page.height.toDouble() * scale
-        built += Slot(i, page.id, page.width, page.height, top, bottom, scale)
+        built += Slot(i, page.id, page.width, page.height, top, bottom, scale, page.pdfTurns)
         y = bottom
       } else {
-        built += Slot(i, page.id, page.width, page.height, 0.0, page.height.toDouble(), 1.0)
+        built += Slot(i, page.id, page.width, page.height, 0.0, page.height.toDouble(), 1.0, page.pdfTurns)
       }
       byId[page.id] = i
     }
@@ -175,7 +177,7 @@ class PageStrip(
     for (i in pages.indices) {
       val page = pages[i]
       val slot = slots[i]
-      if (page.id != slot.id || page.width != slot.pageWidth || page.height != slot.pageHeight) return false
+      if (page.id != slot.id || page.width != slot.pageWidth || page.height != slot.pageHeight || page.pdfTurns != slot.turns) return false
     }
     return true
   }

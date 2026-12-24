@@ -810,8 +810,6 @@ internal open class NotebookSheet(
     editor.onSettled = null
     val safeIndex = index.coerceIn(pages.indices)
     val page = pages[safeIndex]
-    // The page turns under the pen: what it was writing ends here, on the page where it began.
-    if (page.id == this.page.id && page.pdfTurns != this.page.pdfTurns) closeMark(leaving = true)
     val oldPage = this.page
     if (oldPage !== page) commands.cancelCut()
     val oldStrip = this.strip

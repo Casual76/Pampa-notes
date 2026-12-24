@@ -88,6 +88,13 @@ class PageTurnTest {
     val green = PrintedHighlight.mark(marked, listOf(first), 0x6000FF00)
     assertEquals(listOf(0x60FFEE00, 0x6000FF00), green.strokes.drop(1).map { it.color })
     assertTrue(PrintedHighlight.covers(green, listOf(there.copy(vertical = true))))
+    // A line across and one along the margin, chosen together: each is taken along its own way.
+    val across = PrintedLine(300f, 700f, 500f, 720f)
+    val both = PrintedHighlight.mark(marked, listOf(across), 0x60FFEE00)
+    val half = across.copy(right = 380f)
+    val rest = PrintedHighlight.clear(both, listOf(half, first))
+    assertTrue(PrintedHighlight.covers(rest, listOf(across.copy(left = 380f), there.copy(top = 180f, vertical = true))))
+    assertFalse(PrintedHighlight.covers(rest, listOf(half)) || PrintedHighlight.covers(rest, listOf(first)))
   }
 
   @Test fun whatCannotTurnWholeDoesNotTurn() {
@@ -122,46 +129,31 @@ class PageTurnTest {
     assertFalse(session.state.value.canUndo)
   }
 
-  /** The pen is still on the page while the menu closes. */
-  @Test fun aLineWhichEndsMeanwhileTurnsToo() = runBlocking {
-    lateinit var session: NotebookSession
-    var written = false
-    val slow = object : AbstractList<PenStroke>() {
-      override val size = 1
-      override fun get(index: Int): PenStroke {
-        if (!written && Thread.currentThread() !== main) {
-          written = true
-          session.edit(session.state.value.page.let { it.copy(strokes = listOf(stroke("s"), stroke("nuovo"))) })
-        }
-        return stroke("s")
-      }
-    }
-    session = saved(page.copy(strokes = slow)).second
-    assertTrue(session.turnPdfPagesAsync(setOf("p")))
-    assertTrue(written)
-    assertEquals(listOf("s", "nuovo"), session.state.value.page.strokes.map { it.id })
-    assertEquals(listOf(580f, 580f), session.state.value.page.strokes.map { it.points.x(0) })
-    session.undo()
-    assertEquals(0, session.state.value.page.pdfTurns)
-    assertEquals(2, session.state.value.page.strokes.size)
-  }
-  private val main = Thread.currentThread()
-
   /** The sheet still shows the page of before when the pen lifts. */
   @Test fun aLineWrittenOnTheSheetBeforeItKnowsIsTurnedWhenItArrives() = runBlocking {
-    val (_, session) = saved(page)
+    // A photo at the end of what a note can hold: it is where it is, and does not have to turn with the line.
+    val far = page.images.single().copy(left = -100_000f, top = 0f, width = 100f, height = 100f, rotation = 0f)
+    val session = NotebookSession(NotebookDocument(paginated = true, pages = listOf(page.copy(images = listOf(far))))) { note, _ -> note }
     val before = session.state.value.page
-    repeat(2) { assertTrue(session.turnPdfPagesAsync(setOf("p"))) }
-    val edited = before.copy(strokes = before.strokes + stroke("nuovo"))
-    session.editFrom(before, edited)
-    val expected = edited.turnedClockwise()!!.turnedClockwise()!!
+    assertTrue(session.turnPdfPages(setOf("p")))
+    val turned = session.state.value.page
+    val line = stroke("nuovo", Brush.FOUNTAIN)
+    val expected = turned.copy(strokes = turned.strokes + line.turnedClockwise(before.height)!!)
+    val written = session.editFrom(before, before.copy(strokes = StrokeAppend(before.strokes, line)))!!
+    assertEquals(expected, written)
+    assertTrue("the ink which is kept against a crash goes on", written.strokes.let { it is StrokeAppend && it.follows(turned.strokes) })
+    // The same line again changes nothing, and neither does what is not a new line.
+    assertNull(session.editFrom(before, before.copy(strokes = before.strokes + line)))
+    assertNull(session.editFrom(before, before.copy(strokes = emptyList())))
+    assertNull(session.editFrom(before, before.copy(strokes = before.strokes + stroke("b") + stroke("c"))))
+    assertNull(session.editFrom(before, before.copy(text = PageText("Scritto"))))
     assertEquals(expected, session.state.value.page)
-    // An undo turns it back: the same, the other way round.
-    val now = session.state.value.page
-    repeat(3) { session.undo() }
-    session.editFrom(now, now.copy(strokes = now.strokes.dropLast(1)))
-    assertEquals(before.strokes.size, session.state.value.page.strokes.size)
-    assertEquals(0, session.state.value.page.pdfTurns)
+    // Back again, from a sheet which still shows it turned: three quarters more.
+    repeat(2) { session.undo() }
+    val late = session.editFrom(turned, turned.copy(strokes = turned.strokes + stroke("tardi")))!!
+    assertEquals(before, late.copy(strokes = late.strokes.dropLast(1)))
+    val points = stroke("tardi").points
+    assertEquals(points.y(0) to 600f - points.x(0), late.strokes.last().points.let { it.x(0) to it.y(0) })
   }
 
   /** Both have turned it: then one has moved a line, coloured another, put a mark. The other has done nothing more. */
@@ -183,6 +175,14 @@ class PageTurnTest {
     val coloured = turned.copy(strokes = listOf(turned.strokes[0].copy(color = 7), turned.strokes[1])).withPageBookmark(true)
     assertEquals(coloured.copy(strokes = coloured.strokes + stroke("nuovo")), merge(coloured, other))
     assertTrue(NotebookMerge.reconcile(base, base.copy(pages = listOf(turned)), base.copy(pages = listOf(other.turnedClockwise()!!))) is MergeResult.Conflict)
+    // A whole turn here, a new colour there: nobody has moved anything.
+    val nib = base.copy(pages = listOf(page.copy(strokes = listOf(stroke("s", Brush.FOUNTAIN)))))
+    val whole = nib.copy(pages = nib.pages.map { p -> generateSequence(p) { it.turnedClockwise() }.elementAt(4) })
+    assertNotEquals(nib, whole)
+    val red = nib.copy(pages = nib.pages.map { p -> p.copy(strokes = p.strokes.map { it.copy(color = 7) }) })
+    for ((a, b) in listOf(whole to red, red to whole)) {
+      assertEquals(red.pages.single().strokes, (NotebookMerge.reconcile(nib, a, b) as MergeResult.Merged).note.pages.single().strokes)
+    }
   }
 
   /** Turned until it is upright again, only the last digit of a point can be another. */
@@ -190,8 +190,9 @@ class PageTurnTest {
     val fine = PenStroke("fine", brush = Brush.FOUNTAIN, points = InkPoints.Builder().apply { add(10.1f, 20.3f, 0, .5f, .3f, -.5f); add(77.7f, 60.9f, 12, .6f, .3f, -.5f) }.build())
     val base = NotebookDocument(info = NoteInfo("n", createdAt = 5, conversion = ConversionNotice()), paginated = true,
       pages = listOf(page.copy(strokes = listOf(fine))), originals = listOf(Asset("a".repeat(64), 100, "application/sdocx")))
-    val round = generateSequence(base.pages.single()) { it.turnedClockwise() }.elementAt(4)
-    assertNotEquals(fine, round.strokes.single())
+    // The old file is read again, and all that is in it gets a name of its own.
+    val round = generateSequence(base.pages.single()) { it.turnedClockwise() }.elementAt(4).let { it.copy(strokes = it.strokes.map { ink -> ink.copy(id = "qui") }, images = it.images.map { image -> image.copy(id = "foto-qui") }) }
+    assertNotEquals(fine.points, round.strokes.single().points)
     val new = base.copy(pages = listOf(base.pages.single().let { it.copy(id = "n1", strokes = it.strokes + stroke("nuovo")) }), originals = listOf(Asset("b".repeat(64), 100, "application/sdocx")))
     val same = samsungChanges(base, base.copy(pages = listOf(round)), new)
     assertTrue(same.conflicts.toString(), same.conflicts.isEmpty())

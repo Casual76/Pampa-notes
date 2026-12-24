@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.model
 
 import dev.pampa.pampanotes.core.quaderno.ink.DEFAULT_NIB
 import kotlin.math.abs
+import kotlin.math.atan2
 
 /**
  * A page of a PDF which was scanned on its side, turned by quarters clockwise. It is an attribute of the page, as the paper: the PDF stays
@@ -43,17 +44,7 @@ fun NotePage.turnedClockwise(): NotePage? {
   if (next.size > NotebookDocument.MAX_PAGE_ATTRIBUTES) return null
   return copy(
     width = height, height = width, attributes = next,
-    strokes = strokes.map { stroke ->
-      val points = InkPoints.Builder(stroke.points.size)
-      with(stroke.points) {
-        for (i in 0 until size) {
-          val across = height - y(i)
-          if (abs(across) > 10_000_000f) return null
-          points.add(across, x(i), timeMs(i), pressure(i), tilt(i), if (stroke.brush == Brush.FOUNTAIN) nibTurned(i) else orientation(i))
-        }
-      }
-      stroke.copy(points = points.snapshot())
-    },
+    strokes = strokes.map { it.turnedClockwise(height) ?: return null },
     images = images.map { image ->
       val left = height - (image.top + image.height / 2) - image.width / 2
       val top = image.left + image.width / 2 - image.height / 2
@@ -63,14 +54,47 @@ fun NotePage.turnedClockwise(): NotePage? {
   )
 }
 
+/** This line with its page, which was [height] tall. Null when a point would go further than a note can keep. */
+internal fun PenStroke.turnedClockwise(height: Float): PenStroke? {
+  val turned = InkPoints.Builder(points.size)
+  for (i in 0 until points.size) {
+    val across = height - points.y(i)
+    if (abs(across) > 10_000_000f) return null
+    turned.add(across, points.x(i), points.timeMs(i), points.pressure(i), points.tilt(i),
+      if (brush == Brush.FOUNTAIN) points.nibTurned(i, height) else points.orientation(i))
+  }
+  return copy(points = turned.snapshot())
+}
+
 /**
  * Only a fountain pen paints wider or thinner with the side on which it is held against the way it goes: that side turns too, also when
  * no sensor told it, and the line stays as wide as it was. A dot goes nowhere, and has only its side.
  */
-private fun InkPoints.nibTurned(i: Int): Float? {
+private fun InkPoints.nibTurned(i: Int, height: Float): Float? {
   val side = orientation(i)
   val before = maxOf(0, i - 1)
   val after = minOf(size - 1, i + 1)
-  if (x(before) == x(after) && y(before) == y(after)) return side
-  return ((side ?: DEFAULT_NIB) + QUARTER).mod(4 * QUARTER)
+  val dx = x(after) - x(before)
+  val dy = y(after) - y(before)
+  if (dx == 0f && dy == 0f) return side
+  // As the points will be, and not as they should: so far from the edge two of them can become one.
+  val turn = atan2(dx, (height - y(after)) - (height - y(before))) - atan2(dy, dx)
+  val quarter = turn.mod(4 * QUARTER)
+  return ((side ?: DEFAULT_NIB) + if (abs(quarter - QUARTER) < 1e-3f) QUARTER else quarter).mod(4 * QUARTER).let { if (it >= 4 * QUARTER) 0f else it }
+}
+
+/**
+ * Turned until it is upright again, every point is where it was but for the last digit: nobody has moved it. What is as in [base] after a
+ * whole turn is given back as it is in [base], with the identity it has here.
+ */
+internal fun NotePage.unturned(base: NotePage): NotePage {
+  if (pdf == null || pdf != base.pdf || pdfTurns != base.pdfTurns || strokes == base.strokes && images == base.images) return this
+  var round = base
+  repeat(4) { round = round.turnedClockwise() ?: return this }
+  val ink = HashMap<PenStroke, PenStroke>()
+  for (i in round.strokes.indices) if (round.strokes[i] != base.strokes[i]) ink[round.strokes[i].copy(id = "")] = base.strokes[i]
+  val photos = HashMap<PageImage, PageImage>()
+  for (i in round.images.indices) if (round.images[i] != base.images[i]) photos[round.images[i].copy(id = "")] = base.images[i]
+  if (ink.isEmpty() && photos.isEmpty()) return this
+  return copy(strokes = strokes.map { ink[it.copy(id = "")]?.copy(id = it.id) ?: it }, images = images.map { photos[it.copy(id = "")]?.copy(id = it.id) ?: it })
 }

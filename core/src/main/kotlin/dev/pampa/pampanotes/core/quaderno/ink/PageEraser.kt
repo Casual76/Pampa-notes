@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.core.quaderno.ink
 import dev.pampa.pampanotes.core.quaderno.input.PageStrip
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.input.SheetTransform
+import dev.pampa.pampanotes.core.quaderno.model.pdfTurns
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
 
@@ -35,7 +36,7 @@ class PageEraser(
       !strip.continuous && strip.paginated == paginated && strip.continuousScroll == continuousScroll &&
       activeIndex == origin && pages.size == strip.size && pages.indices.all {
         val slot = strip.slot(it)
-        pages[it].id == slot.id && pages[it].width == slot.pageWidth && pages[it].height >= slot.pageHeight
+        pages[it].id == slot.id && pages[it].width == slot.pageWidth && pages[it].height >= slot.pageHeight && pages[it].pdfTurns == slot.turns
       }
 
   fun preview(page: NotePage): EraseGesture? =

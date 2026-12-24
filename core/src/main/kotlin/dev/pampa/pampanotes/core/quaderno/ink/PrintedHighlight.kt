@@ -39,10 +39,12 @@ object PrintedHighlight {
   /** Whether all of [lines] is highlighted from here, and so a touch takes it away. */
   fun covers(page: NotePage, lines: List<PrintedLine>): Boolean {
     if (lines.isEmpty()) return false
-    val bands = page.strokes.mapNotNull { it.band()?.along(lines) }
-    return lines.map { it.along(lines) }.all { line ->
+    val bands = page.strokes.mapNotNull { it.band() }
+    val sideways by lazy { bands.map { it.flat(true) } }
+    return lines.all { seen ->
+      val line = seen.flat(seen.vertical)
       var missing = listOf(line.left to line.right)
-      for (band in bands) if (band.lies(line)) missing = missing.minus(band.left, band.right)
+      for (band in if (seen.vertical) sideways else bands) if (band.lies(line)) missing = missing.minus(band.left, band.right)
       missing.sumOf { (it.second - it.first).toDouble() } <= minOf(line.height, line.width) * .25f
     }
   }
@@ -60,26 +62,32 @@ object PrintedHighlight {
     return true
   }
 
-  /** As if the lines went from left to right: which is along them and which across is then the same for all that follows. */
-  private fun PrintedLine.along(lines: List<PrintedLine>) = if (lines.any { it.vertical }) PrintedLine(top, left, bottom, right) else this
+  /** As if the words went from left to right: what is along them and what across is then said in the same way for all. */
+  private fun PrintedLine.flat(vertical: Boolean) = if (vertical) PrintedLine(top, left, bottom, right) else this
 
-  private fun without(strokes: List<PenStroke>, words: List<PrintedLine>): List<PenStroke> {
-    val lines = words.map { it.along(words) }
+  private fun without(strokes: List<PenStroke>, lines: List<PrintedLine>): List<PenStroke> {
+    val (upright, level) = lines.partition { it.vertical }
+    val ways = listOf(false to level, true to upright.map { it.flat(true) }).filter { it.second.isNotEmpty() }
     var changed = false
     val kept = ArrayList<PenStroke>(strokes.size)
     for (stroke in strokes) {
-      val band = stroke.band()?.along(words)
-      val whole = band?.let { listOf(it.left to it.right) }.orEmpty()
-      var parts = whole
-      if (band != null) for (line in lines) if (band.lies(line)) parts = parts.minus(line.left, line.right)
-      if (band == null || parts == whole) {
-        kept += stroke
-        continue
+      val band = stroke.band()
+      var left: List<PenStroke>? = null
+      if (band != null) for ((vertical, words) in ways) {
+        val flat = band.flat(vertical)
+        val whole = listOf(flat.left to flat.right)
+        var parts = whole
+        for (line in words) if (flat.lies(line)) parts = parts.minus(line.left, line.right)
+        if (parts == whole) continue
+        // Thinner than this there is nothing to see.
+        left = parts.filter { it.second - it.first >= MIN_SIDE }.mapIndexed { index, (from, to) ->
+          stroke(flat.copy(left = from, right = to).flat(vertical), stroke.color, stroke.audio).copy(id = if (index == 0) stroke.id else newId())
+        }
+        break
       }
-      changed = true
-      // Thinner than this there is nothing to see.
-      parts.filter { it.second - it.first >= MIN_SIDE }.forEachIndexed { index, (from, to) ->
-        kept += stroke(band.copy(left = from, right = to).along(words), stroke.color, stroke.audio).copy(id = if (index == 0) stroke.id else newId())
+      if (left == null) kept += stroke else {
+        changed = true
+        kept += left
       }
     }
     return if (changed) kept else strokes
