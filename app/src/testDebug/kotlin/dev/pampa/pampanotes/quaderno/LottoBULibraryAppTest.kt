@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -24,11 +25,14 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.editor.AudioLinks
 import dev.pampa.pampanotes.quaderno.editor.NoteThumbnail
 import dev.pampa.pampanotes.quaderno.editor.ThumbnailCache
+import dev.pampa.pampanotes.quaderno.editor.renderThumbnail
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.ui.theme.PampaTheme
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -125,7 +129,15 @@ class LottoBULibraryAppTest {
     elsewhere.deleteRecursively()
     val pages = store.inspect("onde").content
     rule.runOnIdle { card = other.info }
-    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); ThumbnailCache[other.info, other.revision]?.content == pages }
+    try {
+      rule.waitUntil(60_000) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); ThumbnailCache[other.info, other.revision]?.content == pages }
+    } catch (late: ComposeTimeoutException) {
+      // It has happened twice, only among all the other tests: where is it?
+      val busy = Thread.getAllStackTraces().filter { (_, stack) -> stack.any { "quaderno" in it.className } }
+        .map { (thread, stack) -> thread.name + " " + stack.take(12).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" } }
+      val drawn = runBlocking { withTimeoutOrNull(10_000) { runCatching { renderThumbnail(app, other.info, other.revision, store, media, allowed = { true }) { _, _ -> } } } }
+      throw AssertionError("kept=${ThumbnailCache[other.info, other.revision]?.content} wanted=$pages now=${store.inspect("onde")} drawn=$drawn\n${busy.joinToString("\n")}", late)
+    }
     assertTrue(again())
     assertNotEquals(Color.RED, pixel())
     // D54 · Protected by somebody else, with the library still showing the list of before: the picture does not come back.
