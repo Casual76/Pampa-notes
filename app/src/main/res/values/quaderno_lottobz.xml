@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottobz_join">Unisci in una nota</string>
+  <string name="qlottobz_failed">Le note non sono state unite. Sono tutte come prima.</string>
+  <string name="qlottobz_uncertain">Non è certo che la nota unita sia stata salvata. Cercala in biblioteca prima di rifarla.</string>
+  <string name="qlottobz_detail">Le pagine vanno dalla nota più vecchia alla più recente. Le note di partenza restano, con le loro registrazioni.</string>
+  <plurals name="qlottobz_question">
+    <item quantity="one">Unire %1$d nota in una nuova?</item>
+    <item quantity="many">Unire %1$d note in una nuova?</item>
+    <item quantity="other">Unire %1$d note in una nuova?</item>
+  </plurals>
+  <plurals name="qlottobz_title">
+    <item quantity="one">%1$s e un’altra</item>
+    <item quantity="many">%1$s e altre %2$d</item>
+    <item quantity="other">%1$s e altre %2$d</item>
+  </plurals>
+</resources>

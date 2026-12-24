@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.library
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -8,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationDialog
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
@@ -19,6 +21,7 @@ import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarPlacement
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidToolbarScope
 import dev.antigravity.fluidengine.ui.fluid.toolbar.selection
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.quaderno.MAX_JOINED_NOTES
 import dev.pampa.pampanotes.quaderno.MAX_SHARED_NOTES
 import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
@@ -40,6 +43,7 @@ internal fun librarySelectionToolbar(
   onManage: ((LibraryAction) -> Unit)?,
   onShare: ((String) -> Unit)? = null,
   onShareMany: ((List<String>) -> Unit)? = null,
+  onJoin: ((List<String>) -> Unit)? = null,
   unsupportedIds: Set<String> = emptySet(),
   onBatchTags: (() -> Unit)? = null,
   onDetails: ((String) -> Unit)? = null,
@@ -74,6 +78,24 @@ internal fun librarySelectionToolbar(
   val duplicate = stringResource(R.string.qlibrary_duplicate)
   val pin = chosen.any { !it.pinned }
   val favorite = stringResource(if (pin) R.string.qlibrary_pin else R.string.qlibrary_unpin)
+  val join = stringResource(R.string.qlottobz_join)
+  // The question is about these notes. If in the meantime others are chosen, it has no answer any more.
+  var joining by rememberSaveable { mutableStateOf(emptyList<String>()) }
+  val asked = chosen.map { it.id }
+  LaunchedEffect(asked) { if (joining.isNotEmpty() && asked.isNotEmpty() && joining.toSet() != asked.toSet()) joining = emptyList() }
+  if (onJoin != null && joining.isNotEmpty() && joining.toSet() == asked.toSet()) FluidAlert(
+    onDismissRequest = { joining = emptyList() },
+    title = pluralStringResource(R.plurals.qlottobz_question, count, count),
+    message = stringResource(R.string.qlottobz_detail),
+    actions = listOf(
+      FluidAlertAction(label = labels.done, onClick = { joining = emptyList() }),
+      FluidAlertAction(label = join, emphasis = FluidAlertAction.Emphasis.Preferred, onClick = {
+        val notes = joining
+        joining = emptyList()
+        if (notes.isNotEmpty()) onJoin(notes)
+      }),
+    ),
+  )
   var confirming by rememberSaveable { mutableStateOf(false) }
   val purge = stringResource(R.string.qnav_purge)
   if (onManage != null && inTrash) {
@@ -138,6 +160,9 @@ internal fun librarySelectionToolbar(
             }
             if (count in 2..MAX_SHARED_NOTES && chosen.none { it.locked } && !hasUnsupported && onShareMany != null) {
               add(FluidContextAction(share, icon = FluidIcons.Share) { onShareMany(chosen.map { it.id }) })
+            }
+            if (count in 2..MAX_JOINED_NOTES && chosen.none { it.locked } && !hasUnsupported && onJoin != null) {
+              add(FluidContextAction(join, icon = FluidIcons.Layers) { joining = chosen.map { it.id } })
             }
             if (count == 1 && !hasUnsupported && onDetails != null) {
               add(FluidContextAction(details, icon = FluidIcons.Info) { onDetails(chosen.single().id) })

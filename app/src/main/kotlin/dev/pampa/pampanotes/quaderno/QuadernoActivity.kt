@@ -624,6 +624,7 @@ private fun NotebookPages(
           onScan = model::startScanInFolder,
           onShare = model::shareNotePdf,
           onShareMany = model::shareNotes,
+          onJoin = model::joinNotes,
           onNewTemplate = model::requestTemplate,
           onNewWith = model::createWith,
           viewSort = model.device.viewSort,

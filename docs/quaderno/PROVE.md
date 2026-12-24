@@ -574,6 +574,10 @@ La cache derivata privata viene ricostruita se cambia lo schema. I risultati res
 - **BY01.** [LottoBYPagesDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoBYPagesDeviceTest.kt): un rotolo di 20.000 unità con una pagina arrivata da un’altra nota diventa un PDF scritto e riletto da Android, e un quadrato resta un quadrato in cima, in fondo e sulla pagina nuova.
 - Su un dispositivo provare a condividere dieci pagine di una dispensa con WhatsApp e con Gmail, e due note insieme.
 
+## Unire le note, Lotto BZ
+
+- In [LottoBYPagesTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/LottoBYPagesTest.kt) e [LottoBYPagesAppTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/LottoBYPagesAppTest.kt): dalla biblioteca due note diventano una nuova, dalla più vecchia alla più recente, con le etichette di tutte. Le note di partenza restano byte per byte com’erano, con le loro registrazioni. Una nota protetta o cambiata nel frattempo ferma tutto, e non resta niente a metà.
+
 ## S07 sintetico sul Galaxy Tab S9
 
 [LottoGLongNoteDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoGLongNoteDeviceTest.kt) si esegue sulla variante `dev.pampa.pampanotes.quaderno`, derivata da debug. Il tag `QuadernoLongNote` riporta una misura per riga. G01 e G03 inviano anche i risultati a `am instrument` con `sendStatus`. Usano lo stesso prefisso `QUADERNO_H` del Lotto H, con `test=G01` o `test=G03`. Ogni metodo genera il proprio PN in `cacheDir/lotto-g-<UUID>/library`, cancella i PNG sorgente e usa `scratch` per i temporanei. Non apre finestre o biblioteche personali. Alla fine riapre il PN con un altro store e rimuove soltanto la propria cartella.

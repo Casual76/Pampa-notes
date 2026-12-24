@@ -125,6 +125,8 @@ class LottoBULibraryAppTest {
     elsewhere.deleteRecursively()
     val pages = store.inspect("onde").content
     rule.runOnIdle { card = other.info }
+    // The global watcher of Compose's states dies with the first test of the process: waiting for idle tells the screen, waitUntil does not.
+    rule.waitForIdle()
     rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); ThumbnailCache[other.info, other.revision]?.content == pages }
     assertTrue(again())
     assertNotEquals(Color.RED, pixel())

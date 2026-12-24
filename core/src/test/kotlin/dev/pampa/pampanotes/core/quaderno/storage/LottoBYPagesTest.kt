@@ -127,6 +127,65 @@ class LottoBYPagesTest {
     assertTrue("nothing is left behind", directory.listFiles()!!.none { it.isDirectory })
   }
 
+  @Test fun wholeNotesBecomeOne() {
+    val lesson = lesson()
+    val rest = store.save(NotebookDocument(info = NoteInfo(id = "b", title = "Ripasso"), pages = listOf(NotePage(id = "rotolo", height = 5_000f,
+      images = listOf(PageImage(id = "x", asset = lost.first, left = 0f, top = 0f, width = 9f, height = 4f))))), mapOf(lost.first.sha256 to lost.second))
+    val before = bytes("a") to bytes("b")
+    val joined = store.joinNotes(listOf("b" to rest.revision, "a" to lesson.revision), NoteInfo(id = "insieme", title = "Tutto"))
+    assertEquals(joined, NotebookStore(directory).load("insieme"))
+    assertEquals(before, bytes("a") to bytes("b"))
+    assertEquals(listOf(5_000f) + lesson.pages.map { it.height }, joined.pages.map { it.height })
+    assertEquals("Prima\n", joined.pages[1].text.value)
+    assertTrue(joined.recordings.isEmpty())
+    assertTrue("what a note was waiting for, the other had", joined.missingMedia.isEmpty())
+    val turned = store.joinNotes(listOf("a" to lesson.revision, "b" to rest.revision), NoteInfo(id = "girate"))
+    assertTrue("in the other order too", turned.missingMedia.isEmpty() && lost.first.sha256 in blobs("girate"))
+    assertTrue(blobs("insieme").containsAll(listOf(photo.first, pdf.first, lost.first).map { it.sha256 }))
+    assertThrows(StaleRevision::class.java) { store.joinNotes(listOf("b" to rest.revision + 1, "a" to lesson.revision), NoteInfo(id = "altra")) }
+    assertThrows(IllegalArgumentException::class.java) { store.joinNotes(listOf("b" to rest.revision, "a" to lesson.revision), NoteInfo(id = "insieme")) }
+    store.save(rest.copy(info = rest.info.copy(locked = true)))
+    assertThrows(SecurityException::class.java) { store.joinNotes(listOf("a" to at("a"), "b" to at("b")), NoteInfo(id = "altra")) }
+    assertFalse(File(directory, "altra.pn").exists())
+    assertTrue(directory.listFiles()!!.none { it.isDirectory })
+  }
+
+  /** Taken off its page, a photo stays in the note for Undo and for the original: another one can still need it. */
+  @Test fun aPhotoKeptAsideFillsThePageWhichWaitsForIt() {
+    val lesson = lesson()
+    val aside = store.save(NotebookDocument(info = NoteInfo(id = "b"), pages = listOf(NotePage(id = "vuota")), originals = listOf(lost.first)),
+      mapOf(lost.first.sha256 to lost.second))
+    val joined = store.joinNotes(listOf("a" to lesson.revision, "b" to aside.revision), NoteInfo(id = "insieme"))
+    assertTrue(joined.missingMedia.isEmpty())
+    assertTrue(lost.first.sha256 in blobs("insieme"))
+    assertTrue(joined.originals.isEmpty())
+  }
+
+  /** Each of them opens, and all together they are more than a phone can hold: they are refused while they are read. */
+  @Test fun notesWhichAreTooMuchTogetherAreRefused() {
+    val room = NotebookDocument.editablePoints
+    val long = InkPoints.Builder(1_000).apply { for (i in 0 until 1_000) add(i % 100f, i / 100f, i, .5f) }.build()
+    val each = room / 1_000 / 2 + 1
+    val notes = List(3) { n -> store.save(NotebookDocument(info = NoteInfo(id = "n$n"), pages = listOf(NotePage(id = "p$n",
+      strokes = List(each) { PenStroke(id = "$n-$it", points = long) })))) }
+    assertThrows(IllegalArgumentException::class.java) { store.joinNotes(notes.map { it.info.id to it.revision }, NoteInfo(id = "insieme")) }
+    assertFalse(File(directory, "insieme.pn").exists())
+    assertTrue(directory.listFiles()!!.none { it.isDirectory })
+  }
+
+  /** Long histories of transcriptions stay behind, and do not count for what is joined. Long texts do. */
+  @Test fun onlyWhatIsJoinedCounts() {
+    val part = RecordingPart("parte", voice.first, 4_000L)
+    val history = List(3) { RecordingVersion(id = "v$it", text = "parola ".repeat(400_000), model = "prova") }
+    val talked = List(3) { n -> store.save(NotebookDocument(info = NoteInfo(id = "t$n"), pages = listOf(NotePage(id = "p$n", text = PageText("Pagina $n"))),
+      recordings = listOf(Recording(id = "voce", title = "Voce", parts = listOf(part), versions = history, currentVersion = "v0"))), mapOf(voice.first.sha256 to voice.second)) }
+    val joined = store.joinNotes(talked.map { it.info.id to it.revision }, NoteInfo(id = "insieme"))
+    assertEquals(listOf("Pagina 0", "Pagina 1", "Pagina 2"), joined.pages.map { it.text.value })
+    val written = List(3) { n -> store.save(NotebookDocument(info = NoteInfo(id = "w$n"), pages = listOf(NotePage(id = "p$n", text = PageText("a".repeat(6 shl 20)))))) }
+    assertThrows(IllegalArgumentException::class.java) { store.joinNotes(written.map { it.info.id to it.revision }, NoteInfo(id = "troppo")) }
+    assertFalse(File(directory, "troppo.pn").exists())
+  }
+
   @Test fun whatCannotReceivePagesStaysAsItIs() {
     lesson()
     store.save(NotebookDocument(info = NoteInfo(id = "chiusa", locked = true)))

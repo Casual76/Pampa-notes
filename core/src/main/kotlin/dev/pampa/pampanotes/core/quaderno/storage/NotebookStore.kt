@@ -1480,18 +1480,10 @@ class NotebookStore internal constructor(
           if ((to?.pages?.size ?: 0) + pages.size > NotebookDocument.MAX_PAGES) throw TooManyPages()
           val present = to?.let { note -> note.assets().mapTo(hashSetOf()) { it.sha256 } - note.missingMedia }.orEmpty()
           val waiting = hashSetOf<String>()
-          val checked = hashSetOf<String>()
-          for (asset in pages.flatMap { page -> page.images.map { it.asset } + listOfNotNull(page.pdf?.asset) }) {
-            val sha = asset.sha256
-            if (sha in extracted) continue
-            if (sha in present) {
-              // It is used as it is: spoilt over there, it would spoil the page which arrives.
-              if (checked.add(sha)) NotebookArchive.copyAsset(opened[1], asset, nowhere())
-              continue
-            }
-            if (sha in from.missingMedia) { waiting += sha; continue }
-            extracted[sha] = File(scratch, "$sha.bin").also { copy -> copy.outputStream().use { NotebookArchive.copyAsset(zip, asset, it) } }
-          }
+          val (there, needed) = pages.media().partition { it.sha256 in present }
+          // They are used as they are: spoilt over there, they would spoil the page which arrives.
+          for (asset in there) NotebookArchive.copyAsset(opened[1], asset, nowhere())
+          for (asset in needed) extractMedia(zip, from, asset, scratch, extracted, waiting)
           val now = System.currentTimeMillis()
           (to?.copy(info = card.copy(updatedAt = now), paginated = true, pages = to.pages + pages,
             missingMedia = to.missingMedia - extracted.keys + waiting)
@@ -1503,6 +1495,75 @@ class NotebookStore internal constructor(
         synchronized(monitor) { activeScratch.remove(scratch) }
       }
     }.also(::notifyChanged)
+  }
+
+  /**
+   * A new note with all the pages of [sources], one after the other, each still at the revision which was seen. They stay as they are,
+   * with their voices.
+   */
+  fun joinNotes(
+    sources: List<Pair<String, Long>>, fresh: NoteInfo, allowed: (NoteInfo) -> Boolean = { true },
+  ): NotebookDocument {
+    val ids = sources.map { it.first }
+    require(ids.size >= 2 && ids.distinct().size == ids.size && fresh.id !in ids)
+    require((ids + fresh.id).all(NotebookDocument::validId))
+    return DocumentLocks.hold(directory, ids + fresh.id) {
+      val scratch = synchronized(monitor) {
+        resumeImport()
+        require(!writable(fresh.id).exists())
+        Files.createTempDirectory(directory.toPath(), ".move-rec-").toFile().canonicalFile.also { activeScratch.add(it) }
+      }
+      try {
+        val extracted = linkedMapOf<String, File>()
+        val waiting = hashSetOf<String>()
+        val pages = mutableListOf<NotePage>()
+        // Their pages are in memory together, and together they have to stay under the limits of one note. What is only read, as
+        // the history of a transcription, has the limit of its own note.
+        val budget = NotebookArchive.ReadBudget()
+        var words = 0L
+        // Where something is, also if no page shows it any more: another note can be waiting for it.
+        val kept = hashMapOf<String, Pair<String, Asset>>()
+        for ((id, revision) in sources) synchronized(monitor) { ZipFile(source(id)) }.use { zip ->
+          val from = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false, budget).single()
+          require(from.info.id == id)
+          if (from.revision != revision) throw StaleRevision()
+          check(from.info.trashedAt == null)
+          if (!allowed(from.info) || from.info.locked && !fresh.locked) throw SecurityException("Note not available")
+          if (pages.size + from.pages.size > NotebookDocument.MAX_PAGES) throw TooManyPages()
+          budget.metadata = 0L
+          words += from.pages.sumOf { page -> page.text.value.length + page.text.tables.sumOf { table -> table.rows.sumOf { row -> row.sumOf { it.length } } } }
+          require(words <= NotebookArchive.MAX_METADATA) { "Notebook metadata limit" }
+          for (asset in from.pages.media()) extractMedia(zip, from, asset, scratch, extracted, waiting)
+          for (asset in from.assets()) if (asset.sha256 !in from.missingMedia) kept.putIfAbsent(asset.sha256, id to asset)
+          from.pages.mapTo(pages) { it.duplicated() }
+        }
+        for (sha in waiting - extracted.keys) kept[sha]?.let { (id, asset) ->
+          val copy = File(scratch, "$sha.bin")
+          synchronized(monitor) { ZipFile(source(id)) }.use { zip -> copy.outputStream().use { NotebookArchive.copyAsset(zip, asset, it) } }
+          extracted[sha] = copy
+        }
+        if (!allowed(fresh)) throw SecurityException("Note not available")
+        val joined = NotebookDocument(info = fresh, paginated = true, pages = pages, missingMedia = waiting - extracted.keys)
+        joined.validate()
+        synchronized(monitor) { saveLocked(joined, extracted, allowed = allowed) }
+      } finally {
+        scratch.deleteRecursively()
+        synchronized(monitor) { activeScratch.remove(scratch) }
+      }
+    }.also(::notifyChanged)
+  }
+
+  private fun List<NotePage>.media(): List<Asset> =
+    flatMap { page -> page.images.map { it.asset } + listOfNotNull(page.pdf?.asset) }.distinctBy { it.sha256 }
+
+  /** Into [extracted] what the file has, into [waiting] what the note knows that it does not have. */
+  private fun extractMedia(
+    zip: ZipFile, from: NotebookDocument, asset: Asset, scratch: File, extracted: MutableMap<String, File>, waiting: MutableSet<String>,
+  ) {
+    val sha = asset.sha256
+    if (sha in extracted) return
+    if (sha in from.missingMedia) { waiting += sha; return }
+    extracted[sha] = File(scratch, "$sha.bin").also { copy -> copy.outputStream().use { NotebookArchive.copyAsset(zip, asset, it) } }
   }
 
   /** To read all of something, and only know that it is sound. */

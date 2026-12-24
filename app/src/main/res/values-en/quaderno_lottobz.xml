@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottobz_join">Join into one note</string>
+  <string name="qlottobz_failed">The notes were not joined. They are all as before.</string>
+  <string name="qlottobz_uncertain">It is not certain that the joined note was saved. Look for it in the library before making it again.</string>
+  <string name="qlottobz_detail">The pages go from the oldest note to the newest. The first notes stay, with their recordings.</string>
+  <plurals name="qlottobz_question">
+    <item quantity="one">Join %1$d note into a new one?</item>
+    <item quantity="other">Join %1$d notes into a new one?</item>
+  </plurals>
+  <plurals name="qlottobz_title">
+    <item quantity="one">%1$s and one more</item>
+    <item quantity="other">%1$s and %2$d more</item>
+  </plurals>
+</resources>

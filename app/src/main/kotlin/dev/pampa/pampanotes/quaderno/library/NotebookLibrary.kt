@@ -150,6 +150,7 @@ internal class LibraryExtras(
   val onScan: ((String) -> Unit)? = null,
   val onShare: ((String) -> Unit)? = null,
   val onShareMany: ((List<String>) -> Unit)? = null,
+  val onJoin: ((List<String>) -> Unit)? = null,
   /** Lotto 5 · Apertura della galleria «Modelli di nota» per la cartella corrente. */
   val onNewTemplate: ((String) -> Unit)? = null,
   /** Q7 · Avvio registrazione vocale rapida dalla sezione Registrazioni o dal menu cartella. */
@@ -599,6 +600,7 @@ internal fun LibraryBrowser(
     onAria = onAria?.let { ask -> { withSelection(false, ask) } },
     onManage = if (onManage == null) null else ::manage,
     onShareMany = extras.onShareMany?.let { share -> { picked -> choice.exit(); share(picked) } },
+    onJoin = extras.onJoin?.takeIf { writes }?.let { join -> { picked -> choice.exit(); join(picked) } },
     onShare = extras.onShare?.let { share ->
       { id ->
         val selected = currentSelection.singleOrNull()
