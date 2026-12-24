@@ -129,11 +129,14 @@ class LottoEAppTest {
       }
     }
 
-    rule.onNodeWithText("Leggi di Maxwell").performScrollTo().performClick()
+    rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Leggi di Maxwell"))
+    rule.onNodeWithText("Leggi di Maxwell").performClick()
     assertTrue(jumpedHeading)
-    rule.onNodeWithTag("qnav:page-bm:0").performScrollTo().performClick()
+    rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("qnav:page-bm:0"))
+    rule.onNodeWithTag("qnav:page-bm:0").performClick()
     assertEquals(0, jumpedPage)
-    rule.onNodeWithTag("qnav:voice-bm:bm1").performScrollTo().performClick()
+    rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("qnav:voice-bm:bm1"))
+    rule.onNodeWithTag("qnav:voice-bm:bm1").performClick()
     assertEquals(AudioAnchor("p1", 15_000L), jumpedVoice)
   }
 

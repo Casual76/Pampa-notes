@@ -69,6 +69,7 @@ import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.quaderno.diagnostics.ObserveEditorFrameMetrics
 import dev.pampa.pampanotes.quaderno.editor.FullScreenBars
+import dev.pampa.pampanotes.quaderno.editor.LOW_WINDOW
 import dev.pampa.pampanotes.quaderno.editor.NoteThumbnail
 import dev.pampa.pampanotes.quaderno.aria.NotebookAriaPanel
 import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
@@ -293,6 +294,7 @@ internal fun QuadernoApp(
   PampaTheme(EngineSettings(themeMode = model.device.theme.toEngineMode(), reducedMotion = model.device.reducedMotion)) {
     val host = rememberFluidGlassModalHostState()
     val notices = rememberFluidNotificationHostState()
+    var fingerNotice by rememberSaveable { mutableStateOf(false) }
     val backdrop = rememberGlassBackdrop()
     CompositionLocalProvider(
       LocalFluidLanguage provides if (english) FluidLanguage.English else FluidLanguage.Italian,
@@ -303,7 +305,9 @@ internal fun QuadernoApp(
       DropWindow(noteOpen = model.session != null, receive = model::receiveShare) {
         val review by model.aria.state.collectAsStateWithLifecycle()
         Box(Modifier.fillMaxSize().glassBackdropSource(backdrop)) {
-          NotebookPages(model, review != null, authenticator, onOpenLink)
+          NotebookPages(model, review != null, authenticator, onOpenLink, onFingerScrolls = {
+            if (model.device.offerFingerDrawing()) fingerNotice = true
+          })
           QuadernoScanOverlay(
             visible = model.scanTarget != null,
             busy = model.busy,
@@ -352,6 +356,7 @@ internal fun QuadernoApp(
         FluidGlassModalHost(state = host, backdrop = backdrop)
         FluidNotificationHost(state = notices, backdrop = backdrop)
         UndoNotice(model, notices)
+        if (fingerNotice) FingerNotice(notices, { model.device.chooseDrawWithFinger(true) }) { fingerNotice = false }
       }
     }
   }
@@ -369,6 +374,18 @@ private fun UndoNotice(model: QuadernoViewModel, notices: FluidNotificationHostS
   }
 }
 
+/** A finger went over the sheet with a pen in hand, and the sheet scrolled: how to write with it is said once on a device. */
+@Composable
+private fun FingerNotice(notices: FluidNotificationHostState, draw: () -> Unit, done: () -> Unit) {
+  val message = stringResource(R.string.qlottobv_finger_hint)
+  val action = stringResource(R.string.qtools_draw_with_finger)
+  LaunchedEffect(Unit) {
+    notices.showForResult(FluidNotification(id = "quaderno-finger", title = "", message = message, durationMillis = 10_000L,
+      inlineActions = listOf(FluidNotificationAction(action, draw))))
+    done()
+  }
+}
+
 private const val UNDO_SECONDS = 8
 
 @Composable
@@ -377,6 +394,7 @@ private fun NotebookPages(
   ariaVisible: Boolean,
   authenticator: NoteAuthenticator,
   onOpenLink: ((String) -> Unit)? = null,
+  onFingerScrolls: () -> Unit = {},
 ) {
   val select = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::chooseMany)
   val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::insertImage)
@@ -411,8 +429,9 @@ private fun NotebookPages(
   val id = active?.noteId
   val stack = quadernoStack(id ?: unsupported?.info?.id, model.settingsOpen)
   val density = LocalDensity.current
-  val windowWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
-  val splitAllowed = windowWidth >= 720.dp
+  val windowSize = LocalWindowInfo.current.containerSize
+  // A phone in landscape is as wide as a small tablet, but there two notes would each have a strip of a sheet.
+  val splitAllowed = with(density) { windowSize.width.toDp() >= 720.dp && windowSize.height.toDp() >= LOW_WINDOW }
   // One owner for the window: during a swap two editors are on screen, and the first must not bring the bars back.
   FullScreenBars(model.fullScreen && !model.relocked)
   // MEDIUM-1 · Un singolo listener FrameMetrics per tutta la sessione editor attiva (nessun doppio conteggio in transizione).
@@ -708,6 +727,9 @@ private fun NotebookPages(
                     onSwitch = { switching = true },
                     initialDark = initialDark,
                     defaultDrawWithFinger = model.device.defaultDrawWithFinger,
+                    onDrawWithFinger = model.device::chooseDrawWithFinger,
+                    onFingerScrolls = onFingerScrolls,
+                    onPen = model.device::fingerExplained,
                     searchJump = model.pendingSearchJump,
                     canVisitSearchJump = { model.canVisit(session, it) },
                     onConsumeSearchJump = model::consumeSearchJump,

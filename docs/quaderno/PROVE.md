@@ -550,6 +550,11 @@ La cache derivata privata viene ricostruita se cambia lo schema. I risultati res
 - [LottoBULibraryAppTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/LottoBULibraryAppTest.kt): all’avvio la scheda di ogni nota si legge una volta sola. La ricerca legge ancora le parole di quelle che non conosce. Una nota cestinata lascia la ricerca e ci torna quando la si ripristina. Una miniatura già disegnata si mostra di nuovo senza ridisegnarla, ma solo dopo che il file ha confermato di essere ancora quella nota: se nel frattempo è stata protetta non ricompare.
 - I limiti del backup sono letti dal codice. Nessuna prova scrive 256 MB o mille note.
 
+## Il telefono del Lotto BV
+
+- [LottoBVPhoneTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/LottoBVPhoneTest.kt): «Disegna col dito» scelto in una nota vale anche per la prossima. Se il dito scorre il foglio mentre è scelta la penna, un avviso dice una volta sola come scrivere, e il suo tasto lo attiva. In orizzontale con la tastiera aperta la barra del titolo e quella delle pagine lasciano il posto al foglio, e tornano quando la tastiera si chiude o mentre si scrive il titolo. L’ascolto sta su una riga, con velocità e segni in un menu. Due note affiancate non si propongono su uno schermo basso. In un foglio basso i tasti scorrono con il campo invece di schiacciarlo. L’indice di trecento pagine disegna solo le righe in vista.
+- La tastiera è simulata con le sue misure. Quella vera, e lo scorrimento con due dita, vanno visti su un telefono.
+
 ## S07 sintetico sul Galaxy Tab S9
 
 [LottoGLongNoteDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoGLongNoteDeviceTest.kt) si esegue sulla variante `dev.pampa.pampanotes.quaderno`, derivata da debug. Il tag `QuadernoLongNote` riporta una misura per riga. G01 e G03 inviano anche i risultati a `am instrument` con `sendStatus`. Usano lo stesso prefisso `QUADERNO_H` del Lotto H, con `test=G01` o `test=G03`. Ogni metodo genera il proprio PN in `cacheDir/lotto-g-<UUID>/library`, cancella i PNG sorgente e usa `scratch` per i temporanei. Non apre finestre o biblioteche personali. Alla fine riapre il PN con un altro store e rimuove soltanto la propria cartella.

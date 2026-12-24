@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottobv_finger_hint">Con il dito il foglio scorre. Vuoi usarlo per scrivere?</string>
+  <string name="qlottobv_listen_more">Altri comandi dell’ascolto. Velocità %1$s</string>
+</resources>

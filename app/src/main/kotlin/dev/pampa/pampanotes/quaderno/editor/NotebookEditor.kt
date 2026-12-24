@@ -133,6 +133,11 @@ internal fun NotebookEditor(
   initialDark: Boolean? = null,
   /** N4b · Disegno col dito di serie dalle Impostazioni (D22: falso di serie). */
   defaultDrawWithFinger: Boolean = false,
+  /** Chosen here it is chosen for the next notes too. */
+  onDrawWithFinger: (Boolean) -> Unit = {},
+  onFingerScrolls: () -> Unit = {},
+  /** A real pen touched the sheet, or came close to it. */
+  onPen: () -> Unit = {},
   /** N5 · Salto pendente dalla ricerca globale verso una pagina e una parola specifica (con Trova precompilato). */
   searchJump: SearchJump? = null,
   canVisitSearchJump: (SearchJump) -> Boolean = { true },
@@ -251,6 +256,14 @@ internal fun NotebookEditor(
   var editorWidthPx by remember { mutableIntStateOf(0) }
   val effectiveWidth = if (editorWidthPx > 0) with(density) { editorWidthPx.toDp() } else windowWidth
   val wide = effectiveWidth >= 600.dp
+  val narrow = effectiveWidth < 400.dp
+  val low = with(density) { windowSize.height.toDp() } < LOW_WINDOW
+  var renaming by remember { mutableStateOf(false) }
+  val keyboard = WindowInsets.ime
+  // A floating keyboard is open too, but it takes no room.
+  val keyboardBelow by remember(keyboard, density) { derivedStateOf { keyboard.getBottom(density) > 0 } }
+  @OptIn(ExperimentalLayoutApi::class)
+  val typingLow = low && WindowInsets.isImeVisible && keyboardBelow && !renaming
   val gutter = if (wide) minOf(56.dp, effectiveWidth * .037f) else 0.dp
   val systemDark = isSystemInDarkTheme()
   // Only a choice made here is kept: without one the sheet follows the phone, also when the evening theme comes on.
@@ -276,6 +289,15 @@ internal fun NotebookEditor(
     if (tools != lastSavedTools) {
       settings.save(tools)
       lastSavedTools = tools
+    }
+  }
+  // From the notice which explains it, or from another window: the note which is open follows.
+  LaunchedEffect(defaultDrawWithFinger) {
+    if (tools.drawWithFinger != defaultDrawWithFinger) {
+      val next = tools.copy(drawWithFinger = defaultDrawWithFinger)
+      // It is kept elsewhere: with the pens there is nothing new to save.
+      if (tools == lastSavedTools) lastSavedTools = next
+      tools = next
     }
   }
   val latestTools by rememberUpdatedState(tools)
@@ -502,6 +524,7 @@ internal fun NotebookEditor(
       // AndroidView receives the tool on the next frame. Stop delayed edits at the tap itself.
       if (tools.selected == EditorTool.TEXT) canvas?.editor?.invalidatePageInput()
     }
+    if (tools.drawWithFinger != next.drawWithFinger) onDrawWithFinger(next.drawWithFinger)
     tools = next
   }
 
@@ -846,7 +869,8 @@ internal fun NotebookEditor(
       else if (referenceVisible) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
       else Modifier.navigationBarsPadding(),
     )) {
-    if (!fullScreen) NoteHeader(info, namespace, wide, readingOnly, back,
+    // On a phone in landscape the keyboard takes half of the screen: the words come before the bars. Closing it, they return.
+    if (!fullScreen && !typingLow) NoteHeader(info, namespace, wide, readingOnly, back,
       rename = { onEditorInput(); session.rename(it) },
       review = { details = true },
       aria = {
@@ -859,7 +883,8 @@ internal fun NotebookEditor(
       },
       voice = voiceAction, toggleReading = ::toggleReading, fullScreen = ::toggleFullScreen,
       menu = { finish(); menu = it },
-      switch = onSwitch?.let { open -> { finish(); open() } })
+      switch = onSwitch?.takeUnless { narrow }?.let { open -> { finish(); open() } },
+      onRenaming = { renaming = it })
     if (state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) {
       @OptIn(ExperimentalLayoutApi::class)
       Column(
@@ -971,9 +996,10 @@ internal fun NotebookEditor(
       }),
       bookmarks = allBookmarks,
       onJumpBookmark = { anchor -> playAt(anchor) },
+      compact = low && playbackFitsOneRow(effectiveWidth, density.fontScale),
     )
     val keepStepperInFullScreen = note.pages.size > 1 && pageScrollMode == PageScrollMode.HORIZONTAL
-    if (note.paginated && (!fullScreen || keepStepperInFullScreen)) {
+    if (note.paginated && !typingLow && (!fullScreen || keepStepperInFullScreen)) {
       PageStepper(
         index = state.index,
         count = note.pages.size,
@@ -1161,6 +1187,8 @@ internal fun NotebookEditor(
                 sheet.editor.tableTooTall = { onNotice(it) }
                 cache.onFailure = { loadError = true }
                 sheet.onOverflow = { overflow = it }
+                sheet.onFingerScrolls = onFingerScrolls
+                sheet.onPen = onPen
                 sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, session.canRead(asset)) }
                 val latest = session.state.value
                 sheet.offersPicture = acceptsClipboard(false)
@@ -1579,6 +1607,11 @@ internal fun NotebookEditor(
     else listOf(
       buildList {
         add(NoteCommand(R.string.qn_find, FluidIcons.Search, ::openSearch))
+        // On a narrow phone the bar leaves its place to the title.
+        if (narrow && onSwitch != null) add(NoteCommand(R.string.qnav_switch, FluidIcons.SwapHoriz) {
+          finish()
+          onSwitch()
+        })
         add(NoteCommand(R.string.qn6b_outline, FluidIcons.FormatListBulleted) {
           finish()
           focus.clearFocus()
@@ -2053,10 +2086,11 @@ private fun EditorPlaybackBarHost(
   onAddBookmark: ((String, Long) -> Unit)? = null,
   bookmarks: List<Bookmark> = emptyList(),
   onJumpBookmark: ((AudioAnchor) -> Unit)? = null,
+  compact: Boolean = false,
 ) {
   val playback by player.state.collectAsStateWithLifecycle()
   if (playback.partId != null) {
-    PlaybackBar(player, playback, follow, onToggleFollow, onAddBookmark, bookmarks, onJumpBookmark)
+    PlaybackBar(player, playback, follow, onToggleFollow, onAddBookmark, bookmarks, onJumpBookmark, compact)
   }
 }
 

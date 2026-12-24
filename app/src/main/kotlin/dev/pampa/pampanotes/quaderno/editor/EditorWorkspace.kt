@@ -5,6 +5,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.core.app.MultiWindowModeChangedInfo
 import androidx.core.util.Consumer
 import androidx.compose.foundation.text.BasicTextField
@@ -103,6 +104,7 @@ internal fun NoteHeader(
   menu: (WorkspacePanel) -> Unit,
   /** D55 · ⇄: le altre note aperte di recente, senza passare dalla biblioteca. */
   switch: (() -> Unit)? = null,
+  onRenaming: (Boolean) -> Unit = {},
 ) {
   // Tutta la riga sta nel contenitore, che così resta fermo: un tasto in più nasce dal vicino, uno in meno ci rientra.
   val glass = rememberFluidGlassNamespace()
@@ -127,6 +129,7 @@ internal fun NoteHeader(
       } else {
         val interactions = remember { MutableInteractionSource() }
         val writing by interactions.collectIsFocusedAsState()
+        DisposableEffect(Unit) { onDispose { onRenaming(false) } }
         var typed by remember { mutableStateOf(TextFieldValue(info.title)) }
         var last by remember(info.title) { mutableStateOf(info.title) }
         // The dots begin from the first letter. The field under them goes back there too, or a touch would land on another word.
@@ -140,7 +143,8 @@ internal fun NoteHeader(
               rename(it.text.replace('\n', ' '))
             }
           },
-          modifier = baseField.semantics { contentDescription = title }, singleLine = true,
+          // At once: the keyboard comes right after, and in landscape this bar would go away with the field in it.
+          modifier = baseField.onFocusChanged { onRenaming(it.isFocused) }.semantics { contentDescription = title }, singleLine = true,
           cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), textStyle = style, interactionSource = interactions,
           decorationBox = { content ->
             if (info.title.isEmpty()) Text(stringResource(R.string.note_untitled),

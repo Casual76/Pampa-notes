@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottobv_finger_hint">A finger scrolls the sheet. Do you want to write with it?</string>
+  <string name="qlottobv_listen_more">More listening commands. Speed %1$s</string>
+</resources>

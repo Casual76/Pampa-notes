@@ -61,7 +61,7 @@ data class DocumentNavigator(
  * testo già presenti nel contratto PN v2 (`TextPreset.TITLE`, `TextPreset.SUBTITLE`, titoli brevi in grassetto).
  */
 object DocumentOutline {
-  const val DEFAULT_MAX_ITEMS = 200
+  const val DEFAULT_MAX_ITEMS = 2_000
   private const val MAX_TITLE_CHARS = 120
   private const val MAX_H3_CHARS = 80
   private const val H1_MIN_SIZE = 44f

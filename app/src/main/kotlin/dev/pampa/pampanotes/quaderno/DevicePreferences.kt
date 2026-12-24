@@ -204,9 +204,26 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
   }
 
   fun chooseDrawWithFinger(enabled: Boolean) {
+    fingerExplained()
     if (defaultDrawWithFinger == enabled) return
     defaultDrawWithFinger = enabled
     preferences.edit { putBoolean(FINGER_DEFAULT, enabled) }
+  }
+
+  private var fingerOffered = preferences.getBoolean(FINGER_OFFERED, false)
+
+  /** Whoever has a pen in hand, or has already chosen, does not need to be told how a finger writes. */
+  fun fingerExplained() {
+    if (fingerOffered) return
+    fingerOffered = true
+    preferences.edit { putBoolean(FINGER_OFFERED, true) }
+  }
+
+  /** A finger went over the sheet and the sheet scrolled. True once, the first time that somebody could have wanted to write. */
+  fun offerFingerDrawing(): Boolean {
+    if (defaultDrawWithFinger || fingerOffered) return false
+    fingerExplained()
+    return true
   }
 
   fun chooseLayout(next: LibraryLayout) {
@@ -335,6 +352,7 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     const val TRASH_CLOCK = "trash_clock"
     const val THEME = "theme"
     const val FINGER_DEFAULT = "finger_default"
+    const val FINGER_OFFERED = "finger_offered"
     const val LAYOUT = "layout"
     const val COLLAPSED_FOLDERS = "collapsed_folders"
     const val DEFAULT_PAPER = "default_paper"

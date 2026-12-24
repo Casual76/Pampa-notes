@@ -104,6 +104,9 @@ internal open class NotebookSheet(
   /** False while a panel lies over the page: text dropped on it is not for the note below. */
   var acceptsDroppedText = true
   var onOverflow: (Int?) -> Unit = {}
+  /** A finger moved the sheet while a pen, the eraser or the lasso was chosen. */
+  var onFingerScrolls: () -> Unit = {}
+  var onPen: () -> Unit = {}
   /** N1 · Col lazo, tenendo fermo sulla carta con qualcosa negli appunti: dove offrire «Incolla». */
   var onPasteHere: (SheetPoint, ScreenPoint) -> Unit = { _, _ -> }
   /** N1 · Ctrl+V con i tratti negli appunti: incollali al centro di quello che si vede. `false` se non si può. */
