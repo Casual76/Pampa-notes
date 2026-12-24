@@ -5211,13 +5211,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       message = waitingVoice(waiting.info)
       return@operation
     } catch (_: UnconfirmedPublication) {
-      // Perhaps they are there. Sent again without looking, they could be there twice.
+      // Perhaps they are there. Sent again without looking, they could be there twice: the note at the side has to tell the truth.
       refresh()
+      if (target != null && referenceDoc?.info?.id == target) {
+        withContext(Dispatchers.IO) { runCatching { store.load(target) }.getOrNull() }?.takeIf { !it.info.locked }?.let(::showReference)
+      }
       message = context.getString(R.string.qlottoby_uncertain)
       return@operation
     }
     var left = false
-    if (move && session === active && !editorDrafts.marking(active)) {
+    if (move && session === active && !editorDrafts.touched(active)) {
       // What was written on them in the meantime is only here, also the word which the keyboard still holds: then they stay.
       editorDrafts.finishInput(active)
       left = active.state.value.document.pages.filter { it.id in ids } == chosen && active.removePages(ids)
@@ -5225,7 +5228,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val kept = active.flush()
     refresh()
     if (referenceDoc?.info?.id == saved.info.id && !saved.info.locked) showReference(saved)
-    sentPages = SentPages(chosen.size, saved.info.title.ifBlank { context.getString(R.string.note_untitled) }, saved.info.id, left)
+    sentPages = SentPages(chosen.size, saved.info.title.ifBlank { context.getString(R.string.note_untitled) }, saved.info.id, left && kept)
     if (move && !left) message = context.getString(R.string.qlottoby_only_copied)
     else if (!kept) message = context.getString(R.string.qn_failed)
   }

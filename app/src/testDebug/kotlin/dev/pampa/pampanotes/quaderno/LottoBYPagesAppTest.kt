@@ -24,7 +24,9 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
+import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.output.printSlices
+import dev.pampa.pampanotes.quaderno.output.printsWhole
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
@@ -155,11 +157,28 @@ class LottoBYPagesAppTest {
     }
     return checkNotNull(find(ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single().window.decorView))
   }
-  private fun pen(action: Int, x: Float, y: Float, at: Long) {
-    val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS })
+  private fun pen(action: Int, x: Float, y: Float, at: Long, tool: Int = MotionEvent.TOOL_TYPE_STYLUS) {
+    val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = tool })
     val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f })
-    val event = MotionEvent.obtain(1_000, at, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+    val event = MotionEvent.obtain(1_000, at, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, if (tool == MotionEvent.TOOL_TYPE_FINGER) InputDevice.SOURCE_TOUCHSCREEN else InputDevice.SOURCE_STYLUS, 0)
     try { sheet().dispatchTouchEvent(event) } finally { event.recycle() }
+  }
+
+  /** With a finger which draws, a dot is known only when it lifts. */
+  @Test fun aFingerOnThePageHoldsItToo() {
+    note("a", "Fisica", 3); note("b", "Ripasso", 1)
+    launch(open = "a")
+    rule.runOnIdle { model.device.chooseDrawWithFinger(true) }
+    rule.waitForIdle()
+    rule.runOnUiThread {
+      pen(MotionEvent.ACTION_DOWN, 300f, 300f, 1_000, MotionEvent.TOOL_TYPE_FINGER)
+      model.sendPages(setOf("a-0"), "b", move = true)
+    }
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); !model.busy && model.sentPages != null }
+    assertFalse(model.sentPages!!.moved)
+    rule.runOnUiThread { pen(MotionEvent.ACTION_UP, 300f, 300f, 1_060, MotionEvent.TOOL_TYPE_FINGER) }
+    rule.waitForIdle()
+    assertEquals(1, model.session!!.state.value.document.pages.first { it.id == "a-0" }.strokes.size)
   }
 
   /** The pen has come back to the page before it could go. */
@@ -212,15 +231,20 @@ class LottoBYPagesAppTest {
     assertEquals("a…", "a\uD83D\uDE00bc".shortened(3))
   }
 
+  private fun model(): QuadernoViewModel { rule.runOnUiThread { model = QuadernoViewModel(app, SavedStateHandle()) }; ready(); return model }
+
   /** A roll which has received pages: a PDF has no page as long as it, and it goes on over more. */
   @Test fun aLongRollAmongThePagesCanStillBeAPdf() {
     val roll = NotePage(height = 20_000f, strokes = List(100) { i ->
       PenStroke(points = InkPoints.Builder(2).apply { add(10f, 100f + i * 190f, 0, .5f); add(60f, 110f + i * 190f, 8, .5f) }.build())
     })
-    val slices = printSlices(roll, paginated = true)
-    assertTrue(slices.size > 1)
-    assertEquals(printSlices(roll, paginated = false).size, slices.size)
-    assertEquals(1, printSlices(roll.copy(height = 14_400f), paginated = true).size)
+    val book = NotebookDocument(paginated = true, pages = listOf(roll, NotePage(height = 14_400f), NotePage()))
+    assertEquals(listOf(false, true, true), book.pages.map(book::printsWhole))
+    assertFalse(book.copy(paginated = false).printsWhole(NotePage()))
+    // Counted, cut and scaled as the roll it was: how it looks is for a device, see BY01.
+    val plan = runBlocking { NotebookPrint(app, model().media).dryRunPdf(listOf(book)) }
+    assertEquals(roll.id, plan.continuousSheets.single().pageId)
+    assertEquals(printSlices(roll, paginated = false).size + 2, plan.outputPages)
   }
 
   @Test fun pagesBecomeANewNoteInTheSameFolder() {

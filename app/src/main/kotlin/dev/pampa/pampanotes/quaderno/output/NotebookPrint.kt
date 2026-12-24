@@ -75,17 +75,18 @@ class NotebookPrint internal constructor(
       for (note in group) for (original in note.pages) {
         currentCoroutineContext().ensureActive()
         if (original.pdf != null) hasPdf = true
+        val whole = note.printsWhole(original)
         val text = if (original.text.value.isEmpty() && original.text.paragraphs.isEmpty() && original.text.tables.isEmpty()) null
           else PrintText(app, original)
-        val page = text?.forPrint(original, note.paginated) ?: original
+        val page = text?.forPrint(original, whole) ?: original
         val lines = text?.lines.orEmpty()
         val manual = pageBreaks[breakKey(note.info.id, page.id)] ?: pageBreaks[page.id]
-        val plan = paginate(note.info.id, page, note.paginated, lines, manual.orEmpty(), oversizedPolicy)
+        val plan = paginate(note.info.id, page, whole, lines, manual.orEmpty(), oversizedPolicy)
         val slices = plan.slices
         oversized += plan.oversized
         groupPages += slices.size
         if (groupPages > MAX_PRINT_PAGES) throw PrintPageLimit()
-        if (!note.paginated && (page.height > a4Capacity(page.width) || slices.size > 1)) {
+        if (!whole && (page.height > a4Capacity(page.width) || slices.size > 1)) {
           continuous += ContinuousSheetInfo(
             note.info.id, note.info.title, page.id, page.width, page.height, a4Capacity(page.width),
             slices.dropLast(1).map { it.bottom }, slices, manual,
@@ -123,19 +124,20 @@ class NotebookPrint internal constructor(
     var count = 0
     for (note in notes) for (original in note.pages) {
       currentCoroutineContext().ensureActive()
+      val whole = note.printsWhole(original)
       val text = if (original.text.value.isEmpty() && original.text.paragraphs.isEmpty() && original.text.tables.isEmpty()) null
         else PrintText(app, original)
-      val page = text?.forPrint(original, note.paginated) ?: original
+      val page = text?.forPrint(original, whole) ?: original
       val slices = printSlices(
         page,
-        note.paginated,
+        whole,
         text?.lines.orEmpty(),
         manualBreaks = pageBreaks[breakKey(note.info.id, page.id)] ?: pageBreaks[page.id].orEmpty(),
         oversizedPolicy = oversizedPolicy,
       )
       count += slices.size
       if (count > MAX_PRINT_PAGES) throw PrintPageLimit()
-      planned.add(PrintPage(note.info.id, page, note.paginated, text, budget.plan(page, slices, text)))
+      planned.add(PrintPage(note.info.id, page, whole, text, budget.plan(page, slices, text)))
     }
     budget.allocate(planned.flatMap { it.layers })
     val document = PdfDocument()

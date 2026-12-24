@@ -571,6 +571,7 @@ La cache derivata privata viene ricostruita se cambia lo schema. I risultati res
 
 - [LottoBYPagesTest](../../core/src/test/kotlin/dev/pampa/pampanotes/core/quaderno/storage/LottoBYPagesTest.kt): le pagine copiate portano con sé grafia, foto, PDF e tabelle, con nomi nuovi, e lasciano i collegamenti alla voce nella nota di partenza, che resta byte per byte com’era. Vanno in fondo a un’altra nota, anche continua, o in una nuova. Una nota protetta, nel cestino o con una voce da recuperare non cambia.
 - [LottoBYPagesAppTest](../../app/src/testDebug/kotlin/dev/pampa/pampanotes/quaderno/LottoBYPagesAppTest.kt): dalla griglia delle pagine si spostano, si copiano e si condividono solo quelle scelte. Annulla le riporta. Una pagina su cui la penna sta scrivendo resta, e lo dice. La nota affiancata mostra subito le pagine arrivate. Una foto che manca altrove non ferma le pagine scelte. Dalla barra della biblioteca più note partono insieme, un PDF ciascuna, o nessuna. Il PDF qui è finto: si guarda che cosa gli viene dato.
+- **BY01.** [LottoBYPagesDeviceTest](../../app/src/androidTest/kotlin/dev/pampa/pampanotes/quaderno/LottoBYPagesDeviceTest.kt): un rotolo di 20.000 unità con una pagina arrivata da un’altra nota diventa un PDF scritto e riletto da Android, e un quadrato resta un quadrato in cima, in fondo e sulla pagina nuova.
 - Su un dispositivo provare a condividere dieci pagine di una dispensa con WhatsApp e con Gmail, e due note insieme.
 
 ## S07 sintetico sul Galaxy Tab S9

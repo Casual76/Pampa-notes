@@ -7,7 +7,7 @@
   <string name="qlottoby_open">Apri</string>
   <string name="qlottoby_failed">Le pagine non sono partite. Sono ancora tutte qui.</string>
   <string name="qlottoby_uncertain">Non è certo che le pagine siano arrivate. Prima di mandarle di nuovo, guarda nella nota di arrivo.</string>
-  <string name="qlottoby_only_copied">Le pagine sono state copiate ma restano anche qui, perché intanto sono cambiate.</string>
+  <string name="qlottoby_only_copied">Le pagine sono state copiate. Restano anche qui, perché nella nota si stava ancora scrivendo.</string>
   <plurals name="qlottoby_copy_title">
     <item quantity="one">Copia %1$d pagina in…</item>
     <item quantity="many">Copia %1$d pagine in…</item>

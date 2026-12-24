@@ -71,6 +71,10 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
   fun marking(session: NotebookSession): Boolean =
     (inputs[session]?.get()?.parent as? NotebookSheet)?.marking == true
 
+  /** Anything on the glass, also before one can tell what it is. */
+  fun touched(session: NotebookSession): Boolean =
+    (inputs[session]?.get()?.parent as? NotebookSheet)?.touched == true
+
   fun finishInput(session: NotebookSession) {
     inputs[session]?.get()?.publishBeforeLeaving()
   }
