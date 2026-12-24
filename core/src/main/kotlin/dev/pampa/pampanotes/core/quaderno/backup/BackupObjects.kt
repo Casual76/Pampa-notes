@@ -156,13 +156,15 @@ class BackupObjects(
     }
   }
 
-  private companion object {
-    const val BLOCK = 256 * 1024
-    const val MAX_SIZE = 64L shl 30
-    const val TAG = 16
-    const val IV = 12
-    const val ALGORITHM = "AES/GCM/NoPadding"
+  companion object {
+    /** The largest content, and the largest file which it can become: each block adds its few bytes. */
+    private const val MAX_SIZE = 64L shl 30
+    const val MAX_FILE = MAX_SIZE + (MAX_SIZE shr 10)
+    private const val BLOCK = 256 * 1024
+    private const val TAG = 16
+    private const val IV = 12
+    private const val ALGORITHM = "AES/GCM/NoPadding"
 
-    fun blockSize(remaining: Long) = minOf(remaining, BLOCK.toLong()).toInt()
+    private fun blockSize(remaining: Long) = minOf(remaining, BLOCK.toLong()).toInt()
   }
 }

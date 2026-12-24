@@ -66,7 +66,8 @@ internal object LocalBackupManager {
   private const val KEY_BITS = 256
   private const val MAX_META_BYTES = 16L * 1024L
   private const val SIZE_FILE_BYTES = 8L
-  private const val MAX_OBJECT_BYTES = 256L * 1024L * 1024L
+  /** What was written has to come back, or the second backup would refuse the first one. */
+  private const val MAX_OBJECT_BYTES = BackupObjects.MAX_FILE
   private const val MAX_COPY_TITLE = 2048
   private val json = Json { ignoreUnknownKeys = true }
 

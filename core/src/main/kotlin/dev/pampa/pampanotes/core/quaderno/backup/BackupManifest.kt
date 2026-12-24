@@ -128,7 +128,7 @@ internal data class BackupManifest(
     require(version == 1 && id == expectedId.toString() && createdAt >= 0L)
     if (previous != null) require(previous != id && UUID.fromString(previous).toString() == previous)
     layout.validate()
-    require(notes.size <= NotebookArchive.MAX_NOTES && notes.map { it.id.lowercase() }.toSet().size == notes.size)
+    require(notes.size <= MAX_NOTES && notes.map { it.id.lowercase() }.toSet().size == notes.size)
     val ids = mutableMapOf<String, BackupItem>()
     val hashes = mutableMapOf<String, BackupItem>()
     var count = 0
@@ -153,7 +153,9 @@ internal data class BackupManifest(
   }
 
   companion object {
-    const val MAX_ENTRIES = 24_000
-    const val MAX_BYTES = 12 * 1024 * 1024
+    /** The trash counts too, and a page with ink is at least one entry: years of lessons have to fit. */
+    const val MAX_NOTES = 5_000
+    const val MAX_ENTRIES = 100_000
+    const val MAX_BYTES = 48 * 1024 * 1024
   }
 }

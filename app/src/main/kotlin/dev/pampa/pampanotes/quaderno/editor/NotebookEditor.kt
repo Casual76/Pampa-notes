@@ -217,9 +217,9 @@ internal fun NotebookEditor(
   var hits by remember(session, note.pages, note.recordings, note.draft) { mutableStateOf(emptyList<AudioAnchor>()) }
   // D12 / Lotto E · Indice riascolto attivo non solo durante la riproduzione, ma anche a player fermo appena la nota
   // contiene ancore audio (disattivato durante una registrazione in corso).
+  val audioLinks = remember(session) { AudioLinks() }
   val hasAudioAnchors = remember(note.pages, note.recordings, note.draft) {
-    note.draft == null && note.recordings.any { it.parts.isNotEmpty() } &&
-      note.pages.any { it.text.anchors.isNotEmpty() || it.strokes.any { s -> s.audio != null } }
+    note.draft == null && note.recordings.any { it.parts.isNotEmpty() } && audioLinks.any(note.pages)
   }
   val isListeningNow by rememberUpdatedState(listening)
   val audioVersion = remember(session, note.pages, note.recordings, hasAudioAnchors) { Any() }

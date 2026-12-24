@@ -361,6 +361,27 @@ internal fun NotePage.previewText(): NotePage {
 
 private val previewSlots = Semaphore(1)
 
+/** Going back to the library, or scrolling up again, shows the same notes. A protected one (D54) is never here. */
+internal object ThumbnailCache {
+  private const val BYTES = 24 shl 20
+  private val images = object : LruCache<Pair<String, Long>, Bitmap>(BYTES) {
+    override fun sizeOf(key: Pair<String, Long>, value: Bitmap) = value.allocationByteCount
+  }
+
+  operator fun get(info: NoteInfo, revision: Long): Bitmap? =
+    if (info.locked || info.trashedAt != null) null else images[info.id to revision]
+
+  /** Under the check of the revision, as the picture on the screen. */
+  fun put(info: NoteInfo, revision: Long, image: Bitmap) {
+    if (!info.locked && info.trashedAt == null) images.put(info.id to revision, image)
+  }
+
+  fun forget(id: String) {
+    for (key in images.snapshot().keys) if (key.first == id) images.remove(key)
+  }
+
+  fun clear() = images.evictAll()
+}
 
 @Composable
 internal fun NoteThumbnail(
@@ -391,11 +412,15 @@ internal fun NoteThumbnail(
     return
   }
   val thumbnail by key(info, revision) {
-    produceState<Bitmap?>(null) {
+    produceState(ThumbnailCache[info, revision]) {
+      if (value != null) return@produceState
       try {
         renderThumbnail(context, info, revision, store, media, allowed = {
           info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId)
-        }) { value = it }
+        }) {
+          ThumbnailCache.put(info, revision, it)
+          value = it
+        }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -424,8 +449,8 @@ internal suspend fun renderThumbnail(
     val task = currentCoroutineContext()
     if (info.trashedAt != null || info.locked || !allowed()) throw SecurityException()
     if (!DocumentKind.isSupported(info.kind)) throw UnsupportedDocument(info)
+    // The card is checked by the read, and the revision before anything is shown.
     val expected = mapOf(info.id to revision)
-    if (store.revisions(expected.keys.toList()) != expected) throw StaleRevision()
     val preview = store.previewWithMedia(info) { task.ensureActive() }
     val page = preview.page.previewText()
     val size = 384
