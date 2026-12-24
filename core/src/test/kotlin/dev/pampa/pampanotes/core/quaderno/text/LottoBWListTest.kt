@@ -49,14 +49,19 @@ class LottoBWListTest {
 
   /** One key at a time, or a word which the keyboard was still holding: one place, and how much. */
   @Test fun onlyWhatIsWrittenInOnePlaceIsAnInsertion() {
-    fun written(vararg changes: Triple<Int, Int, Int>) = PendingTextEdits().apply { changes.forEach { record(it.first, it.second, it.third) } }
-      .insertion?.let { it.start to it.count }
-    assertNull(written())
-    assertEquals(3 to 1, written(Triple(3, 0, 1)))
-    assertEquals("a sign, then the same with its space", 0 to 2, written(Triple(0, 0, 1), Triple(0, 1, 2)))
-    assertNull("a letter in the place of another", written(Triple(3, 1, 1)))
-    assertNull("two places", written(Triple(0, 0, 1), Triple(5, 0, 1)))
-    assertNull("erased", written(Triple(3, 1, 0)))
+    fun written(old: String, next: String, vararg changes: Triple<Int, Int, Int>): Triple<Int, Int, Int>? {
+      val edits = PendingTextEdits().apply { changes.forEach { record(it.first, it.second, it.third) } }
+      assertTrue(edits.commit(PageTextEditor(PageText(old)), next))
+      return edits.inserted?.let { Triple(it.start, it.count, it.last) }
+    }
+    assertNull(written("Pane", "Pane"))
+    assertEquals(Triple(3, 1, 1), written("Pane", "Pan e", Triple(3, 0, 1)))
+    assertEquals("a sign, then the same with its space", Triple(0, 2, 2), written("", "- ", Triple(0, 0, 1), Triple(0, 1, 2)))
+    assertEquals("a sign, and its space with another key", Triple(0, 2, 1), written("", "- ", Triple(0, 0, 1), Triple(1, 0, 1)))
+    assertEquals("the sign of before is only confirmed", Triple(1, 1, 1), written("-", "- ", Triple(0, 1, 1), Triple(1, 0, 1)))
+    assertNull("a letter in the place of another", written("Pane", "Pani", Triple(3, 1, 1)))
+    assertNull("two places", written("Pane e", "xPane ex", Triple(0, 0, 1), Triple(7, 0, 1)))
+    assertNull("erased", written("Pane", "Pan", Triple(3, 1, 0)))
   }
 
   /** Chosen before the signs, bold is for the words of the list. */

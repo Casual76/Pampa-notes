@@ -59,9 +59,13 @@ class PendingTextEdits {
 
   val pending get() = edits.isNotEmpty()
 
-  /** The only thing written since the page last changed: where, and how long. Null when something else changed with it. */
-  class Insertion(val start: Int, val count: Int)
-  val insertion: Insertion? get() = edits.singleOrNull()?.takeIf { it.before == 0 && it.count > 0 }?.let { Insertion(it.start, it.count) }
+  /**
+   * The only thing written by the last [commit]: where, how long, and how much of it came with the last key. Null when something
+   * else changed with it. What a keyboard confirms without changing it does not count.
+   */
+  class Insertion(val start: Int, val count: Int, val last: Int)
+  var inserted: Insertion? = null
+    private set
 
   fun record(start: Int, before: Int, count: Int) {
     if (before == 0 && count == 0) return
@@ -235,6 +239,7 @@ class PendingTextEdits {
   fun commit(editor: PageTextEditor, text: CharSequence, recordedAt: AudioAnchor? = null): Boolean {
     publication?.commands = null
     publication = null
+    inserted = null
     // Keep a batch as one edit for audio and Unicode. Remember the internal
     // paragraph boundaries it would otherwise replace with the first style.
     val original = editor.page
@@ -274,6 +279,9 @@ class PendingTextEdits {
         } else add(edit)
       }
     }
+    val lastKey = edits.lastOrNull { it.before != it.count }
+    inserted = groups.singleOrNull()?.takeIf { it.before == 0 && it.count > 0 && lastKey?.end == it.end }
+      ?.let { Insertion(it.start, it.count, lastKey!!.count) }
     if (groups.any { !text.isValidUtf16(maxOf(0, it.start - 1), minOf(text.length, it.end + 1)) }) {
       edits.clear()
       return false

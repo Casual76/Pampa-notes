@@ -215,7 +215,8 @@ class LottoBWEverydayTest {
     rule.waitForIdle()
     assertEquals("a second touch takes it away", listOf(Triple(0, 7, green)), colours())
     rule.runOnUiThread { words().setSelection(8, 10); words().setHighlight(yellow) }
-    // Two colours at once, and they go away together.
+    // Two colours at once, with plain words before them, and they go away together.
+    rule.runOnUiThread { words().setSelection(0, 2); words().setHighlight(null) }
     choose(0, 10)
     button.performSemanticsAction(SemanticsActions.OnLongClick)
     ready()
@@ -264,8 +265,18 @@ class LottoBWEverydayTest {
     assertEquals("1. ", page().value)
     type("kg")
     assertEquals("1. kg", page().value)
+    // The sign is confirmed again with its space, all at once.
+    rule.runOnUiThread { ime.deleteSurroundingText(5, 0) }
+    type("-")
+    rule.runOnUiThread { ime.beginBatchEdit(); ime.setComposingRegion(0, 1); ime.commitText("-", 1); ime.commitText(" ", 1); ime.endBatchEdit() }
+    rule.waitForIdle()
+    assertEquals("", page().value)
+    assertEquals(ParagraphList.BULLET, page().paragraphs.single().style.list)
+    rule.runOnUiThread { ime.deleteSurroundingText(1, 0) }
+    rule.waitForIdle()
+    assertTrue(page().paragraphs.isEmpty())
     // Pasted together they are words.
-    rule.runOnUiThread { ime.setSelection(0, 5); ime.commitText("- ", 1) }
+    rule.runOnUiThread { ime.commitText("- ", 1) }
     rule.waitForIdle()
     assertEquals("- ", page().value)
     assertTrue(page().paragraphs.isEmpty())

@@ -607,7 +607,6 @@ class NotebookTextView(context: Context) : EditText(context) {
     val signs = composedSigns
     composedSigns = null
     var typedOver: PageText? = null
-    val written = edits.insertion
     if (edits.pending) {
       val before = editor.page
       val links = edits.needsLinkScan(before.value, text)
@@ -625,7 +624,7 @@ class NotebookTextView(context: Context) : EditText(context) {
       }
     }
     notifySelection()
-    if (written != null) typedOver?.let { finishTypedLine(it, written, signs) }
+    typedOver?.let { before -> edits.inserted?.let { finishTypedLine(before, it, signs) } }
     onSettled?.let { complete ->
       onSettled = null
       complete()
@@ -637,7 +636,7 @@ class NotebookTextView(context: Context) : EditText(context) {
     val end = written.start + written.count
     if (selectionStart != end || selectionEnd != end || end > editor.page.value.length) return
     // One key, or the space after signs which the keyboard was still holding. Pasted together they stay words.
-    val typed = written.count == 1 ||
+    val typed = written.last == 1 ||
       signs != null && written.count == signs.length + 1 && editor.page.value.startsWith("$signs ", written.start)
     if (!typed || !editor.startTypedList() && !(written.count == 1 && editor.endEmptyItem(before, written.start))) return
     render(true, editor.selectionEnd)
