@@ -34,6 +34,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.media.QuadernoScanFormat
+import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.awaitCancellation
@@ -70,13 +71,14 @@ class LottoBXLessonTest {
     override var problem by mutableStateOf<FluidScanCameraProblem?>(null)
     override val hasTorch = true
     override var torch by mutableStateOf(false)
-    var broken = false
+    var broken: Throwable? = null
+    var looked = 0
     var asked = 0
     override fun permissionChanged() { asked++ }
     @Composable override fun Preview(modifier: Modifier) { Box(modifier.background(androidx.compose.ui.graphics.Color.DarkGray)) }
-    override suspend fun analyze(analyzer: (FluidScanFrame) -> Unit) { awaitCancellation() }
+    override suspend fun analyze(analyzer: (FluidScanFrame) -> Unit) { looked++; awaitCancellation() }
     override suspend fun capture(): Bitmap {
-      check(!broken)
+      broken?.let { throw it }
       return Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }
     }
   }
@@ -121,12 +123,13 @@ class LottoBXLessonTest {
     shot("scatta")
     button(R.string.qlottobx_light).performClick()
     assertTrue(camera.torch)
-    // Once it does not go: it says so, and the camera stays there.
-    camera.broken = true
+    assertEquals("the shape of the scene comes with its first frame", 1, camera.looked)
+    // Once it does not go, for lack of memory too: it says so, and the camera stays there.
+    camera.broken = OutOfMemoryError()
     button(R.string.qlottobx_shutter).performClick()
     rule.waitUntil(5_000) { rule.onAllNodesWithText(text(R.string.qn_photo_failed)).fetchSemanticsNodes().isNotEmpty() }
     assertTrue(page.images.isEmpty())
-    camera.broken = false
+    camera.broken = null
     button(R.string.qlottobx_shutter).performClick()
     rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); page.images.isNotEmpty() && !model.busy }
     rule.waitForIdle()
@@ -137,10 +140,42 @@ class LottoBXLessonTest {
     assertEquals("the recording goes on", "voce", model.session!!.state.value.document.draft?.partId)
     val saved = store.load("a")
     assertEquals(photo.asset, saved.pages.single().images.single().asset)
-    assertTrue(File(app.cacheDir, SCAN_STAGING_DIR).listFiles().orEmpty().isEmpty())
+    assertTrue(File(app.cacheDir, "quaderno-scan-staging").listFiles().orEmpty().isEmpty())
   }
 
-  @Test fun pagesScannedDuringALessonAreAlwaysPhotos() {
+  private fun blackboard() = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }
+
+  /** The voice ends, or something else is saved, in the instant of the picture. */
+  @Test fun aPictureWaitsForWhatIsBeingSaved() {
+    store.save(NotebookDocument(info = NoteInfo(id = "b", title = "Altra")))
+    open(NotebookDocument(info = NoteInfo(id = "a", title = "Lezione")), Blackboard())
+    val shot = blackboard()
+    rule.runOnUiThread {
+      model.takePhoto(SheetPoint(540.0, 300.0))
+      model.renameNote("b", "Un altro nome")
+      assertTrue(model.busy)
+      model.photoTaken(shot)
+    }
+    ready()
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); !model.busy && page.images.isNotEmpty() }
+    assertNull(model.message)
+    assertTrue(shot.isRecycled)
+    assertNull(model.scanTarget)
+    assertEquals("Un altro nome", store.inspect("b").info.title)
+  }
+
+  @Test fun aPictureForANoteWhichIsClosedLeavesNothing() {
+    open(NotebookDocument(info = NoteInfo(id = "a", title = "Lezione")), Blackboard())
+    val shot = blackboard()
+    rule.runOnUiThread { model.takePhoto(SheetPoint(540.0, 300.0)); model.close(); model.photoTaken(shot) }
+    ready()
+    assertTrue(shot.isRecycled)
+    assertTrue(store.load("a").pages.single().images.isEmpty())
+    assertTrue(File(app.cacheDir, "quaderno-scan-staging").listFiles().orEmpty().isEmpty())
+  }
+
+  /** Chosen as a PDF or as pictures, during a lesson they can only be pictures: see [QuadernoViewModel.scansOnlyPhotos]. */
+  @Test fun pagesScannedDuringALessonEnterAsPhotos() {
     open(NotebookDocument(info = NoteInfo(id = "a", title = "Lezione")), Blackboard())
     assertFalse(model.scansOnlyPhotos())
     assertTrue(model.session!!.reserveRecording(CaptureDraft(partId = "voce", title = "Lezione")))
@@ -251,6 +286,46 @@ class LottoBXLessonTest {
     touch(350f to 200f)
     settle()
     assertNotEquals(zoom, rule.runOnUiThread { sheet().transform!!.zoom }, .1)
+    assertTrue(chosen.isEmpty())
+  }
+
+  @Test fun twoTouchesOnAPhotoWhichIsAlreadyChosenZoomToo() {
+    withPhoto()
+    touch(350f to 200f)
+    settle()
+    assertEquals(setOf("foto"), chosen)
+    val zoom = rule.runOnUiThread { sheet().transform!!.zoom }
+    touch(350f to 200f)
+    now += 60
+    touch(350f to 200f)
+    settle()
+    assertNotEquals(zoom, rule.runOnUiThread { sheet().transform!!.zoom }, .1)
+    assertEquals(200f, page.images.single().left)
+  }
+
+  @Test fun aToolTakenInTheMeantimeKeepsTheSheetForItself() {
+    withPhoto()
+    touch(350f to 200f)
+    button(R.string.qtools_eraser).performScrollTo().performClick()
+    assertEquals(EditorTool.ERASER, rule.runOnIdle { sheet().tools.selected })
+    settle()
+    assertTrue(chosen.isEmpty())
+    button(R.string.qtools_pen).performScrollTo().performClick()
+    rule.waitForIdle()
+    touch(350f to 200f)
+    // The sheet has moved under the touch: there could be another photo there now.
+    rule.runOnUiThread { sheet().let { it.display(it.transform!!.zoomBy(1.5, it.transform!!.toScreen(SheetPoint(300.0, 200.0)))) } }
+    settle()
+    assertTrue(chosen.isEmpty())
+  }
+
+  @Test fun aTouchBesideTheSheetLetsThePhotoGo() {
+    withPhoto()
+    touch(350f to 200f)
+    settle()
+    assertEquals(setOf("foto"), chosen)
+    touch(-25f to 200f)
+    settle()
     assertTrue(chosen.isEmpty())
   }
 

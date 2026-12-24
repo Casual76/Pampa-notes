@@ -11,7 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -36,7 +38,6 @@ import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.antigravity.fluidengine.scan.FluidScanCamera
 import dev.antigravity.fluidengine.scan.FluidScanCameraProblem
-import dev.antigravity.fluidengine.scan.FluidScanResult
 import dev.antigravity.fluidengine.ui.fluid.FluidBackHandler
 import dev.antigravity.fluidengine.ui.fluid.FluidBarAction
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
@@ -48,12 +49,8 @@ import dev.antigravity.fluidengine.ui.fluid.icons.FlashlightOff
 import dev.antigravity.fluidengine.ui.fluid.icons.FlashlightOn
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.pampa.pampanotes.R
-import dev.pampa.pampanotes.quaderno.SCAN_STAGING_DIR
-import java.io.File
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * A picture for the open note: frame, touch, and it is on the sheet. It stays inside the window on purpose. Another camera
@@ -64,9 +61,9 @@ internal fun QuadernoCamera(
   camera: FluidScanCamera,
   busy: Boolean,
   onCancel: () -> Unit,
-  onPhoto: (FluidScanResult, done: () -> Unit) -> Unit,
+  /** Whoever receives the picture has it from there on, and recycles it. */
+  onPhoto: (Bitmap) -> Unit,
 ) {
-  val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var taking by remember { mutableStateOf(false) }
   var failed by remember { mutableStateOf(false) }
@@ -76,32 +73,26 @@ internal fun QuadernoCamera(
   FluidBackHandler(enabled = true) { if (!working) onCancel() }
 
   fun take() {
-    if (working || !camera.ready) return
+    // Read now: two touches can come before anything is drawn again.
+    if (taking || busy || !camera.ready) return
     taking = true
     failed = false
     scope.launch {
       try {
-        val file = withContext(Dispatchers.IO) {
-          val shot = camera.capture()
-          // Where a photo is left by an app which was stopped halfway, the next start cleans.
-          val copy = File.createTempFile("qn-camera-", ".tmp", File(context.cacheDir, SCAN_STAGING_DIR).apply { mkdirs() })
-          try {
-            copy.outputStream().use { check(shot.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
-            copy
-          } catch (error: Throwable) {
-            copy.delete()
-            throw error
-          } finally { shot.recycle() }
-        }
-        onPhoto(FluidScanResult(pdf = null, images = emptyList(), pageCount = 1, title = "", imageFiles = listOf(file))) { file.delete() }
+        onPhoto(camera.capture())
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
+        failed = true
+      } catch (_: OutOfMemoryError) {
+        // Turning a large picture takes twice its room. The lesson goes on, and the next one can go.
         failed = true
       } finally { taking = false }
     }
   }
 
+  // The camera learns the shape of its scene from its first frame.
+  LaunchedEffect(camera) { camera.analyze {} }
   // Whatever is under it does not feel the fingers.
   Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
     awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
@@ -148,7 +139,7 @@ private fun CameraProblem(problem: FluidScanCameraProblem, camera: FluidScanCame
     camera.permissionChanged()
     onPauseOrDispose {}
   }
-  Column(modifier.padding(32.dp).widthIn(max = 360.dp), horizontalAlignment = Alignment.CenterHorizontally,
+  Column(modifier.verticalScroll(rememberScrollState()).padding(32.dp).widthIn(max = 360.dp), horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(16.dp)) {
     val permission = problem == FluidScanCameraProblem.Permission
     Text(stringResource(if (permission) R.string.qlottobx_why else R.string.qlottobx_none), color = Color.White,

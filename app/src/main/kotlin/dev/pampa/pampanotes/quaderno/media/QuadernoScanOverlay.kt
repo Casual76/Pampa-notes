@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.media
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,12 +45,13 @@ internal fun QuadernoScanOverlay(
   camera: FluidScanCamera? = null,
   /** One picture instead of sheets. */
   photo: Boolean = false,
+  onPhoto: (Bitmap) -> Unit = { it.recycle() },
   photosOnly: () -> Boolean = { false },
 ) {
   if (!visible) return
   val activeCamera = camera ?: rememberFluidCameraXScanCamera()
   if (photo) {
-    QuadernoCamera(activeCamera, busy, onCancel) { result, done -> onAccept(result, QuadernoScanFormat.PHOTOS, done) }
+    QuadernoCamera(activeCamera, busy, onCancel, onPhoto)
     return
   }
   val options = remember { FluidScanOptions(output = FluidScanOutput.PdfAndImages, maxPages = MAX_SHARED_FILES) }

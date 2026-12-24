@@ -317,6 +317,7 @@ internal fun QuadernoApp(
             onAccept = model::applyScanResult,
             camera = scanCamera,
             photo = (model.scanTarget as? QuadernoViewModel.ScanTarget.IntoOpenNote)?.photo == true,
+            onPhoto = model::photoTaken,
             photosOnly = model::scansOnlyPhotos,
           )
         }
