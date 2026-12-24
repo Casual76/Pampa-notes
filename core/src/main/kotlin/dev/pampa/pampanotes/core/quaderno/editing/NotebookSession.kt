@@ -941,6 +941,8 @@ class NotebookSession private constructor(
       if (rest.pageId != page.id || rest.source != page.text || rest.end !in 1..page.text.value.length ||
         ordered[rest.index].orEmpty().any { it.first < rest.end } || taken.put(rest.index, rest.end) != null) return PreparedText(Replacement.STALE)
     }
+    // What each page had, next to a cut which is already right: only what goes away after that can leave a line without its beginning.
+    val uncut = hashMapOf<Int, PageText>()
     val across = matches.filter { it.rests.isNotEmpty() }.sortedByDescending { it.index }
     for (hit in across) {
       checkCancelled()
@@ -952,8 +954,10 @@ class NotebookSession private constructor(
       val whole = texts.reduce(PageText::joined).replaceWords(listOf(hit.start until end), text) ?: return PreparedText(Replacement.TOO_LARGE)
       val parts = whole.cutAt(hit.start + text.length)
       for (index in on) cut[index] = PageText()
+      for (rest in hit.rests.dropLast(1)) uncut[rest.index] = PageText()
       if (hit.start + text.length > 0) cut[hit.index] = parts.head
       cut[on.last()] = parts.tail
+      uncut[hit.index] = parts.head
     }
     val renewed = document.pages.toMutableList()
     val placement = PhotoPlacement(layout)
@@ -974,7 +978,8 @@ class NotebookSession private constructor(
       anchorCount += updated.anchors.size
       if (updated != page.text) renewed[index] = placement.position(page.copy(text = updated), document.paginated, page)
     }
-    val pages = touched.fold(renewed.toList()) { all, index -> if (index + 1 in taken) all else all.withLineBegun(index, document.pages[index].text) }
+    // From the last one: a line can lose its beginning on more pages, and the first of them says how it is.
+    val pages = touched.asReversed().fold(renewed.toList()) { all, index -> all.withLineBegun(index, uncut[index] ?: document.pages[index].text) }
     if (document.pages == pages) return PreparedText(Replacement.APPLIED)
     checkCancelled()
     // Paragraphs and even a few long recording identifiers can exhaust the

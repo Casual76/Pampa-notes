@@ -350,14 +350,17 @@ private const val MORE_LINKS = 20_000L
  */
 internal fun List<NotePage>.withLineBegun(page: Int, before: PageText): List<NotePage> {
   val here = this[page].text
-  val below = getOrNull(page + 1) ?: return this
   fun goesOn(text: PageText) = text.value.isNotEmpty() && !text.value.endsWith('\n')
-  if (!goesOn(before) || goesOn(here) || !below.continuesText(this[page])) return this
+  if (!goesOn(before) || goesOn(here)) return this
+  // A page with nothing on it can be in between.
+  var at = page + 1
+  while (getOrNull(at + 1)?.continuesText(this[at]) == true && this[at].text.value.isEmpty() && this[at].continuesText(this[at - 1])) at++
+  val below = getOrNull(at)?.takeIf { it.continuesText(this[at - 1]) } ?: return this
   // An item with nothing any more is here, with its sign.
   val item = if (below.text.value.isEmpty()) null else here.paragraphsForLayout().lastOrNull()?.takeIf { it.start == here.value.length }
   val paragraphs = listOfNotNull(item?.span?.copy(start = 0, numberStart = item.number.coerceAtLeast(1))) + below.text.paragraphs.filter { it.start > 0 }
   if (paragraphs == below.text.paragraphs) return this
-  return toMutableList().apply { this[page + 1] = below.copy(text = below.text.copy(paragraphs = paragraphs)) }
+  return toMutableList().apply { this[at] = below.copy(text = below.text.copy(paragraphs = paragraphs)) }
 }
 
 /** [page] was changed: how the paragraph at its top is, is also how its beginning is, on the pages before. */

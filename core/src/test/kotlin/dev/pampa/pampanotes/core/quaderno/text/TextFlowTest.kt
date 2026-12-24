@@ -457,7 +457,7 @@ class TextFlowTest {
     val styles = listOf(ParagraphStyle(), ParagraphStyle(list = ParagraphList.BULLET), ParagraphStyle(list = ParagraphList.NUMBERED), ParagraphStyle(quote = true))
     var across = 0
     var three = 0
-    repeat(6_000) { round ->
+    repeat(20_000) { round ->
       val value = buildString { repeat(random.nextInt(2, 30)) { append(if (random.nextInt(6) == 0) '\n' else if (random.nextInt(6) == 0) ' ' else 'a' + random.nextInt(2)) } }
       val starts = listOf(0) + value.indices.filter { value[it] == '\n' }.map { it + 1 }
       val bold = random.nextInt(value.length).let { from -> TextSpan(from, random.nextInt(from, value.length) + 1, TextStyle(bold = true)) }
@@ -494,7 +494,7 @@ class TextFlowTest {
       fun PageText.bold() = value.indices.filter { i -> spans.any { i in it.start until it.end } }
       assertEquals("$label → «$with»", single.bold(), joined.bold())
     }
-    assertTrue("$across on two pages, $three on three", across > 400 && three > 20)
+    assertTrue("$across on two pages, $three on three", across > 1_500 && three > 80)
   }
 
   /** An item whose first half is taken away, from the page where it began, is still an item. */
@@ -535,6 +535,13 @@ class TextFlowTest {
     val bullet = ParagraphStyle(list = ParagraphList.BULLET)
     val items = pages(PageText("uno\n", paragraphs = listOf(ParagraphSpan(0, ParagraphStyle()))), PageText("due", paragraphs = listOf(ParagraphSpan(0, bullet))))
     assertTrue("nothing is left of the item", items.replaced("uno due", "").pages.all { page -> page.text.paragraphs.none { it.style.list != ParagraphList.NONE } })
+    // The second look: what is taken away before the cut, once the words on it have gone, and an empty page in the middle.
+    val number = ParagraphStyle(list = ParagraphList.NUMBERED)
+    val both = pages(PageText("a\nba", paragraphs = listOf(ParagraphSpan(0, bullet), ParagraphSpan(2, number))),
+      PageText(" bc", paragraphs = listOf(ParagraphSpan(0, number, continuation = true)))).replaced("a b", "").pages.map { it.text }.joined()
+    assertEquals(listOf("c", "•"), listOf(both.value, both.paragraphsForLayout().single().marker))
+    val far = pages(PageText("aaa", paragraphs = listOf(ParagraphSpan(0, bullet))), PageText(), PageText("bbb", paragraphs = listOf(ParagraphSpan(0, bullet, continuation = true))))
+    assertEquals("•", far.replaced("aaa", "").pages[2].text.paragraphsForLayout().single().marker)
     // The ones which do not fit are said, also when some of the first ones were on the cut.
     assertTrue(pages(PageText("a"), PageText("a".repeat(2_000))).findTyped("aa").truncated)
   }
