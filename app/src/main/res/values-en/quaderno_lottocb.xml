@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocb_all">All</string>
+  <string name="qlottocb_all_empty">There are no other notes.</string>
+  <plurals name="qlottocb_lock">
+    <item quantity="one">Lock note</item>
+    <item quantity="other">Lock notes</item>
+  </plurals>
+  <plurals name="qlottocb_unlock">
+    <item quantity="one">Remove lock</item>
+    <item quantity="other">Remove locks</item>
+  </plurals>
+  <plurals name="qlottocb_count">
+    <item quantity="one">%1$d note</item>
+    <item quantity="other">%1$d notes</item>
+  </plurals>
+  <plurals name="qlottocb_locked">
+    <item quantity="one">%1$d note locked.</item>
+    <item quantity="other">%1$d notes locked.</item>
+  </plurals>
+  <plurals name="qlottocb_unlocked">
+    <item quantity="one">Lock removed from %1$d note.</item>
+    <item quantity="other">Lock removed from %1$d notes.</item>
+  </plurals>
+</resources>

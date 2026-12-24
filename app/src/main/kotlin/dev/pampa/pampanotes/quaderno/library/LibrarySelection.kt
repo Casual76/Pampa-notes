@@ -76,6 +76,8 @@ internal fun librarySelectionToolbar(
   val transcribe = stringResource(R.string.qn_transcribe_all)
   val aria = stringResource(R.string.qn_aria_open)
   val duplicate = stringResource(R.string.qlibrary_duplicate)
+  val lock = chosen.any { !it.locked }
+  val protection = chosen.count { it.locked != lock }.let { pluralStringResource(if (lock) R.plurals.qlottocb_lock else R.plurals.qlottocb_unlock, it) }
   val pin = chosen.any { !it.pinned }
   val favorite = stringResource(if (pin) R.string.qlibrary_pin else R.string.qlibrary_unpin)
   val join = stringResource(R.string.qlottobz_join)
@@ -180,6 +182,9 @@ internal fun librarySelectionToolbar(
               })
               add(FluidContextAction(favorite, icon = if (pin) FluidIcons.Star else FluidIcons.Filled.Star, enabled = canAct) {
                 onManage(LibraryAction.Pin(pin))
+              })
+              if (!hasUnsupported) add(FluidContextAction(protection, icon = if (lock) FluidIcons.Lock else FluidIcons.LockOpen, enabled = canAct) {
+                onManage(LibraryAction.Protect(lock))
               })
             }
           }

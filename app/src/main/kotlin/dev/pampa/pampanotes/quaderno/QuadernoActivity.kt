@@ -472,10 +472,16 @@ private fun NotebookPages(
     onPick = model::chooseTemplate,
     onDismiss = model::dismissTemplate,
   )
+  val library by LocalContext.current.libraryPreferences.data.collectAsStateWithLifecycle(
+    initialValue = dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences(),
+  )
+  val paths = remember(library) { library.folderPaths() }
   RecentNotesSheet(
     visible = switching && id != null && !model.relocked,
     load = model::recentNotes,
     loadFolder = model::folderNotes,
+    loadAll = model::allNotes,
+    folders = paths,
     activeNoteId = id,
     onPick = { picked ->
       switching = false
@@ -487,6 +493,8 @@ private fun NotebookPages(
     visible = pickingReference && id != null && !model.relocked && splitAllowed,
     load = model::referenceRecentNotes,
     loadFolder = model::referenceFolderNotes,
+    loadAll = model::referenceAllNotes,
+    folders = paths,
     activeNoteId = id,
     title = stringResource(R.string.qlotto6_split_picker_title),
     onPick = { picked ->
@@ -500,6 +508,8 @@ private fun NotebookPages(
     visible = sending != null && !model.relocked,
     load = model::recentPageTargets,
     loadFolder = model::folderPageTargets,
+    loadAll = model::allPageTargets,
+    folders = paths,
     activeNoteId = id,
     title = pluralStringResource(if (sending?.second == true) R.plurals.qlottoby_move_title else R.plurals.qlottoby_copy_title,
       sending?.first?.size ?: 1, sending?.first?.size ?: 1),
@@ -572,7 +582,7 @@ private fun NotebookPages(
         onCover = model::cover,
         onExport = model::startExport,
         onNewPaged = model::requestPaged,
-        onManage = model::manage,
+        onManage = { ids, action -> model.manage(ids, action, authenticator) },
         search = model::search,
         onAria = model::ariaFromLibrary,
         onTranscribe = if (model.canTranscribe) model::reviewTranscription else null,

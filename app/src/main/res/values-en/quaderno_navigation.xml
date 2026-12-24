@@ -46,7 +46,7 @@
     <item quantity="one">Could not delete %1$d note.</item>
     <item quantity="other">Could not delete %1$d notes.</item>
   </plurals>
-  <string name="qnav_switch">Other recent notes</string>
+  <string name="qnav_switch">Other notes</string>
   <string name="qnav_switch_empty">No other recently opened notes.</string>
   <string name="qnav_settings_library">Library</string>
   <string name="qnav_settings_trash">Trash</string>
