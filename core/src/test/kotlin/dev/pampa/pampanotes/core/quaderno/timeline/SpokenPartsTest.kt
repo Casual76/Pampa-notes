@@ -67,6 +67,9 @@ class SpokenPartsTest {
     val long = SpokenMoments(RecordingVersion("m", "x".repeat(150), "m", words + TextAnchor(0, 150, AudioAnchor("a", 0, 15_000))))
     assertEquals(0L, long.at(130)!!.startMs)
     assertEquals(1_500L, long.at(6)!!.startMs)
+    // Corrected after the sentence: what comes just before is the sentence, and not the first of its words.
+    val after = SpokenMoments(RecordingVersion("c", "x".repeat(40), "m", listOf(TextAnchor(0, 20, AudioAnchor("a", 2_000, 9_000)), TextAnchor(0, 3, AudioAnchor("a", 2_500, 3_000)))))
+    assertEquals(2_000L, after.at(30)!!.startMs)
     // Its words are not said twice in the list of the stretches.
     val said = listOf("Buongiorno a tutti.", "Dopo la pausa parliamo.", "E adesso gli esercizi.")
     val one = version("v", Said("a", 0, 300, said[0]), Said("a", 1_500, 1_900, said[1]), Said("a", 2_600, 2_900, said[2]))
@@ -74,6 +77,9 @@ class SpokenPartsTest {
     val voice = recording(listOf(part("a", 3_000)), one.copy(anchors = one.anchors + inside))
     assertEquals(said, voice.chapters().map { it.quote })
     assertEquals(300_000L, voice.chapters().first().speechMs)
+    // What is of another part, or was cut away, hides nothing.
+    val elsewhere = TextAnchor(0, one.text.length, AudioAnchor("z", 0, 1_000))
+    assertEquals(said, recording(listOf(part("a", 3_000)), one.copy(anchors = one.anchors + elsewhere)).chapters().map { it.quote })
   }
 
   @Test fun aWordHasItsMinute() {
