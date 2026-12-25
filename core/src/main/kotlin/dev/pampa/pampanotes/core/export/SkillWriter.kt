@@ -44,7 +44,7 @@ class SkillWriter(private val labels: ExportLabels = ExportLabels()) {
       chosen += title
     }
     val suffix = if (titles.size > chosen.size) more else ""
-    return (head + chosen.joinToString("; ") + suffix + tail).take(MAX_DESCRIPTION)
+    return (head + chosen.joinToString("; ") + suffix + tail).take(MAX_DESCRIPTION).trimEnd { it.isHighSurrogate() }
   }
 
   fun skill(set: ExportSet): String = buildString {
@@ -76,6 +76,7 @@ class SkillWriter(private val labels: ExportLabels = ExportLabels()) {
   private fun rules(set: ExportSet, singleFile: Boolean = false, loose: Boolean = false): String =
     if (set.personal) PersonalExportInstructions.text(set, labels, singleFile, loose) else buildString {
     val hasHandwriting = set.notes.any { it.handwriting.isNotEmpty() }
+    val hasDocuments = set.notes.any { note -> note.handwriting.any { it.document } }
     val words = LessonWords(set.personal)
     append("# Fonti: ").append(set.scopeLabel).append(nl).append(nl)
     if (set.notes.any { it.selectedSessionIds != null }) append(labels.selectedSessionsNotice).append(nl).append(nl)
@@ -106,7 +107,11 @@ class SkillWriter(private val labels: ExportLabels = ExportLabels()) {
       append("(`--1di3`, `--2di3`, …) e l'indice dice che tratto di ").append(words.one).append(" copre ciascuno.").append(nl)
       append("3. Apri solo i file che servono alla domanda. Per trovare una parola in tutto il pacchetto, ")
       append("cercala nei file invece di leggerli tutti.").append(nl)
-      if (hasHandwriting) {
+      if (hasDocuments) {
+        append("4. Quello che è disegnato, stampato o fotografato sulle pagine di una nota sta in un PDF (")
+        append(if (loose) "`<nota>--pagine.pdf`" else "la cartella `pages/`").append("), collegato dagli appunti: ")
+        append("aprilo quando il testo della nota non basta.").append(nl)
+      } else if (hasHandwriting) {
         val images = if (loose) "i file `<nota>--pagina-N.png`" else "la cartella `images/`"
         append("4. Le pagine scritte a mano sono immagini (").append(images).append("), collegate dagli appunti ")
         append("della nota: guardale quando la domanda riguarda quella nota.").append(nl)
@@ -222,6 +227,7 @@ object ReadmeForAi {
     val notes = labels.notes
     val transcript = labels.transcript
     val hasHandwriting = set.notes.any { it.handwriting.isNotEmpty() }
+    val hasDocuments = set.notes.any { note -> note.handwriting.any { it.document } }
     val words = LessonWords(set.personal)
 
     append("# Per chi legge questo pacchetto").append(nl).append(nl)
@@ -235,7 +241,8 @@ object ReadmeForAi {
     append("| `INDEX.md` | Le note, di cosa parlano, le ").append(words.many).append(" di ogni giorno e in che file stanno. **Comincia da qui.** |").append(nl)
     append("| `notes/<nota>.md` | Gli appunti di una nota, scritti da una persona. |").append(nl)
     append("| `notes/<nota>--AAAA-MM-GG.md` | La trascrizione di una ").append(words.one).append("; le lunghe sono divise in pezzi `--1di3`, `--2di3`… |").append(nl)
-    if (hasHandwriting) append("| `images/<nota>/pagina-N.png` | Le pagine scritte a mano, come immagini. |").append(nl)
+    if (hasDocuments) append("| `pages/<nota>.pdf` | Le pagine come si vedono: disegni, dispense annotate e foto. |").append(nl)
+    else if (hasHandwriting) append("| `images/<nota>/pagina-N.png` | Le pagine scritte a mano, come immagini. |").append(nl)
     append("| `SKILL.md`, `instructions.md` | Le regole per trattare queste fonti, per Claude e per ChatGPT. |").append(nl)
     append("| `manifest.json` | Gli stessi dati in forma leggibile da un programma. |").append(nl)
     append("| `audio/`, `sources/` | Le registrazioni e i documenti originali, quando sono stati inclusi. |").append(nl)
@@ -260,7 +267,8 @@ object ReadmeForAi {
     append("`notes/<note>--YYYY-MM-DD.md` is the *").append(transcript).append("* (transcript) of one ").append(words.oneEn).append(", ")
     append("produced by speech recognition — it may get names, dates and technical terms wrong, and where the two ")
     append("disagree the written note wins. Long ").append(words.manyEn).append(" are split into pieces (`--1di3` = part 1 of 3). ")
-    if (hasHandwriting) append("Handwritten pages are images in `images/` and count as notes. ")
+    if (hasDocuments) append("What is drawn, printed or photographed on the pages is in `pages/<note>.pdf` and counts as notes. ")
+    else if (hasHandwriting) append("Handwritten pages are images in `images/` and count as notes. ")
     append("The `[mm:ss]` marks count from the start of the ").append(words.unitEn).append("; cite them so the reader can listen back. ")
     append("If an answer is not in these files, say so.").append(nl).append(nl)
 

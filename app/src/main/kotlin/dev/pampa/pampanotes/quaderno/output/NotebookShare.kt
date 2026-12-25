@@ -82,6 +82,24 @@ internal class NotebookShare(
     }
   }
 
+  /** Lotto CV · A package made by [write], in the place of the files which are lent to another app. */
+  suspend fun prepareAssistant(title: String, write: suspend (File) -> Unit): PreparedShare {
+    var written: File? = null
+    try {
+      return withContext(Dispatchers.IO) {
+        val dir = shareDir(app).apply { mkdirs() }
+        pruneOldFiles(dir)
+        val file = File(dir, "${safeStem(title)}-${shortId()}.zip").also { written = it }
+        write(file)
+        PreparedShare(file, "application/zip", title)
+      }
+    } catch (error: Throwable) {
+      // Also when it was finished, and nobody waits for it any more.
+      withContext(NonCancellable + Dispatchers.IO) { written?.delete() }
+      throw error
+    }
+  }
+
   suspend fun preparePageImage(
     note: NotebookDocument,
     pageIndex: Int,
@@ -257,7 +275,7 @@ internal class NotebookShare(
     }
 
     private fun safeStem(raw: String): String {
-      val cleaned = raw.trim().replace(Regex("[^\\p{L}\\p{N}._-]+"), "_").trim('_').take(48)
+      val cleaned = raw.trim().replace(Regex("[^\\p{L}\\p{N}._-]+"), "_").trim('_').take(48).trimEnd { it.isHighSurrogate() }
       return cleaned.ifEmpty { "nota" }
     }
 

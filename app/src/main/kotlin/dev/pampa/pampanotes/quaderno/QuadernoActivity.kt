@@ -994,6 +994,7 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
   val createPn = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NotebookFormat.PN.mime), model::write)
   val createPdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NotebookFormat.PDF.mime), model::write)
   val createWord = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NotebookFormat.WORD.mime), model::write)
+  val createZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NotebookFormat.ASSISTANT.mime), model::write)
   val createMarkdown = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(NotebookFormat.MARKDOWN.mime), model::write)
   val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree(), model::write)
   val backupTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -1198,8 +1199,7 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
           previewSheets = it
         }
       }
-      val supportsJoin = selected == NotebookFormat.PN || selected == NotebookFormat.PDF
-      val effectiveSeparate = if (!multiple) false else if (!supportsJoin) true else model.exportSeparate
+      val effectiveSeparate = selected.separate(pending.size, model.exportSeparate)
       val exportFailedText = stringResource(R.string.qn_export_failed)
       fun save(type: NotebookFormat, separate: Boolean) {
         val name = model.prepareExport(type, separate) ?: return
@@ -1210,6 +1210,7 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
             NotebookFormat.PDF -> createPdf.launch(name)
             NotebookFormat.WORD -> createWord.launch(name)
             NotebookFormat.MARKDOWN -> createMarkdown.launch(name)
+            NotebookFormat.ASSISTANT -> createZip.launch(name)
           }
         } catch (_: ActivityNotFoundException) {
           model.write(null)
@@ -1248,6 +1249,8 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
           onConfirm = { save(selected, effectiveSeparate) },
           onDismiss = model::dismissExport,
           preflightError = model.exportPreflightError,
+          onShare = model::shareForAssistant,
+          onCopyText = model::copyForAssistant,
         )
       }
     }

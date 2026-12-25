@@ -113,6 +113,7 @@ import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.media.QuadernoScanFormat
 import dev.pampa.pampanotes.quaderno.output.AriaGraphic
+import dev.pampa.pampanotes.quaderno.output.AssistantExport
 import dev.pampa.pampanotes.quaderno.output.ExportPreflight
 import dev.pampa.pampanotes.quaderno.output.ExportPreflightAnalyzer
 import dev.pampa.pampanotes.quaderno.output.NotebookShare
@@ -288,7 +289,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
   val media = if (openPdf == null) NotebookMedia(application, store) else NotebookMedia(application, store, openPdf)
   val reading = ReadingPositions(application.getSharedPreferences("quaderno.reading", Application.MODE_PRIVATE))
-  val files = NotebookFiles(application, store, media)
+  val files = NotebookFiles(application, store, media, printWriter)
   /** N6 + Lotto F · Condivisione verso altre app (PDF, PNG, audio pulito, trascrizione), vietata sulle note bloccate. */
   val share = NotebookShare(application, media, pdfWriter = printWriter, store = store)
   val player = NotebookPlayer(application, store)
@@ -881,6 +882,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         deleteShareTree(File(context.cacheDir, SCAN_STAGING_DIR))
         deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR))
         NotebookShare.sweepOnce(context)
+        AssistantExport.sweepOnce(context)
         LocalBackupManager.cleanAbandonedStaging(context)
         QuadernoSelfCheck.sweepAbandoned(context)
         if (!runCatching { AudioWaveform.sweepAbandoned(context.cacheDir) }.getOrDefault(false)) {
@@ -5021,9 +5023,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun selectExportFormat(format: NotebookFormat) {
     exportFormat = format
     val ids = savingIds ?: return
-    if (ids.size > 1 && format != NotebookFormat.PN && format != NotebookFormat.PDF) {
-      exportSeparate = true
-    }
+    // For an assistant it is always one file: going back, the choice is the one of before.
+    if (ids.size > 1 && !format.choosesSeparate && format != NotebookFormat.ASSISTANT) exportSeparate = format.separate(ids.size, true)
     refreshExportPreflight(ids, format)
   }
 
@@ -5102,6 +5103,61 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     require(order.size == selected.size && order.toSet() == selected.toSet())
     savingIds = order.toList()
     refreshExportPreflight(savingIds!!, exportFormat)
+  }
+
+  /** Lotto CV · Straight to the app of the assistant, without looking for a place on the device first. */
+  fun shareForAssistant() = forAssistant(R.string.qn6_share_failed) { ids, stillAllowed ->
+    val title = catalog.notes.singleOrNull { it.id == ids.singleOrNull() }?.title.orEmpty().ifBlank { context.getString(R.string.qlottocv_title) }
+    val prepared = share.prepareAssistant(title) { files.assistant.write(ids, it) }
+    var published = false
+    try {
+      stillAllowed()
+      publishShare(prepared)
+      published = true
+    } finally {
+      if (!published) withContext(NonCancellable + Dispatchers.IO) { prepared.delete() }
+    }
+  }
+
+  /** Only the words, for whoever cannot attach a file. */
+  fun copyForAssistant() = forAssistant(R.string.qn_export_failed) { ids, stillAllowed ->
+    // What goes from an app to another has a limit, which is of all that is going at that moment.
+    val text = withContext(Dispatchers.IO) { files.assistant.text(ids, MAX_COPIED) }
+    stillAllowed()
+    val copied = text != null && try {
+      context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText(context.getString(R.string.qlottocv_title), text))
+      true
+    } catch (refused: RuntimeException) {
+      if (generateSequence<Throwable>(refused) { it.cause }.take(8).none { it is android.os.TransactionTooLargeException }) throw refused
+      false
+    }
+    message = context.getString(if (copied) R.string.qlottocv_copied else R.string.qlottocv_copy_long)
+  }
+
+  /** [block] has the notes, and what says that in the meantime none of them was changed, protected or thrown away. */
+  private fun forAssistant(failure: Int, block: suspend (List<String>, suspend () -> Unit) -> Unit) {
+    val ids = savingIds ?: return
+    if (busy) return
+    dismissExport()
+    operation(failure) {
+      if (session?.state?.value?.document?.draft != null) {
+        message = recordingBlock()
+        return@operation
+      }
+      val open = session
+      check(open?.flush() != false)
+      suspend fun revisions() = try {
+        context.noteRevisions(store, ids, ::isExportAuthorized)
+      } catch (denied: SecurityException) {
+        if (denied is UnclassifiedFolder) throw denied
+        throw LockedNoteActionBlocked()
+      }
+      val selected = revisions()
+      block(ids) {
+        if (open != null && (session !== open || activeLocked || relocked)) throw LockedNoteActionBlocked()
+        if (revisions() != selected) throw StaleRevision()
+      }
+    }
   }
 
   /** The name to offer for the file, or null if this export has already gone: two quick taps are one. */
@@ -6015,6 +6071,8 @@ private const val MAX_RECENT = 12
 private const val SEARCH_FLUSH_DEBOUNCE_MS = 20_000L
 internal class LockedNoteActionBlocked : SecurityException("Locked note")
 internal const val MAX_SHARED_FILES = 20
+/** In letters. Android refuses more than a megabyte between two apps, and a letter can take two bytes. */
+private const val MAX_COPIED = 300_000
 /** [NotebookShare] keeps the last dozen of files. */
 internal const val MAX_SHARED_NOTES = 10
 internal const val MAX_JOINED_NOTES = 20

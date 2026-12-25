@@ -1,6 +1,8 @@
 package dev.pampa.pampanotes.quaderno.output
 
 import android.content.Context
+import dev.pampa.pampanotes.quaderno.text.withFlowingText
+import dev.pampa.pampanotes.core.quaderno.output.onlyWhatIsSeen
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.word.NotebookWord
@@ -48,6 +50,8 @@ internal data class ExportPreflight(
   val hasUnverifiedConversion: Boolean,
   val continuousSheets: List<ContinuousSheetInfo>,
   val oversizedElements: List<OversizedElement>,
+  /** How much an assistant has to read, only for it. */
+  val tokens: Long = 0L,
 ) {
   val hasContinuousSheets: Boolean get() = continuousSheets.isNotEmpty()
 
@@ -116,12 +120,14 @@ internal object ExportPreflightAnalyzer {
 
     val missingRequired = when (format) {
       NotebookFormat.PN -> missingVisual + missingAudio + unverifiedAudioParts
-      NotebookFormat.PDF, NotebookFormat.WORD -> missingVisual
+      NotebookFormat.PDF, NotebookFormat.WORD, NotebookFormat.ASSISTANT -> missingVisual
       NotebookFormat.MARKDOWN -> 0
     }
     val missingOptionalAudio = when (format) {
       NotebookFormat.PN -> 0
       NotebookFormat.PDF, NotebookFormat.WORD, NotebookFormat.MARKDOWN -> missingAudio
+      // An assistant reads the words, and those are here.
+      NotebookFormat.ASSISTANT -> 0
     }
 
     val continuousSheets = mutableListOf<ContinuousSheetInfo>()
@@ -137,6 +143,10 @@ internal object ExportPreflightAnalyzer {
       willRasterizeDenseInk = dryRun.willRasterizeDenseInk
       oversized = dryRun.oversizedElements
       continuousSheets += dryRun.continuousSheets
+    } else if (format == NotebookFormat.ASSISTANT) {
+      // Only what is not in the words is printed: and there it has the same limits.
+      val seen = docs.mapNotNull { it.withFlowingText(context).onlyWhatIsSeen() }
+      estimatedOutputPages = if (seen.isEmpty()) 0 else NotebookPrint(context, media).dryRunPdf(seen, separate = true, asTheyAre = true).outputPages
     } else if (format == NotebookFormat.WORD) {
       val outsideSet = figureOutside.toHashSet()
       estimatedOutputPages = docs.sumOf { doc ->
@@ -162,6 +172,7 @@ internal object ExportPreflightAnalyzer {
       hasUnverifiedConversion = hasUnverified,
       continuousSheets = continuousSheets,
       oversizedElements = oversized,
+      tokens = if (format == NotebookFormat.ASSISTANT) context.assistantTokens(docs, estimatedOutputPages) else 0L,
     )
   }
 }

@@ -254,6 +254,10 @@ data class ExportImage(
   /** La riga in `sources`, per scaricarla quando su questo dispositivo non c'e'. */
   val id: String = "",
   val archived: Boolean = false,
+  /** Non un'immagine per pagina ma un PDF solo, con tutte: disegni, dispense e foto come si vedono. */
+  val document: Boolean = false,
+  /** Quante ne ha dentro. */
+  val pages: Int = 1,
 )
 
 data class ExportNote(
