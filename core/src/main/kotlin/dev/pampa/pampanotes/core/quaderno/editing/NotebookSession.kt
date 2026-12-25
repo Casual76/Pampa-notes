@@ -19,6 +19,7 @@ import dev.pampa.pampanotes.core.quaderno.text.FlowedText
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextCaret
 import dev.pampa.pampanotes.core.quaderno.text.TextJoint
+import dev.pampa.pampanotes.core.quaderno.text.TextStretch
 import dev.pampa.pampanotes.core.quaderno.text.blockAt
 import dev.pampa.pampanotes.core.quaderno.text.canBeKept
 import dev.pampa.pampanotes.core.quaderno.text.canBeOne
@@ -34,6 +35,7 @@ import dev.pampa.pampanotes.core.quaderno.text.nextForText
 import dev.pampa.pampanotes.core.quaderno.text.pageFor
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
 import dev.pampa.pampanotes.core.quaderno.text.takesText
+import dev.pampa.pampanotes.core.quaderno.text.textOf
 import dev.pampa.pampanotes.core.quaderno.text.voiceLengths
 import dev.pampa.pampanotes.core.quaderno.text.withLineBegun
 import dev.pampa.pampanotes.core.quaderno.text.withNumbersBelow
@@ -1320,6 +1322,37 @@ class NotebookSession private constructor(
     val shown = old.page.id
     replace(old.document.copy(pages = pages), index = pages.indexOfFirst { it.id == shown })
     return true
+  }
+
+  /**
+   * D79 · A change to words which are on more than one page, in one step: [change] sees them as one text, with them selected. What is
+   * written is on the page where they began. Null when nothing could be done, otherwise the same words, or what has taken their place.
+   */
+  @Synchronized fun changeStretch(stretch: TextStretch, change: PageTextEditor.() -> Unit): TextStretch? {
+    val old = current.value
+    val document = old.document
+    if (finished) return null
+    val text = document.textOf(stretch) ?: return null
+    val editor = PageTextEditor(text.whole)
+    editor.select(text.start, text.end)
+    editor.change()
+    val now = editor.page
+    if (now == text.whole) return stretch
+    val first = text.parts.first().index
+    val renewed = document.pages.toMutableList()
+    val placement = PhotoPlacement(layout)
+    for ((n, words) in text.cutAgain(now).withIndex()) {
+      val page = renewed[first + n]
+      if (words != page.text) renewed[first + n] = placement.position(page.copy(text = words), document.paginated, page).onItsPaper(page, document.paginated)
+    }
+    val last = text.parts.last().index
+    val pages = renewed.withLineBegun(last, document.pages[last].text).withNumbersBelow(last, document.pages[last].text)
+    val updated = document.copy(pages = pages)
+    if (!updated.canBeKept()) return null
+    lastGroup = null
+    replace(updated, index = if (now.value == text.whole.value) old.index else first, sameAssets = true)
+    lastGroup = null
+    return stretch.copy(end = stretch.end + now.value.length - text.whole.value.length)
   }
 
   /**
