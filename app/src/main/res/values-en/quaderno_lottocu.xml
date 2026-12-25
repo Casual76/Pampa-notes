@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto CU · The library of the old Pampa Notes, out of one of its backups. -->
+<resources>
+  <string name="qlottocu_title">Old Pampa Notes</string>
+  <string name="qlottocu_open">Bring over the old Pampa Notes</string>
+  <string name="qlottocu_open_detail">From a backup made in the old app: More, Backup</string>
+  <string name="qlottocu_made">Backup from %1$s</string>
+  <plurals name="qlottocu_folders">
+    <item quantity="one">%1$d folder</item>
+    <item quantity="other">%1$d folders</item>
+  </plurals>
+  <plurals name="qlottocu_recordings">
+    <item quantity="one">%1$d recording</item>
+    <item quantity="other">%1$d recordings</item>
+  </plurals>
+  <string name="qlottocu_new">To bring over</string>
+  <string name="qlottocu_changed">Changed in the old app</string>
+  <string name="qlottocu_changed_detail">They replace the ones you brought over before</string>
+  <string name="qlottocu_beside">Next to yours</string>
+  <string name="qlottocu_beside_detail">You also changed them here, or this backup is missing their files: nothing is lost</string>
+  <string name="qlottocu_voices">Waiting for their audio</string>
+  <string name="qlottocu_voices_detail">The recordings are added, nothing else changes</string>
+  <string name="qlottocu_here">Already here</string>
+  <string name="qlottocu_gone">Also bring back the ones deleted here</string>
+  <plurals name="qlottocu_gone_detail">
+    <item quantity="one">%1$d note permanently deleted from this app</item>
+    <item quantity="other">%1$d notes permanently deleted from this app</item>
+  </plurals>
+  <string name="qlottocu_audio">Bring the recordings too</string>
+  <string name="qlottocu_audio_size">%1$s. The transcripts come over either way</string>
+  <string name="qlottocu_audio_none">This backup has none: only the transcripts come over</string>
+  <plurals name="qlottocu_missing_audio">
+    <item quantity="one">The audio of %1$d file is not in this backup. Its transcript is; choose a backup with the audio later and it will be added.</item>
+    <item quantity="other">The audio of %1$d files is not in this backup. Their transcripts are; choose a backup with the audio later and it will be added.</item>
+  </plurals>
+  <plurals name="qlottocu_missing_files">
+    <item quantity="one">Only the text of %1$d document comes over: the file is not in the backup.</item>
+    <item quantity="other">Only the text of %1$d documents comes over: the files are not in the backup.</item>
+  </plurals>
+  <plurals name="qlottocu_unreadable">
+    <item quantity="one">%1$d file can’t be opened or has a password: it stays attached to its note, without its pages.</item>
+    <item quantity="other">%1$d files can’t be opened or have a password: they stay attached to their notes, without their pages.</item>
+  </plurals>
+  <string name="qlottocu_left">Statistics, preferences and shared links stay in the old app. The old app and its backup are not changed.</string>
+  <string name="qlottocu_no_room">%1$s more free space is needed.</string>
+  <plurals name="qlottocu_bring">
+    <item quantity="one">Bring over %1$d note</item>
+    <item quantity="other">Bring over %1$d notes</item>
+  </plurals>
+  <string name="qlottocu_nothing">There is nothing new to bring over.</string>
+  <string name="qlottocu_bringing">Bringing your notes over</string>
+  <string name="qlottocu_progress">Note %1$d of %2$d. If you stop, next time it picks up from here.</string>
+  <plurals name="qlottocu_done">
+    <item quantity="one">%1$d note brought over.</item>
+    <item quantity="other">%1$d notes brought over.</item>
+  </plurals>
+  <string name="qlottocu_none_came">No notes were brought over.</string>
+  <string name="qlottocu_not_come">Not brought over</string>
+  <string name="qlottocu_note_failed">This note can’t be read. It stays in the old app.</string>
+  <string name="qlottocu_personal">Personal recordings</string>
+  <string name="qlottocu_newer">This backup was made by a newer version of Pampa Notes.</string>
+  <string name="qlottocu_damaged">The backup is incomplete or damaged. Make another one in the old app.</string>
+  <string name="qlottocu_alone">This is a backup of the whole old Pampa Notes: choose it on its own.</string>
+  <string name="qlottocu_failed">Not all the notes from the old app were brought over. Try again: the ones already here won’t be repeated.</string>
+  <string name="qlottocu_share_missing">Some of this note’s audio is not on this device, so the Pampa Notes file would be incomplete. You can save it as PDF, Word or Markdown.</string>
+  <plurals name="qlottocu_backup_waiting">
+    <item quantity="one">%1$d file that a note is waiting for was not on this device, and is not in the copy.</item>
+    <item quantity="other">%1$d files that your notes are waiting for were not on this device, and are not in the copy.</item>
+  </plurals>
+</resources>

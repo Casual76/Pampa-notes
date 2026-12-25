@@ -644,9 +644,8 @@ class NotebookStore internal constructor(
 
   fun duplicate(id: String, title: String): NotebookDocument =
     synchronized(monitor) {
-      val note = load(id)
-      require(note.missingMedia.isEmpty())
-      saveLocalCopyLocked(note, emptyMap(), title)
+      // What it is waiting for, its copy waits for too.
+      saveLocalCopyLocked(load(id), emptyMap(), title)
     }.also { stored -> notifyChanged(stored) }
 
   fun saveLocalCopy(document: NotebookDocument, files: Map<String, File>, title: String): NotebookDocument =
@@ -1064,7 +1063,8 @@ class NotebookStore internal constructor(
     snapshot.use { zip -> NotebookArchive.copyAsset(zip, asset, output, check) }
   }
 
-  internal fun attachReplicaMedia(id: String, asset: Asset, file: File): NotebookDocument {
+  /** A file the note was waiting for. */
+  fun attachReplicaMedia(id: String, asset: Asset, file: File): NotebookDocument {
     var saved: NotebookDocument? = null
     val result = DocumentLocks.hold(directory, listOf(id)) {
       val current = load(id)
@@ -1794,10 +1794,11 @@ class NotebookStore internal constructor(
         if (info.conversion == null || info.id in catalog.unsupported || !DocumentKind.isSupported(info.kind)) continue
         try {
           ZipFile(source(info.id)).use { zip ->
-            val original = NotebookArchive.samsungSource(zip, info.id, checkCancelled) ?: return@use
-            if (original.sha256 in this || candidates != null && original.sha256 !in candidates) return@use
-            if (candidates != null) NotebookArchive.copyAsset(zip, original, null, checkCancelled)
-            add(original.sha256)
+            for (original in NotebookArchive.samsungSources(zip, info.id, checkCancelled)) {
+              if (original.sha256 in this || candidates != null && original.sha256 !in candidates) continue
+              if (candidates != null) NotebookArchive.copyAsset(zip, original, null, checkCancelled)
+              add(original.sha256)
+            }
           }
         } catch (_: IOException) {
           uncertain = true

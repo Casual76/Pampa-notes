@@ -83,6 +83,8 @@ data class BackupVersion(
   val reused: Int,
   val lockedNotes: Int = 0,
   val needsProtection: Boolean = lockedNotes > 0,
+  /** The files which some of the notes are waiting for: they were not on this device, and are not in this copy. */
+  val waiting: Int = 0,
 )
 
 data class BackupCatalog(val versions: List<BackupVersion>, val unreadable: Int)
@@ -104,6 +106,8 @@ internal data class BackupNote(
   val entries: Map<String, BackupItem>,
   @EncodeDefault(EncodeDefault.Mode.NEVER)
   val locked: Boolean = false,
+  @EncodeDefault(EncodeDefault.Mode.NEVER)
+  val waiting: Int = 0,
 )
 
 @Serializable
@@ -127,6 +131,7 @@ internal data class BackupManifest(
       notes.sumOf { it.entries.size } - written,
       lockedCount,
       needsProtection = layout.protectedRoots.isNotEmpty() || lockedCount > 0,
+      waiting = notes.sumOf { it.waiting },
     )
   }
 
@@ -139,7 +144,7 @@ internal data class BackupManifest(
     val hashes = mutableMapOf<String, BackupItem>()
     var count = 0
     for (note in notes) {
-      require(NotebookDocument.validId(note.id) && note.revision > 0 && layout.preferences.classified(note.folder))
+      require(NotebookDocument.validId(note.id) && note.revision > 0 && note.waiting >= 0 && layout.preferences.classified(note.folder))
       require(note.entries.size in 3..MAX_ENTRIES)
       count += note.entries.size
       require(count <= MAX_ENTRIES && PampaNoteContainer.HEADER in note.entries &&

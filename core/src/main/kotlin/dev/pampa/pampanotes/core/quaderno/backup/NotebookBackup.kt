@@ -161,7 +161,8 @@ class NotebookBackup(
   private fun BackupNote.checkDocument(document: NotebookDocument) {
     require(document.info.id == id && document.revision == revision && document.info.folderId == folder)
     if (locked) require(document.info.locked)
-    requireComplete(document)
+    requireSettled(document)
+    require(waiting == document.missingMedia.size)
   }
 
   private fun marker(id: UUID) = File(root, "$id.snapshot")
@@ -350,9 +351,12 @@ class NotebookBackup(
   }
 }
 
-private fun requireComplete(note: NotebookDocument) {
-  require(note.draft == null && note.missingMedia.isEmpty())
-  require(note.recordings.none { it.deferred.isNotEmpty() || it.parts.any { part -> part.needsReview } })
+/**
+ * A note is kept as it is. What it is waiting for, as a voice which stayed on the computer, was not here to be copied: the note says it by itself,
+ * and [BackupVersion.waiting] says it of all of them. A library with one of them would otherwise have no copy at all.
+ */
+private fun requireSettled(note: NotebookDocument) {
+  require(note.draft == null && note.recordings.none { it.deferred.isNotEmpty() })
 }
 
 private class BackupWriter(private val objects: BackupObjects, private val generation: UUID, previous: BackupManifest?) {
@@ -366,7 +370,7 @@ private class BackupWriter(private val objects: BackupObjects, private val gener
   }
 
   fun write(source: NotebookStore, note: NotebookDocument): BackupNote {
-    requireComplete(note)
+    requireSettled(note)
     val entries = linkedMapOf<String, BackupItem>()
     fun save(name: String, hash: String, size: Long, write: (OutputStream) -> Unit) {
       require(++references <= BackupManifest.MAX_ENTRIES)
@@ -382,9 +386,9 @@ private class BackupWriter(private val objects: BackupObjects, private val gener
       val hash = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
       save(name, hash, bytes.size.toLong()) { it.write(bytes) }
     }
-    for (asset in note.assets()) {
+    for (asset in note.assets()) if (asset.sha256 !in note.missingMedia) {
       save(NotebookArchive.blob(asset.sha256), asset.sha256, asset.bytes) { source.copyAsset(note.info.id, asset, it) }
     }
-    return BackupNote(note.info.id, note.revision, note.info.folderId, entries, locked = note.info.locked)
+    return BackupNote(note.info.id, note.revision, note.info.folderId, entries, locked = note.info.locked, waiting = note.missingMedia.size)
   }
 }

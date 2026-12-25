@@ -287,7 +287,11 @@ internal object LocalBackupManager {
 
   /** La nota locale con lo stesso id è questa, a parte il numero di revisione. Se non si legge, non lo è. */
   private fun NotebookStore.sameContent(doc: NotebookDocument, check: () -> Unit): Boolean =
-    readable { load(doc.info.id).copy(revision = doc.revision) == doc && whole(doc.info.id, doc, check) }
+    readable {
+      val here = load(doc.info.id)
+      // What the copy was still waiting for can have come here since.
+      doc.missingMedia.containsAll(here.missingMedia) && here.copy(revision = doc.revision, missingMedia = doc.missingMedia) == doc && whole(doc.info.id, doc, check)
+    }
 
   /** What cannot be read is another version. Who has gone away is not. */
   private fun readable(read: () -> Boolean): Boolean = try {

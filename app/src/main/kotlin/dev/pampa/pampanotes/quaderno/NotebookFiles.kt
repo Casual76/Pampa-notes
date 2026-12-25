@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.backup.BackupFailure
 import dev.pampa.pampanotes.core.export.PampaNoteFormat
 import dev.pampa.pampanotes.core.importing.MimeSniffer
 import dev.pampa.pampanotes.core.importing.PlainTextExtractor
@@ -19,6 +20,7 @@ import dev.pampa.pampanotes.core.quaderno.text.HtmlText
 import dev.pampa.pampanotes.core.quaderno.word.NotebookWord
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.media.LockedPdf
+import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryImport
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.text.withFlowingText
@@ -30,11 +32,13 @@ import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
 import dev.pampa.pampanotes.core.quaderno.conversion.PreparedSamsung
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyNotebookImport
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
+import dev.pampa.pampanotes.core.quaderno.legacy.OldLibraryDamaged
 import dev.pampa.pampanotes.core.quaderno.legacy.MarkdownImportWarning
 import dev.pampa.pampanotes.core.quaderno.legacy.NotebookMarkdownImport
 import dev.pampa.pampanotes.core.quaderno.legacy.WordHtml
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.AudioProjection
+import dev.pampa.pampanotes.core.quaderno.storage.MissingMedia
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.PreparedCurrent
@@ -123,6 +127,9 @@ internal fun importProblem(error: Throwable): Int? = when (error) {
   is ImportTextTooLong -> R.string.qlottobl_text_too_long
   is ImportTooMany -> R.string.qlottobt_batch_full
   is LockedPdf -> R.string.qlottobq_pdf_password
+  is OldLibraryAlone -> R.string.qlottocu_alone
+  is OldLibraryDamaged -> R.string.qlottocu_damaged
+  is BackupFailure -> if (error.reason == BackupFailure.Reason.NEWER) R.string.qlottocu_newer else R.string.qlottocu_damaged
   is IncompleteLegacyAudio -> R.string.qn_import_incomplete
   is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
   is SdocxReadException -> when (error.reason) {
@@ -134,6 +141,8 @@ internal fun importProblem(error: Throwable): Int? = when (error) {
   }
   else -> null
 }
+/** The whole library of the app which came before, among other files. */
+internal class OldLibraryAlone : IOException()
 /** More text than a note takes. It is refused as a whole: a note which stops in the middle would look like all of it. */
 internal class ImportTextTooLong : IOException()
 private const val MAX_TEXT_BYTES = 8L shl 20
@@ -304,6 +313,8 @@ internal class NotebookFiles(
       return ImportPreview(temp, folder, listOf(store.saveNew(note, assets) { task.ensureActive() }), emptyMap(), IncomingKind.PUBLISHED)
     }
     try {
+      // It can be as large as the whole device: it is not copied only to say no.
+      if (OldLibraryImport.recognizes(context, uri)) throw OldLibraryAlone()
       val source = File(temp, "selected")
       receive(uri, source, 256L shl 30)
       val prefix = source.inputStream().use { input ->
@@ -550,6 +561,7 @@ internal class NotebookFiles(
           is UnsupportedDocument -> R.string.qmulti_unsupported_action
           is StaleRevision -> R.string.qn_export_changed
           is UnavailableAudio -> R.string.qn_export_voice
+          is MissingMedia -> R.string.qlottocu_share_missing
           else -> R.string.qn_export_destination
         }
       } finally {
