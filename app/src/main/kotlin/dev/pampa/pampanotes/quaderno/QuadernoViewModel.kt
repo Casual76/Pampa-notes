@@ -31,9 +31,9 @@ import dev.pampa.pampanotes.core.quaderno.library.FolderPlan
 import dev.pampa.pampanotes.core.quaderno.library.label
 import dev.pampa.pampanotes.core.quaderno.library.planFolders
 import dev.pampa.pampanotes.core.quaderno.library.withFolders
-import dev.pampa.pampanotes.core.quaderno.library.withoutFolders
 import dev.pampa.pampanotes.core.quaderno.library.AutoTitle
 import dev.pampa.pampanotes.core.quaderno.library.LibraryOrder
+import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.library.TrashClock
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
@@ -817,7 +817,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
       val ink = restoreInk()
       withContext(Dispatchers.IO) {
-        try { ArrivingFolders(context).sweep { store.list().mapTo(hashSetOf()) { it.folderId } } } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { /* The next time. */ }
+        try { ArrivingFolders(context).sweep(::foldersInUse) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { /* The next time. */ }
       }
       refresh()
       // M3 · Prima la registrazione interrotta e la nota da riprendere; il cestino viene dopo, e un suo guasto non le
@@ -4450,6 +4450,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     CoroutineScope(Dispatchers.IO).launch { pending.pending.close() }
   }
 
+  /** Null when a note cannot be read now: its folder would look empty. */
+  private fun foldersInUse(): Set<String>? = store.catalog().takeIf { it.unreadable == 0 }?.notes?.mapTo(hashSetOf()) { it.folderId }
+
   fun confirmBatch(transcribe: Boolean, route: TranscriptionPreferences? = transcriptionRoute) = operation(R.string.qn_import_failed) {
     val review = batch ?: return@operation
     val used = review.notes.mapTo(hashSetOf()) { it.folderId }
@@ -4459,10 +4462,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (transcribe && (route == null || route != transcriptionRoute)) throw ChangedTranscriptionRoute()
     check(!transcribe || review.hasAudio)
     val arriving = ArrivingFolders(context)
+    var made = emptyMap<String, LibraryFolder>()
     var entered = false
     try {
       if (plan != null) {
-        withContext(Dispatchers.IO) { arriving.begin(plan.created.keys) }
+        val library = context.notebookFolders()
+        made = library.withFolders(plan, used).folders - library.folders.keys
+        withContext(Dispatchers.IO) { arriving.begin(made) }
         context.libraryPreferences.updateData { it.withFolders(plan, used) }
       }
       withContext(Dispatchers.IO) {
@@ -4477,13 +4483,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
     } finally {
       // The ones which were made for notes which are not there: an uncertain end can have left some of them in.
-      if (plan != null) withContext(NonCancellable + Dispatchers.IO) {
-        val tidy = entered || runCatching {
-          val there = store.list().mapTo(hashSetOf()) { it.folderId }
-          context.libraryPreferences.updateData { it.withoutFolders(plan, there) }
-        }.isSuccess
-        // Otherwise the next start looks again.
-        if (tidy) arriving.done()
+      if (made.isNotEmpty()) withContext(NonCancellable + Dispatchers.IO) {
+        // When it cannot be known now, the next start looks again.
+        if (entered) arriving.done(made.keys) else runCatching { arriving.sweep(::foldersInUse) }
       }
     }
     batch = null

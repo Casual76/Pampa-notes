@@ -6,6 +6,7 @@
   <string name="qlottocl_folder_many">This folder has too many folders inside. Choose one of them.</string>
   <string name="qlottocl_folder_unread">What is in this folder cannot be read. Try with one inside of it.</string>
   <string name="qlottocl_folder_closed">This folder cannot be read. The rest can be imported.</string>
+  <string name="qlottocl_closed">Folders which stay out</string>
   <string name="qlottocl_folder_deep">This folder is too far inside. Import it on its own.</string>
   <string name="qlottocl_where">Where they go</string>
   <string name="qlottocl_only_to_check">Show only the copies to check (%1$d)</string>

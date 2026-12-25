@@ -36,6 +36,8 @@ internal class BatchReview(
   val names: Map<String, String> = emptyMap(),
   /** Files of the chosen folder which are not notes. */
   val others: Int = 0,
+  /** Folders inside of it which stay out, and why. */
+  val closed: List<ImportFailure> = emptyList(),
 ) {
   /** Something of the original is not in the copy, or is not sure: a photo, a drawing in a group, the time of a voice. */
   val toCheck: List<NoteInfo> get() = notes.filter { note -> note.conversion?.let { it.missingImages > 0 || it.skippedObjects > 0 || it.uncertainTiming } == true }
@@ -58,7 +60,7 @@ internal suspend fun prepareBatch(
   val batch = store.beginBatch()
   try {
     val files = NotebookFiles(context, batch.store, NotebookMedia(context, batch.store))
-    val failures = closed.toMutableList()
+    val failures = mutableListOf<ImportFailure>()
     val warnings = mutableSetOf<LegacyWarning>()
     val notes = mutableListOf<NoteInfo>()
     val revisions = linkedMapOf<String, Long>()
@@ -111,7 +113,7 @@ internal suspend fun prepareBatch(
       }
     }
     return BatchReview(batch, revisions, notes, failures, warnings, recordingCount > 0, uris.size,
-      recordingCount, unverified, lockedAudioDigests, plan, names, others)
+      recordingCount, unverified, lockedAudioDigests, plan, names, others, closed)
   } catch (error: Throwable) {
     batch.close()
     throw error

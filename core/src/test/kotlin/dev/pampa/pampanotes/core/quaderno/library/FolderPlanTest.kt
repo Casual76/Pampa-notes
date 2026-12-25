@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.library
 
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.model.Paper
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -27,8 +28,13 @@ class FolderPlanTest {
     assertEquals(listOf("uni", plan.destinations[2], plan.destinations[1]), made.pathTo(plan.destinations[1]).drop(1))
     assertEquals(library, library.withFolders(plan, setOf("fis")))
     // They did not come in after all, and a second time nothing is made twice.
-    assertEquals(library, made.withoutFolders(plan, emptySet()))
-    assertEquals(made, made.withoutFolders(plan, setOf(plan.destinations[1])))
+    assertEquals(library, made.withoutFolders(plan.created, emptySet()))
+    assertEquals(made, made.withoutFolders(plan.created, setOf(plan.destinations[1])))
+    // Somebody has already put a hand on one of them: it is theirs, and the one around it stays too.
+    val inside = plan.destinations[1]
+    val theirs = listOf(made.copy(folders = made.folders + (inside to made.folders.getValue(inside).copy(name = "Esame"))), made.trashFolder(inside, 3L),
+      made.copy(papers = mapOf(inside to Paper.GRID)), made.copy(sortReversed = setOf(inside)))
+    for (library in theirs) assertEquals(library, library.withoutFolders(plan.created, emptySet()))
     assertEquals(made, made.withFolders(plan, plan.destinations.toSet()))
     assertTrue(made.planFolders(root, listOf(listOf("Università", "Chimica", "Trimestre 1")), ::id).created.isEmpty())
   }
