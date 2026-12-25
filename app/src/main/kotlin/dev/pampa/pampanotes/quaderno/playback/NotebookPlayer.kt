@@ -149,6 +149,8 @@ internal class NotebookPlayer internal constructor(
   /** [taken] when the last command to play was given. What was asked before the headphones went out is no longer wanted. */
   private var wish = 0
   private var preferredSpeed = 1f
+  /** Whoever tries a cut listens to where it falls: the usual speed is for studying, and there it can neither be seen nor changed. */
+  private val wantedSpeed get() = if (state.value.preview) 1f else preferredSpeed
   /** Whether nobody has to listen to the long silences. */
   @Volatile var passSilences = false
   /** Where nobody speaks in each part of the recording which is heard, as its words were when it began. */
@@ -279,9 +281,9 @@ internal class NotebookPlayer internal constructor(
 
   // While paused or seeking this is just a choice for the next start. All times stay in source ms.
   private fun updateSpeed() {
-    val speed = active?.applySpeed() ?: preferredSpeed
+    val speed = active?.applySpeed() ?: wantedSpeed
     val unconfirmed = active?.speedUnconfirmed == true && state.value.playing
-    status.value = state.value.copy(speed = speed, speedUnavailable = unconfirmed || speed != preferredSpeed,
+    status.value = state.value.copy(speed = speed, speedUnavailable = unconfirmed || speed != wantedSpeed,
       speedUnconfirmed = unconfirmed)
   }
 
@@ -356,7 +358,7 @@ internal class NotebookPlayer internal constructor(
       positionMs = clamped,
       durationMs = part.durationMs,
       loading = true,
-      speed = preferredSpeed,
+      speed = if (preview) 1f else preferredSpeed,
       trimStartMs = minPos,
       trimEndMs = maxPos.coerceAtLeast(minPos),
       wanted = play,
@@ -499,13 +501,13 @@ internal class NotebookPlayer internal constructor(
     }
 
     fun applySpeed(): Float {
-      if (!state.value.playing || !canPlay || seeking != null) return preferredSpeed
-      if (!speedUnconfirmed && lastKnownSpeed == 1f && preferredSpeed == 1f) return 1f
+      if (!state.value.playing || !canPlay || seeking != null) return wantedSpeed
+      if (!speedUnconfirmed && lastKnownSpeed == 1f && wantedSpeed == 1f) return 1f
       // Some decoders reset their parameters on seek. Check again only after start.
       readSpeed()
-      if (!speedUnconfirmed && lastKnownSpeed == preferredSpeed || !canPlay) return lastKnownSpeed
+      if (!speedUnconfirmed && lastKnownSpeed == wantedSpeed || !canPlay) return lastKnownSpeed
       try {
-        track.speed = preferredSpeed
+        track.speed = wantedSpeed
         speedUnconfirmed = true
       } catch (_: RuntimeException) {
         // A decoder may reject the rate, or accept a different one. Keep the track and read it back.

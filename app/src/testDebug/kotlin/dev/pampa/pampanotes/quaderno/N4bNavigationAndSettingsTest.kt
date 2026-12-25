@@ -388,6 +388,13 @@ class N4bNavigationAndSettingsTest {
     assertEquals("a line which is being written is not a title", "", stored())
     Thread.sleep(700)
     write("Lezione 4\nIl primo principio")
+    // Somebody is choosing a PDF for this note: it has to be the same note when they come back.
+    val here = runBlocking { session.flush(); session.state.value.document.revision }
+    assertTrue(runBlocking { model.expectPdf(here = false) })
+    behind()
+    assertEquals(here, session.state.value.document.revision)
+    model.addPdf(null)
+    awaitIdle(model)
     behind()
     assertEquals("Lezione 4", stored())
     session.undo()
