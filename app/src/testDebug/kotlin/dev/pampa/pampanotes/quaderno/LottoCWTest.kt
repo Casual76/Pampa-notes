@@ -143,6 +143,41 @@ class LottoCWTest {
     assertEquals("sec", ListeningPlaces(preferences).newest().first().noteId)
   }
 
+  /** Protected on the disk by somebody else, and opened here before the library knows it. */
+  @Test fun aNoteWhichIsFoundProtectedLeavesNothingOnTheDisk() {
+    val places = ListeningPlaces(preferences)
+    val note = lesson()
+    places.follow(note, playing("p1-a", 60_000))
+    val locked = note.copy(info = note.info.copy(locked = true))
+    places.settle(locked)
+    assertNull(preferences.getString("listening", null)?.takeIf { "r-a" in it })
+    places.follow(locked, playing("p1-a", 90_000))
+    assertEquals(90_000L, places.of(locked, locked.recordings.single())!!.positionMs)
+    assertNull(preferences.getString("listening", null)?.takeIf { "r-a" in it })
+  }
+
+  /** Whoever shows them hears of it now and then while the voice goes, and always when it stops. */
+  @Test fun whoShowsThePlaceIsTold() {
+    val places = ListeningPlaces(preferences)
+    for (note in listOf(lesson("a"), lesson("b", locked = true))) {
+      val id = note.info.id
+      fun told(at: Long, playing: Boolean = true): Boolean = places.version.let { before -> places.follow(note, playing("p1-$id", at, playing)); places.version != before }
+      assertTrue(told(60_000))
+      assertFalse(told(65_000))
+      assertTrue(told(70_000))
+      assertTrue(told(71_000, playing = false))
+      assertFalse(told(71_000, playing = false))
+      assertFalse(told(73_000))
+      val before = places.version
+      places.follow(note, Playback())
+      assertNotEquals(before, places.version)
+    }
+    // The same point of another one is now the last which was heard.
+    places.follow(lesson("c"), playing("p1-c", 60_000, playing = false))
+    places.follow(lesson("a"), playing("p1-a", 73_000, playing = false))
+    assertEquals("r-a", ListeningPlaces(preferences).newest().first().recordingId)
+  }
+
   @Test fun theLastSecondsAreNotLost() {
     val note = lesson()
     val places = ListeningPlaces(preferences)
