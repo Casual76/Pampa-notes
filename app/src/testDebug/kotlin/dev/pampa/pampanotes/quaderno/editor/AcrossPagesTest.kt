@@ -313,6 +313,31 @@ class AcrossPagesTest {
     assertEquals(before, store.load("n").pages.seen)
   }
 
+  @Test fun aPhotoBetweenThemStopsTheKeyboardAndTheyAreStillChosen() {
+    lesson()
+    val photo = session.state.value.document.pages[1].let { page ->
+      page.copy(text = page.text.copy(value = page.text.value.replaceFirst("\n", "\n\n"), figures = listOf(TextFigure(8, 40))))
+    }
+    rule.runOnIdle { assertNotNull(session.editFrom(session.state.value.document.pages[1], photo)) }
+    ready()
+    all()
+    val before = whole
+    rule.runOnIdle {
+      val keys = connection()
+      keys.beginBatchEdit()
+      keys.beginBatchEdit()
+      val end = sheet().editor.selectionEnd
+      keys.setSelection(end, end)
+      keys.endBatchEdit()
+      assertTrue("the outer commands go on", across.visible)
+      keys.commitText("x", 1)
+      keys.endBatchEdit()
+    }
+    pause()
+    assertEquals(before, whole)
+    assertTrue(across.visible)
+  }
+
   @Test fun aCaretWhichOnlyMovesLetsThemGo() {
     lesson()
     all()

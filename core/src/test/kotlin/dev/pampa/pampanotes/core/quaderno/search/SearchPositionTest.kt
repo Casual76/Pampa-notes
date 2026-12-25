@@ -65,6 +65,9 @@ class SearchPositionTest {
     assertEquals(listOf("a", 6), hit(doc, "ing").let { listOf(it.pageId, it.matchStart) })
     // A space which does not break is still one.
     assertEquals("Corso\u00A0", doc.copy(pages = listOf(doc.pages[0].copy(text = PageText("Corso\u00A0")), doc.pages[1])).wordsOfPage(0))
+    // Too long a note is cut short: the letters of the next page go first, and what is written down can be read again.
+    val cut = IndexedSegment(SearchFieldKind.TEXT, "Corso ING-INF/05", pageIndex = 0, pageId = "a", part = IndexedPart.Words(10))
+    assertEquals(listOf(IndexedPart.Words(10), null, null), listOf(12, 10, 4).map { cut.prefix(it).part })
     // Two pages which are not one text do not make a word.
     val apart = doc.copy(pages = doc.pages.map { it.withTextJoint(null)!! })
     NotebookSearchIndex(folder.newFolder()).use { index -> index.upsert(apart); assertTrue(index.search("ing-inf/05").isEmpty) }

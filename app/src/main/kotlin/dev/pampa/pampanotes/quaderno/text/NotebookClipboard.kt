@@ -103,8 +103,16 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
       return super.setSelection(start, end)
     }
 
+    private var depth = 0
+
+    override fun beginBatchEdit(): Boolean {
+      depth++
+      return super.beginBatchEdit()
+    }
+
     override fun endBatchEdit(): Boolean {
-      unfold()
+      if (depth > 0) depth--
+      if (depth == 0) unfold()
       return super.endBatchEdit()
     }
 
@@ -115,8 +123,9 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
      * also a way to erase, but only where something is chosen.
      */
     private fun inTheirPlace(text: CharSequence?): Boolean {
-      unfold()
       if (this !in active || text.isNullOrEmpty() && !view.hasSelection()) return true
+      // Where a photo stops everything, they are still chosen as they were.
+      folded = false
       return !view.eraseBeyond() || view.beyond?.visible != true
     }
 

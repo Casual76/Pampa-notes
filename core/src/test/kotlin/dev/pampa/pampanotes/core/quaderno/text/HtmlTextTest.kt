@@ -71,6 +71,11 @@ class HtmlTextTest {
     val named = read("Prima<table><caption>Tabella <b>1</b><tr><td>a<td>b</table>dopo")
     assertEquals("Prima\nTabella 1\ndopo", named.value)
     assertEquals(listOf(15 to listOf(listOf("a", "b"))), named.tables.map { it.offset to it.rows })
+    val after = read("<tr><td>Nome</td><td>Punti</td></tr><p>Conclusione</p>")
+    assertEquals(listOf(listOf("Nome", "Punti")), after.tables.single().rows)
+    assertTrue(after.value.endsWith("\nConclusione"))
+    assertTrue(read("<tr><td>a</td><td>b</td></tr>sotto").value.endsWith("\nsotto"))
+    assertEquals("the words between two rows are one cell", listOf(3, 3), read("<table><tr><td colspan=3>Titolo</td></tr><tr><td>A</td><td>B</td></tr>x</table>").tables.single().rows.map { it.size })
     val lost = read("<table>nota<tr><td>a</td><td>b</td></tr></table>")
     assertTrue("nothing is missing", lost.tables.single().rows.flatten().containsAll(listOf("nota", "a", "b")))
   }
@@ -90,6 +95,10 @@ class HtmlTextTest {
     assertEquals("testo e altro", read("<a title=d'onda>testo</a> e altro").value)
     assertEquals("testo", read("<p title=\"a > b\">testo</p>").value)
     assertEquals("dopo", read("<style/><title/>dopo").value)
+    assertEquals("Parole vere", read("<style/><p>Parole vere</p><style>p{color:red}</style>").value)
+    // What was copied ends in the middle of it: it is not words.
+    assertEquals("Uno", read("<html><!--StartFragment--><p>Uno</p><style>.box { color: red }<!--EndFragment--></style></html>").value)
+    assertEquals("Uno", read("<p>Uno</p><script>alert('no')").value)
   }
 
   /** Half of a letter is not one: then the plain words are as good. */
@@ -105,7 +114,7 @@ class HtmlTextTest {
     val sparse = "<table><tr>" + "<td colspan=12>".repeat(5_000) + "<tr><td>a".repeat(5_000) + "</table>"
     assertTrue(read(sparse).tables.isEmpty())
     assertNotNull(HtmlText.read("&".repeat(150_000) + "<!--" + "x".repeat(2_000_000) + "-->"))
-    assertNotNull(HtmlText.read("<style>".repeat(100_000) + "x"))
+    assertNull(HtmlText.read("<style>".repeat(100_000) + "x"))
   }
 
   /** Google Docs puts everything in a bold which is not. */

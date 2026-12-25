@@ -63,6 +63,14 @@ class TextStretchTest {
       PageText("quattro\ncinque", paragraphs = listOf(ParagraphSpan(0, number, numberStart = 4), ParagraphSpan(8, number)))))
     requireNotNull(list.changeStretch(TextStretch("p0", 4, 12)) { replace(selectionStart, selectionEnd, "") })
     assertEquals(listOf(2, 3), list.state.value.document.pages[2].text.paragraphsForLayout().map { it.number })
+    // Also when a whole page of it goes away, below another one: with words over more pages, and on one.
+    val pages = (1..4).map { PageText("v$it\n", paragraphs = listOf(ParagraphSpan(0, number, numberStart = it))) }.toTypedArray()
+    val long = session(note(*pages))
+    requireNotNull(long.changeStretch(TextStretch("p0", 3, 9)) { replace(selectionStart, selectionEnd, "") })
+    assertEquals(2, long.state.value.document.pages[3].text.paragraphsForLayout().single().number)
+    val one = session(note(*pages))
+    one.editFrom(one.state.value.document.pages[1], one.state.value.document.pages[1].copy(text = PageText()))
+    assertEquals(listOf(2, 3), one.state.value.document.pages.drop(2).map { it.text.paragraphsForLayout().single().number })
     // A line which began on the page before is all as it is asked.
     val line = session(note(PageText("Prima parte "), PageText("seconda parte\nAltro"), PageText(" fine")))
     requireNotNull(line.changeStretch(TextStretch("p0", 14, 34)) { toggleQuote() })

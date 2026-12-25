@@ -72,8 +72,8 @@ object HtmlText {
     /** Word writes the sign of a list as words, between two marks. */
     private var sign: StringBuilder? = null
     private var wordItem: Item? = null
-    /** From here on nothing closes them: it is looked for once. */
-    private val unclosed = HashSet<String>()
+    /** The table which is being read had no beginning: some rows were copied without it, and nothing will say where they end. */
+    private var headless = false
 
     fun read(): PageText? {
       while (at < end) {
@@ -134,7 +134,13 @@ object HtmlText {
     private fun letter(c: Char, element: Element?, raw: Boolean) {
       grid?.run {
         // Words between two cells are not of the table, and are not lost either.
-        if (cell == null) { if (c <= ' ' || c == '\u00A0') return else cell = StringBuilder() }
+        if (cell == null) {
+          if (c <= ' ' || c == '\u00A0') return
+          if (headless && stack.none { it.name == "tr" }) closeUntil("table", emptySet()) else {
+            cell = StringBuilder()
+            span = 1
+          }
+        }
       }
       val cell = grid?.cell
       if (raw && (c == '\n' || c == '\t')) {
@@ -239,14 +245,13 @@ object HtmlText {
         i++
       }
       at = minOf(end, i + 1)
+      // «<style/>» has nothing in it.
+      if (!closing && name in RAW && html[i - 1] == '/') return
       if (closing) close(name) else open(name, html.substring(attributes, minOf(i, end)))
       if (!closing && name in RAW) {
-        val stop = if (name in unclosed) -1 else html.indexOf("</$name", at, ignoreCase = true)
-        // Never closed: what follows is still to be read.
-        if (stop < 0 || stop > end) {
-          unclosed += name
-          closeUntil(name, emptySet())
-        } else at = stop
+        // Never closed, or not in what was copied: what follows is still not to be read.
+        val stop = html.indexOf("</$name", at, ignoreCase = true)
+        at = if (stop < 0 || stop > end) end else stop
       }
     }
 
@@ -263,7 +268,12 @@ object HtmlText {
       if (name == "tr") closeUntil("tr", within = setOf("table"))
       if (name == "td" || name == "th") closeUntil(setOf("td", "th"), within = setOf("tr", "table"))
       // Some rows of a table, copied without it.
-      if ((name == "tr" || name == "td" || name == "th") && grids == 0 && stack.none { it.hidden }) open("table", "")
+      if ((name == "tr" || name == "td" || name == "th") && grids == 0 && stack.none { it.hidden }) {
+        open("table", "")
+        headless = true
+      }
+      // What comes after the rows is not of them.
+      if (headless && grids == 1 && name in BLOCKS && name !in IN_TABLE && name != "caption" && stack.none { it.name == "td" || it.name == "th" }) closeUntil("table", emptySet())
       if ((name == "td" || name == "th") && grids > 1) space = true
       if (name in IN_TABLE) closeUntil("caption", within = setOf("table"))
       val css = attribute(attributes, "style").orEmpty().lowercase()
@@ -326,6 +336,7 @@ object HtmlText {
     }
 
     private fun endTable() {
+      headless = false
       val read = grid ?: return
       grid = null
       read.close()

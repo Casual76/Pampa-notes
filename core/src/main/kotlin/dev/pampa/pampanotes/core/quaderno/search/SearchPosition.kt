@@ -38,9 +38,12 @@ internal fun TextTable.indexedText(): Pair<String, IndexedPart.Table> {
 }
 
 internal fun IndexedSegment.prefix(count: Int): IndexedSegment {
-  val table = part as? IndexedPart.Table
-  val details = if (table == null) part else table.copy(cells = table.cells
-    .takeWhile { it.start < count }.map { if (it.end <= count) it else it.copy(end = count) })
+  val details = when (val part = part) {
+    is IndexedPart.Table -> part.copy(cells = part.cells.takeWhile { it.start < count }.map { if (it.end <= count) it else it.copy(end = count) })
+    // Of the letters on the next page nothing is left.
+    is IndexedPart.Words -> part.takeIf { it.own < count }
+    else -> part
+  }
   return copy(text = text.substring(0, count), part = details)
 }
 

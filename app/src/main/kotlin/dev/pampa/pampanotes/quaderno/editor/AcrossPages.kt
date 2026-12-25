@@ -295,10 +295,10 @@ internal class AcrossPages(private val sheet: NotebookSheet) : TextBeyond {
   /** [finish] closes the menu of Android, which takes its selection away with it. */
   fun chosen(item: MenuItem, finish: () -> Unit): Boolean {
     if (item.itemId !in listOf(ALL, FROM_HERE, UP_TO_HERE)) return false
-    val here = settled()
+    val here = settled() && sheet.editor.selectionStart >= 0 && sheet.editor.selectionEnd >= 0
     val note = note
     val range = note.pagesOfText(sheet.activeIndex)
-    val ends = listOf(sheet.editor.selectionStart, sheet.editor.selectionEnd).map { note.offsetInText(sheet.activeIndex, it) }
+    val ends = listOf(sheet.editor.selectionStart, sheet.editor.selectionEnd).map { it.coerceAtLeast(0) }.map { note.offsetInText(sheet.activeIndex, it) }
     val word = TextStretch(note.pages[range.first].id, ends.min(), ends.max())
     finish()
     // Its lines went to another page in the meantime, and with them what was chosen.

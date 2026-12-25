@@ -1348,7 +1348,7 @@ class NotebookSession private constructor(
     val last = text.parts.last().index
     // Only another look: a line which began on the page before is all like that.
     val styled = if (now.value == text.whole.value && renewed[first].text.paragraphs != document.pages[first].text.paragraphs) renewed.withParagraphAsIn(first) else renewed
-    val pages = styled.withLineBegun(last, document.pages[last].text).withNumbersBelow(last, text.whole, now)
+    val pages = styled.withLineBegun(last, document.pages[last].text).withNumbersBelow(last, text.whole, now, first)
     val updated = document.copy(pages = pages)
     if (!updated.canBeKept()) return null
     lastGroup = null
