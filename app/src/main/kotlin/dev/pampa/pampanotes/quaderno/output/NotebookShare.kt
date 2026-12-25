@@ -72,7 +72,7 @@ internal class NotebookShare(
       } else {
         file.outputStream().buffered().use { out ->
           // NotebookPrint.writePdf dipinge sempre carta bianca (Color.WHITE) e PrintText in chiaro anche dalla vista scura.
-          printer.writePdf(listOf(note), out)
+          printer.writePdf(listOf(note), out, searchable = true)
         }
       }
       return PreparedShare(file, "application/pdf", title)

@@ -8,11 +8,10 @@ import android.graphics.Paint
 import android.graphics.RectF
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withRotation
-import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
-import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageTextLayout
 import dev.pampa.pampanotes.core.quaderno.aria.SheetArea
 import dev.pampa.pampanotes.core.quaderno.aria.intersects
 import dev.pampa.pampanotes.core.quaderno.model.pdfPlace
+import dev.pampa.pampanotes.core.quaderno.model.pdfTurns
 import dev.pampa.pampanotes.core.quaderno.model.Crop
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PageImage
@@ -21,13 +20,13 @@ import dev.pampa.pampanotes.core.quaderno.model.PaperTemplate
 import dev.pampa.pampanotes.core.quaderno.model.paperTemplate
 import dev.pampa.pampanotes.core.quaderno.model.paperTint
 import dev.pampa.pampanotes.quaderno.editor.PaperRenderer
+import dev.pampa.pampanotes.quaderno.editor.PrintedWords
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.ink.InkIndex
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.PdfPages
 import kotlin.math.sqrt
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -45,25 +44,22 @@ internal class PrintGraphics(
   private val sheet = page.copy(images = emptyList())
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-  private val plain = Paint(Paint.ANTI_ALIAS_FLAG)
-  private var asked = false
-  private var words: FluidPageTextLayout? = null
+  /** White under a picture on white paper: not even a hair of it is seen along the edge. */
+  private val plain = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+  private var printed: List<PrintedRun>? = null
 
   /** The words printed on this page. Without them, or when they cannot be read, the picture goes out alone. */
-  private suspend fun printed(): FluidPageTextLayout? {
-    val pdf = page.pdf ?: return null
-    if (!asked) words = backgrounds?.read(noteId, pdf.asset, pdf.index, budget::read) { source ->
-      try { (source as? FluidPageText)?.pageText(pdf.index) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
-    }
-    asked = true
-    return words
-  }
+  private suspend fun printed(): List<PrintedRun> = printed ?: run {
+    val pdf = page.pdf
+    val words = if (pdf == null) null else backgrounds?.words(noteId, pdf.asset, pdf.index, budget::read)
+    if (pdf == null || words == null) emptyList() else page.printedRuns(PrintedWords(pdf, words, page.width / page.height, page.pdfTurns))
+  }.also { printed = it }
 
   /** [searchable]: for a document, where what is printed can also be looked for. */
   suspend fun drawPdf(canvas: Canvas, layer: PrintLayer, searchable: Boolean = false) {
     val slice = layer.slice
     // Under the picture, which is as large as all of this.
-    if (searchable && layer.raster) printed()?.let { canvas.drawPrintedRuns(page, page.printedRuns(it, slice.top, slice.bottom), plain) }
+    if (searchable && layer.raster) canvas.drawPrintedRuns(printed().filter { it.box.center.y >= slice.top && it.box.center.y < slice.bottom }, plain)
     val images = visibleImages(slice.top, slice.bottom)
     val kind = if (layer.foreground == null) InkLayer.ALL else InkLayer.BEHIND_TEXT
     if (!layer.raster) {

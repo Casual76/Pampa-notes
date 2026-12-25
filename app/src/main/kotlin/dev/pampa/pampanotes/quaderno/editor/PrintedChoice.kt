@@ -23,6 +23,7 @@ import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.model.pdfTurns
 import dev.pampa.pampanotes.core.quaderno.text.PrintedText
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
+import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -259,6 +260,83 @@ internal class PrintedWords(
     val air = (row.bottom - row.top) * .12f
     if (right <= left) null else Line(Rect(left.coerceIn(0f, 1f), (row.top - air).coerceIn(0f, 1f), right.coerceIn(0f, 1f),
       (row.bottom + air).coerceIn(0f, 1f)), fromRight = ends < begins, leans(row.reading))
+  }
+
+  /**
+   * Some letters of a word which are together on a line. [letters] is where each of them is seen, [area] is as tall as the whole line, and
+   * [quarters] is how the line leans. [space]: another word comes after it.
+   */
+  class Piece(val text: String, val letters: List<Rect>, val area: Rect, val quarters: Int, val fromRight: Boolean, val space: Boolean)
+
+  /** Every word of the page, in the pieces of the lines it is on: a word divided at the end of a line has two of them. */
+  fun words(): List<List<Piece>> {
+    val line = IntArray(text.length) { -1 }
+    rows.forEachIndexed { at, row -> line.fill(at, row.first, row.last + 1) }
+    val found = ArrayList<List<Piece>>()
+    var at = 0
+    while (at < text.length) {
+      if (text[at].isApart()) { at++; continue }
+      val from = at
+      while (at < text.length && !text[at].isApart()) {
+        val half = PrintedText.secondHalf(text, at)
+        at = if (half >= 0) half else at + 1
+        // In Chinese and in Japanese there are no spaces, and every letter can be looked for.
+        if (alone(at - 1) || at < text.length && alone(at)) break
+      }
+      pieces(from, at, line).takeIf { it.isNotEmpty() }?.let(found::add)
+    }
+    return found
+  }
+
+  private fun pieces(from: Int, to: Int, line: IntArray): List<Piece> {
+    val found = ArrayList<Piece>()
+    val words = StringBuilder()
+    val letters = ArrayList<Rect>()
+    var row = -1
+    var begins = 0f
+    var ends = 0f
+    var divided = false
+    fun close(space: Boolean) {
+      if (row >= 0 && letters.isNotEmpty() && words.isNotEmpty()) {
+        val on = rows[row]
+        val quarters = leans(on.reading)
+        val flat = Rect(letters.minOf { it.left }, on.top, letters.maxOf { it.right }, on.bottom)
+        found += Piece(words.toString(), letters.map { it.turned(quarters) }, flat.turned(quarters), quarters, ends < begins, space)
+      }
+      words.setLength(0)
+      letters.clear()
+    }
+    for (i in from until to) {
+      val c = text[i]
+      if (PrintedText.isSign(c)) { divided = true; continue }
+      if (c.isApart()) continue
+      val box = boxes[i]?.takeIf { it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() }
+      // What is outside of the paper has been cut away, and is on its edge without any width.
+      if (box != null && (box.width <= 0f || box.height <= 0f)) continue
+      if (box != null && line[i] >= 0 && line[i] != row) {
+        // The hyphen of a divided word is seen at the end of its line, and not in the middle of one.
+        val before = rows.getOrNull(row)
+        if (divided && before != null && box.center.y !in before.top..before.bottom) words.append('-')
+        close(space = false)
+        row = line[i]
+      }
+      divided = false
+      if (box != null) {
+        if (letters.isEmpty()) begins = box.center.x
+        ends = box.center.x
+        letters += box
+      }
+      // The two letters which some fonts print as one: whoever looks for them writes both.
+      if (c in '\uFB00'..'\uFB06') words.append(Normalizer.normalize(c.toString(), Normalizer.Form.NFKC)) else words.append(c)
+    }
+    close(space = to >= text.length || text[to].isApart())
+    return found
+  }
+
+  private fun Char.isApart() = isWhitespace() || Character.isSpaceChar(this) || isISOControl() && !PrintedText.isSign(this)
+  private fun alone(at: Int) = when (Character.UnicodeScript.of(text.codePointAt(at))) {
+    Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> true
+    else -> false
   }
 
   fun linesOn(page: NotePage, range: IntRange): List<PrintedLine> = lines(range).map { line ->

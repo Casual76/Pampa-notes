@@ -35,7 +35,7 @@ class LottoCQWordsDeviceTest : LongNoteDeviceBench() {
     val pages = raw.pages.mapIndexed { i, page -> if (i == 1) page.turnedClockwise()!! else if (i == 2) page.copy(strokes = listOf(tape)) else page }
     val note = store.save(raw.copy(pages = pages), mapOf(raw.assets().single().sha256 to file))
     val out = File(context.cacheDir, "uscito.pdf")
-    out.outputStream().use { NotebookPrint(real, media).writePdf(listOf(note), it) }
+    out.outputStream().use { NotebookPrint(real, media).writePdf(listOf(note), it, searchable = true) }
     val again = media.pdfNote(out, "Uscito", NoteInfo.ROOT)
     val back = store.save(again, mapOf(again.assets().single().sha256 to out))
     val reader = NotebookPdfReader(back.info.id, media)
@@ -45,6 +45,13 @@ class LottoCQWordsDeviceTest : LongNoteDeviceBench() {
     for ((i, text) in texts.withIndex()) assertTrue("page $i: $text", text.contains("Rifrazione numero ${i + 1}"))
     assertTrue(texts[0], texts[0].contains("soluzione segreta"))
     assertFalse("under the tape: ${texts[2]}", texts[2].contains("segreta") || texts[2].contains("soluzione"))
+    // On paper there is nothing to look for, and the words stay out of what goes to the printer.
+    val paper = File(context.cacheDir, "stampa.pdf")
+    paper.outputStream().use { NotebookPrint(real, media).writePdf(listOf(note), it) }
+    val sheet = media.pdfNote(paper, "Stampa", NoteInfo.ROOT).let { store.save(it, mapOf(it.assets().single().sha256 to paper)) }
+    NotebookPdfReader(sheet.info.id, media).let { plain ->
+      try { assertNull("on paper", plain.words(sheet, sheet.pages[0].id)) } finally { plain.dispose() }
+    }
     report("phase=verified letters=${texts.sumOf { it.length }} out=${out.length()}")
   }
 }

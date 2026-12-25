@@ -5,10 +5,26 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntSize
+import androidx.test.core.app.ApplicationProvider
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageTextLayout
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.quaderno.editor.PrintedWords
+import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.media.NotebookPdf
+import dev.pampa.pampanotes.quaderno.media.PdfPages
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -36,36 +52,149 @@ class PrintedUnderTest {
     return FluidPageTextLayout(text, boxes)
   }
 
+  private fun NotePage.printedRuns(layout: FluidPageTextLayout) = printedRuns(PrintedWords(pdf!!, layout, width / height, pdfTurns))
+
+  private fun line(width: Float, x0: Float, y0: Float, x1: Float, y1: Float, brush: Brush = Brush.TAPE) =
+    PenStroke(brush = brush, color = Color.BLACK, width = width, points = InkPoints.Builder().apply { add(x0, y0, 0); add(x1, y1, 9) }.build())
+
   @Test fun eachWordIsWhereItIsPrinted() {
     val runs = page.printedRuns(words("La luce", "rifrazione"))
     assertEquals(listOf("La", "luce", "rifrazione"), runs.map { it.text })
     assertEquals(listOf(100f, 160f, 100f), runs.map { it.box.left }.map { Math.round(it).toFloat() })
     assertEquals(240, Math.round(runs[1].box.right))
     assertTrue(runs.all { it.quarters == 0 })
-    assertEquals("only of this part of the page", listOf("rifrazione"), page.printedRuns(words("La luce", "rifrazione"), top = 180f).map { it.text })
+    assertTrue("a word ends where the page says so", runs.all { it.space })
     assertTrue(page.printedRuns(FluidPageTextLayout.Empty).isEmpty())
   }
 
   @Test fun whatIsUnderAPhotoOrATapeStaysThere() {
     val photo = PageImage(asset = Asset("b".repeat(64), 100, "image/png"), left = 150f, top = 90f, width = 120f, height = 60f)
-    val tape = PenStroke(brush = Brush.TAPE, color = Color.YELLOW, width = 60f, points = InkPoints.Builder().apply { add(90f, 220f, 0); add(320f, 220f, 9) }.build())
-    val runs = page.copy(images = listOf(photo), strokes = listOf(tape)).printedRuns(words("La luce", "rifrazione", "dopo"))
+    val all = words("La luce", "rifrazione", "dopo")
+    val runs = page.copy(images = listOf(photo), strokes = listOf(line(60f, 90f, 220f, 320f, 220f))).printedRuns(all)
     assertEquals(listOf("La", "dopo"), runs.map { it.text })
-    // A pen over a word does not hide it: it is a note on it.
-    assertEquals(4, page.copy(strokes = listOf(tape.copy(brush = Brush.MONOLINE))).printedRuns(words("La luce", "rifrazione", "dopo")).size)
+    // Its last letters are enough: what is left would say which word it is.
+    assertEquals(listOf("La", "luce", "dopo"), page.copy(strokes = listOf(line(60f, 290f, 220f, 400f, 220f))).printedRuns(all).map { it.text })
+    // And a black pen which has gone over it as well.
+    assertEquals(listOf("La", "luce", "dopo"), page.copy(strokes = listOf(line(60f, 90f, 220f, 320f, 220f, Brush.MONOLINE))).printedRuns(all).map { it.text })
+  }
+
+  @Test fun aNoteOnAWordDoesNotHideIt() {
+    val all = words("La luce", "rifrazione", "dopo")
+    // A line under it, one through it, and a highlighter all over it.
+    val notes = listOf(line(5f, 90f, 246f, 320f, 246f, Brush.MONOLINE), line(5f, 90f, 320f, 320f, 320f, Brush.FOUNTAIN), line(60f, 90f, 120f, 320f, 120f, Brush.HIGHLIGHTER))
+    assertEquals(4, page.copy(strokes = notes).printedRuns(all).size)
+    // A tape between two lines only grazes their letters.
+    assertEquals(4, page.copy(strokes = listOf(line(70f, 90f, 170f, 320f, 170f))).printedRuns(all).size)
+  }
+
+  /** «rifra» at the end of a line and «zione» at the beginning of the next, as PDFium gives them: with no end of line in the middle. */
+  private fun divided(sign: Char, end: String = ""): FluidPageTextLayout {
+    val text = "rifra$sign${end}zione"
+    val boxes = FloatArray(text.length * 4)
+    for (i in 0..4) floatArrayOf(.8f + i * .02f, .2f, .82f + i * .02f, .24f).copyInto(boxes, i * 4)
+    for (i in 0..4) floatArrayOf(.1f + i * .02f, .3f, .12f + i * .02f, .34f).copyInto(boxes, (text.length - 5 + i) * 4)
+    return FluidPageTextLayout(text, boxes)
+  }
+
+  @Test fun aDividedWordIsOneWordOnTwoLines() {
+    for (layout in listOf(divided('\u0002'), divided('\uFFFE'), divided('\u0002', "\r\n"))) {
+      val runs = page.printedRuns(layout)
+      assertEquals(listOf("rifra-", "zione"), runs.map { it.text })
+      assertEquals("nothing in between", listOf(false, true), runs.map { it.space })
+      assertTrue("each on its line", runs.all { it.box.height < 60f && it.box.width < 150f })
+      for (y in listOf(220f, 320f)) assertTrue("half of it is hidden", page.copy(strokes = listOf(line(60f, 60f, y, 960f, y))).printedRuns(layout).isEmpty())
+    }
+  }
+
+  @Test fun theWordsOfALineStandOnTheSameLine() {
+    val text = "la pag. a"
+    val boxes = FloatArray(text.length * 4)
+    val tops = mapOf('l' to .098f, 'a' to .105f, 'p' to .105f, 'g' to .105f, '.' to .117f)
+    val bottoms = mapOf('l' to .12f, 'a' to .12f, 'p' to .126f, 'g' to .126f, '.' to .12f)
+    for ((i, c) in text.withIndex()) if (c != ' ') floatArrayOf(.1f + i * .01f, tops[c]!!, .11f + i * .01f, bottoms[c]!!).copyInto(boxes, i * 4)
+    val runs = page.printedRuns(FluidPageTextLayout(text, boxes))
+    assertEquals(listOf("la", "pag.", "a"), runs.map { it.text })
+    assertEquals(1, runs.map { it.box.top to it.box.bottom }.distinct().size)
+    assertTrue("a full stop is below its letter, and the line does not go down", runs.all { it.quarters == 0 })
+  }
+
+  @Test fun wordsWithoutAnOrdinarySpace() {
+    assertEquals(listOf("uno", "due"), page.printedRuns(words("uno\u00A0due")).map { it.text })
+    val han = page.copy(strokes = listOf(line(20f, 108f, 90f, 108f, 150f))).printedRuns(words("\u5149\u7684\u6298\u5C04"))
+    assertEquals("every letter by itself", listOf("\u7684", "\u6298", "\u5C04"), han.map { it.text })
+    assertFalse(han.first().space)
+    assertEquals(listOf("fisica"), page.printedRuns(words("\uFB01sica")).map { it.text })
+  }
+
+  @Test fun aLetterAloneLeansAsItsPage() {
+    // A sheet scanned on its side: the lines go up. «e» alone does not say it.
+    val text = "luce\ne"
+    val boxes = FloatArray(text.length * 4)
+    for (i in 0..3) floatArrayOf(.1f, .8f - i * .02f, .14f, .82f - i * .02f).copyInto(boxes, i * 4)
+    floatArrayOf(.2f, .8f, .24f, .82f).copyInto(boxes, 5 * 4)
+    assertEquals(listOf(3, 3), page.printedRuns(FluidPageTextLayout(text, boxes)).map { it.quarters })
+    assertEquals("held as it is read", listOf(0, 0), page.turnedClockwise()!!.printedRuns(FluidPageTextLayout(text, boxes)).map { it.quarters })
+  }
+
+  @get:Rule val temp = TemporaryFolder()
+
+  /** A reader which stops on the words. [asked] counts how many times it has been asked for them. */
+  private inner class Reader(val failing: Boolean, override val encrypted: Boolean, val asked: AtomicInteger) : NotebookPdf, FluidPageText {
+    private var dead = false
+    override val count = 9
+    override val locked = false
+    override suspend fun size(index: Int) = IntSize(200, 200)
+    override suspend fun render(index: Int, target: IntSize): ImageBitmap {
+      check(!dead) { "The reader has stopped" }
+      return Bitmap.createBitmap(target.width, target.height, Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+    override suspend fun pageText(index: Int): FluidPageTextLayout {
+      asked.incrementAndGet()
+      if (failing) { dead = true; throw IOException("simulated") }
+      return words("luce")
+    }
+    override fun close() = Unit
+  }
+
+  private fun pages(failing: Boolean, encrypted: Boolean, asked: AtomicInteger, block: suspend (PdfPages, String, Asset) -> Unit) = runBlocking {
+    val file = temp.newFile().apply { writeText("%PDF-1.7\n%%EOF\n") }
+    val asset = Asset(NotebookArchive.sha256(file), file.length(), "application/pdf")
+    val store = NotebookStore(temp.newFolder())
+    val note = store.save(NotebookDocument(paginated = true, pages = listOf(NotePage(width = 200f, height = 200f, pdf = PdfBackground(asset, 0)))), mapOf(asset.sha256 to file))
+    NotebookMedia(ApplicationProvider.getApplicationContext(), store) { _, _ -> Reader(failing, encrypted, asked) }.pdfPages().use { block(it, note.info.id, asset) }
+  }
+
+  @Test fun thePicturesComeAlsoWhenTheWordsDoNot() {
+    val asked = AtomicInteger()
+    var charged = 0L
+    pages(failing = true, encrypted = false, asked) { pages, note, asset ->
+      for (index in 0..4) {
+        assertNull(pages.words(note, asset, index) { charged += it })
+        pages.render(note, asset, index, 100) { charged += it }.recycle()
+      }
+      assertEquals("read once, and paid once", asset.bytes, charged)
+    }
+    assertEquals("after two pages nobody asks any more", 2, asked.get())
+  }
+
+  @Test fun theWordsWhichCannotBeCopiedStayInThePicture() {
+    val asked = AtomicInteger()
+    pages(failing = false, encrypted = true, asked) { pages, note, asset -> assertNull(pages.words(note, asset, 0)) }
+    assertEquals(0, asked.get())
+    pages(failing = false, encrypted = false, asked) { pages, note, asset -> assertEquals("luce", pages.words(note, asset, 0)?.text) }
   }
 
   @Test fun aTurnedPageTakesItsWordsAlong() {
     val wide = NotePage(width = 1_000f, height = 1_000f, pdf = pdf).turnedClockwise()!!
     // At the top on the left of the PDF, a quarter clockwise: at the top on the right.
-    val photo = PageImage(asset = Asset("b".repeat(64), 100, "image/png"), left = 840f, top = 80f, width = 100f, height = 80f)
+    val photo = PageImage(asset = Asset("b".repeat(64), 100, "image/png"), left = 840f, top = 80f, width = 100f, height = 70f)
     assertEquals(listOf("luce"), wide.copy(images = listOf(photo)).printedRuns(words("La luce")).map { it.text })
   }
 
   @Test fun theyAreDrawnInTheirBox() {
     fun ink(page: NotePage, layout: FluidPageTextLayout): List<Pair<Int, Int>> {
       val bitmap = Bitmap.createBitmap(1_000, 1_000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
-      Canvas(bitmap).drawPrintedRuns(page, page.printedRuns(layout), Paint(Paint.ANTI_ALIAS_FLAG))
+      Canvas(bitmap).drawPrintedRuns(page.printedRuns(layout), Paint(Paint.ANTI_ALIAS_FLAG))
       return buildList { for (y in 0 until 1_000 step 2) for (x in 0 until 1_000 step 2) if (Color.red(bitmap.getPixel(x, y)) < 128) add(x to y) }.also { bitmap.recycle() }
     }
     val upright = ink(page, words("rifrazione"))

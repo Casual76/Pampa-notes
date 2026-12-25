@@ -129,6 +129,8 @@ class NotebookPrint internal constructor(
     output: OutputStream,
     pageBreaks: Map<String, List<Float>> = emptyMap(),
     oversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT,
+    /** For a document: what is printed in it can also be looked for. On paper there is nothing to look for. */
+    searchable: Boolean = false,
   ) = write(output, notes.sumOf { note -> note.pages.sumOf { if (note.printsWhole(it)) 1 else ceil(it.height / a4Capacity(it.width)).toInt() } }) { destination ->
     require(notes.size in 1..MAX_PRINT_PAGES && notes.sumOf { it.pages.size.toLong() } <= MAX_PRINT_PAGES)
     for (note in notes) {
@@ -165,7 +167,7 @@ class NotebookPrint internal constructor(
     media.pdfPages().use { backgrounds ->
       // Without a picture in it there is nothing to make smaller.
       if (groups.size == 1 && planned.all { sheet -> sheet.layers.none { it.background } }) {
-        writeGroup(planned, backgrounds, destination, onPage)
+        writeGroup(planned, backgrounds, destination, searchable, onPage)
         return@use
       }
       // What has been written goes to the disk, and does not stay in memory for the pages which come after.
@@ -174,7 +176,7 @@ class NotebookPrint internal constructor(
         currentCoroutineContext().ensureActive()
         val part = File.createTempFile("qn-print-part-", ".pdf", app.cacheDir)
         try {
-          part.outputStream().buffered().use { writeGroup(group, backgrounds, it, onPage) }
+          part.outputStream().buffered().use { writeGroup(group, backgrounds, it, searchable, onPage) }
           joined.add(part, group.sumOf { it.layers.size })
           // Where there is no more room, or nobody waits any more, the pages after this one are not written for nothing.
           destination.check()
@@ -242,7 +244,7 @@ class NotebookPrint internal constructor(
     }
   }
 
-  private suspend fun writeGroup(sheets: List<PrintPage>, backgrounds: PdfPages, destination: OutputStream, onPage: () -> Unit) {
+  private suspend fun writeGroup(sheets: List<PrintPage>, backgrounds: PdfPages, destination: OutputStream, searchable: Boolean, onPage: () -> Unit) {
     val budget = pdfBudget()
     for (sheet in sheets) budget.include(sheet.page, text = true)
     budget.allocate(sheets.flatMap { it.layers })
@@ -276,7 +278,7 @@ class NotebookPrint internal constructor(
                 canvas.translate(0f, -slice.top)
                 check(canvas.clipRect(0f, slice.top, page.width, slice.bottom))
               }
-              graphics.drawPdf(canvas, layer, searchable = true)
+              graphics.drawPdf(canvas, layer, searchable)
               text?.draw(canvas)
               layer.foreground?.let { graphics.drawTape(canvas, it) }
             } finally {
