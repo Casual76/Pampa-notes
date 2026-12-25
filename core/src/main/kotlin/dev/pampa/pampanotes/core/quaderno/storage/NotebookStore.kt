@@ -415,6 +415,9 @@ class NotebookStore internal constructor(
 
   fun list(): List<NoteInfo> = catalog().notes
 
+  /** What would stop a full copy, said before anything of the other copies is read: a voice which is not in its note yet, a note which cannot be read. */
+  fun checkBackup() { backupRevisions() }
+
   /** Includes trash. An incomplete inventory must never be published as a full generation. */
   internal fun backupRevisions(): Map<String, Long> = synchronized(monitor) {
     val inventory = catalog()
