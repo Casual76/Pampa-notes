@@ -72,6 +72,8 @@ class NotebookTextView(context: Context) : EditText(context) {
   internal var onOpenLink: ((String) -> Unit)? = null
   /** N6 · Invocato al tocco su una tabella nel testo per aprire il foglio di modifica. */
   internal var onEditTable: ((TextTable) -> Unit)? = null
+  internal var beyond: TextBeyond? = null
+  private val across get() = beyond?.takeIf { it.visible }
   private val clipboard = NotebookClipboard(this)
 
   private var editor = PageTextEditor()
@@ -588,7 +590,49 @@ class NotebookTextView(context: Context) : EditText(context) {
     return settled && onTextEdge?.invoke(edge) == true
   }
 
+  /** Where Shift and an arrow would leave the page: the end which moves is the last one which was put. */
+  private fun extends(keyCode: Int): Boolean {
+    val at = selectionEnd
+    val lines = layout ?: return false
+    if (!isEnabled || at !in 0..length() || !settled) return false
+    val edge = when (keyCode) {
+      KeyEvent.KEYCODE_DPAD_UP -> TextEdge.ABOVE.takeIf { lines.getLineForOffset(at) == 0 }
+      KeyEvent.KEYCODE_DPAD_DOWN -> TextEdge.BELOW.takeIf { lines.getLineForOffset(at) >= lines.getLineForOffset(shownEnd) }
+      KeyEvent.KEYCODE_DPAD_LEFT -> TextEdge.BEFORE.takeIf { at == 0 }
+      KeyEvent.KEYCODE_DPAD_RIGHT -> TextEdge.AFTER.takeIf { at >= shownEnd }
+      else -> null
+    } ?: return false
+    return beyond?.extend(edge) == true
+  }
+
+  /** The words of more pages go away before a key, or the keyboard, writes something in their place. */
+  internal fun eraseBeyond(): Boolean {
+    val words = across ?: return false
+    if (words.hasPhoto) cutIncludesPhoto() else if (!words.erase()) clipboardError()
+    return true
+  }
+
+  private fun acrossPages(keyCode: Int, event: KeyEvent): Boolean {
+    if (event.isShiftPressed && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && extends(keyCode)) return true
+    val words = across ?: return false
+    if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
+    when (keyCode) {
+      KeyEvent.KEYCODE_ESCAPE -> words.clear()
+      KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL -> if (event.repeatCount == 0) eraseBeyond()
+      KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_LEFT -> { if (event.isShiftPressed) return false; words.collapse(toStart = true) }
+      KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT -> { if (event.isShiftPressed) return false; words.collapse(toStart = false) }
+      else -> {
+        if (keyCode == KeyEvent.KEYCODE_TAB || event.unicodeChar == 0) return false
+        eraseBeyond()
+        // The key goes on, and writes where they were. A photo between them has stopped it.
+        return across != null
+      }
+    }
+    return true
+  }
+
   private fun shortcut(keyCode: Int, event: KeyEvent): Boolean {
+    if (acrossPages(keyCode, event)) return true
     if (event.hasNoModifiers()) {
       if (keyCode == KeyEvent.KEYCODE_DEL && eraseBefore()) return true
       val edge = when (keyCode) {
@@ -633,6 +677,7 @@ class NotebookTextView(context: Context) : EditText(context) {
       return true
     }
     when (keyCode) {
+      KeyEvent.KEYCODE_A -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.selectAll)
       KeyEvent.KEYCODE_C -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.copy)
       KeyEvent.KEYCODE_X -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.cut)
       KeyEvent.KEYCODE_V -> if (event.repeatCount == 0) onTextContextMenuItem(android.R.id.paste)
@@ -649,6 +694,9 @@ class NotebookTextView(context: Context) : EditText(context) {
 
   override fun onTextContextMenuItem(id: Int): Boolean {
     if (!isEnabled) return false
+    // Once it is the page, and the second time all the text which goes through it.
+    if (id == android.R.id.selectAll && length() > 0 && minOf(selectionStart, selectionEnd) == 0 && maxOf(selectionStart, selectionEnd) >= shownEnd &&
+      beyond?.everything() == true) return true
     when {
       id == android.R.id.undo -> history(false)
       id == android.R.id.redo -> history(true)
@@ -665,11 +713,16 @@ class NotebookTextView(context: Context) : EditText(context) {
   }
 
   private fun history(redo: Boolean) {
+    beyond?.clear()
     finishEditing()
     if (redo) onRedo() else onUndo()
   }
 
   private fun command(action: PageTextEditor.() -> Unit) {
+    across?.let { words ->
+      if (!words.change(action)) clipboardError()
+      return
+    }
     if (batching) {
       afterBatch.addLast(action)
       return
@@ -748,6 +801,7 @@ class NotebookTextView(context: Context) : EditText(context) {
     val start = selectionStart
     val end = selectionEnd
     if (start !in 0..editor.page.value.length || end !in 0..editor.page.value.length) return
+    beyond?.selectionMoved(start, end)
     editor.select(start, end)
     if (editor.selectionStart != start || editor.selectionEnd != end) {
       updating = true

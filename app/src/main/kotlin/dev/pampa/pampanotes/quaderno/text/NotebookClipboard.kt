@@ -83,7 +83,11 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
 
     override fun setComposingRegion(start: Int, end: Int): Boolean = !outOfPlace() && super.setComposingRegion(start, end)
 
+    /** What the keyboard writes takes the place of the words chosen on more pages. False when they cannot go away. */
+    private fun inTheirPlace(): Boolean = this !in active || !view.eraseBeyond() || view.beyond?.visible != true
+
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+      if (!inTheirPlace()) return false
       // The correction ends here. The next letters are written where the caret is, as always.
       if (lost) { lost = false; return false }
       return super.commitText(text, newCursorPosition)
@@ -94,7 +98,7 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
       return super.finishComposingText()
     }
 
-    override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = !lost && super.setComposingText(text, newCursorPosition)
+    override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = !lost && inTheirPlace() && super.setComposingText(text, newCursorPosition)
 
     @androidx.annotation.RequiresApi(33)
     override fun setComposingRegion(start: Int, end: Int, textAttribute: android.view.inputmethod.TextAttribute?): Boolean =
@@ -111,14 +115,14 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     }
 
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean =
-      !lost && (this in active && erases(beforeLength, afterLength) || super.deleteSurroundingText(beforeLength, afterLength))
+      !lost && (this in active && view.eraseBeyond() || this in active && erases(beforeLength, afterLength) || super.deleteSurroundingText(beforeLength, afterLength))
 
     /** One letter, where the text of the page ends: the next one is on another page. */
     private fun erases(before: Int, after: Int) =
       if (before == 1 && after == 0) view.eraseBefore() else before == 0 && after == 1 && view.eraseAfter()
 
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
-      !lost && (this in active && erases(beforeLength, afterLength) ||
+      !lost && (this in active && view.eraseBeyond() || this in active && erases(beforeLength, afterLength) ||
         super.deleteSurroundingTextInCodePoints(beforeLength, afterLength))
 
     override fun commitContent(content: InputContentInfo, flags: Int, opts: Bundle?): Boolean {
@@ -137,9 +141,34 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     TABLE,
   }
 
+  /** The words of more pages, as one text. */
+  private fun copyBeyond(words: TextBeyond, cut: Boolean): Result {
+    val clip = words.words() ?: return Result.FAILED
+    if (cut && words.hasPhoto) return Result.PHOTO
+    val binding = pageInput
+    try {
+      val encoded = BodyClipboard.encode(clip)
+      if (cut && !BodyClipboard.canCut(clip, encoded)) return Result.FAILED
+      val sensitive = view.sensitiveClipboard || view.clipboardProtected?.invoke() == true
+      if (!allowed) return Result.FAILED
+      val receipt = NoteTextClipboard.copyConfirmed(view.context, view.clipboardNoteId, encoded, sensitive) ?: return Result.FAILED
+      lastCut = null
+      view.keptCut?.last = null
+      if (!cut) return Result.DONE
+      if (!allowed || pageInput != binding || !words.visible) return Result.FAILED
+      val whole = words.whole()
+      if (!words.erase()) return Result.FAILED
+      if (whole != null) view.keptCut?.keep(receipt, whole)
+    } catch (_: RuntimeException) {
+      return Result.FAILED
+    }
+    return Result.DONE
+  }
+
   fun copy(cut: Boolean): Result {
     if (!allowed) return Result.FAILED
     view.finishEditing()
+    view.beyond?.takeIf { it.visible }?.let { return copyBeyond(it, cut) }
     val start = minOf(view.selectionStart, view.selectionEnd)
     val end = maxOf(view.selectionStart, view.selectionEnd)
     val original = view.pageText
@@ -175,6 +204,7 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
   /** What was copied is read once: Android says it to who is looking each time. [ready] is asked when there are words to put. */
   fun paste(plain: Boolean = false, imageOnly: Boolean = false, ready: () -> Boolean = { true }): Result {
     if (!allowed) return Result.FAILED
+    if (view.eraseBeyond() && view.beyond?.visible == true) return Result.DONE
     val clip = try {
       manager?.primaryClip
     } catch (_: RuntimeException) {

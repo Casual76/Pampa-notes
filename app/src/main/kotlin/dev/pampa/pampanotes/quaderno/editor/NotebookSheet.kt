@@ -30,6 +30,8 @@ import dev.pampa.pampanotes.core.quaderno.ink.PageEraser
 import dev.pampa.pampanotes.core.quaderno.ink.SelectionEdits
 import dev.pampa.pampanotes.core.quaderno.input.*
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
+import dev.pampa.pampanotes.core.quaderno.text.TextStretch
 import dev.pampa.pampanotes.core.quaderno.text.continuesText
 import dev.pampa.pampanotes.quaderno.DroppedFiles
 import dev.pampa.pampanotes.quaderno.InkClipboard
@@ -463,13 +465,7 @@ internal open class NotebookSheet(
     flowText()
     val target = pages.indexOfFirst { it.id == id }
     if (target < 0) return true
-    if (target != activeIndex) {
-      if (strip.continuous) { if (!activatePage(target, layoutTextNow = true)) return false }
-      else {
-        onActivePage(target)
-        if (page.id != id) return false
-      }
-    }
+    if (!goToPage(target)) return false
     val lines = editor.layout
     val last = editor.shownEnd
     editor.setSelection(when {
@@ -480,6 +476,19 @@ internal open class NotebookSheet(
     })
     return true
   }
+
+  /** The page [target] is the one which is being written, with its lines already there to be counted. */
+  internal fun goToPage(target: Int): Boolean {
+    val id = pages.getOrNull(target)?.id ?: return false
+    if (target == activeIndex) return true
+    if (strip.continuous) return activatePage(target, layoutTextNow = true)
+    onActivePage(target)
+    return page.id == id
+  }
+
+  /** D79 · Words of the same text on more pages than this one. */
+  internal val across = AcrossPages(this)
+  internal var changeStretch: ((TextStretch, PageTextEditor.() -> Unit) -> TextStretch?)? = null
 
   private var seenPages: List<NotePage> = emptyList()
   private var seenSteps = 0L
@@ -518,7 +527,7 @@ internal open class NotebookSheet(
 
   internal fun keepWriting(change: () -> Unit) {
     keepsWriting = true
-    try { change() } finally { keepsWriting = false }
+    try { across.holding(change) } finally { keepsWriting = false }
   }
 
   var lastView: DoubleArray? = null
@@ -556,6 +565,13 @@ internal open class NotebookSheet(
 
   init {
     setWillNotDraw(false)
+    editor.beyond = across
+    editor.customSelectionActionModeCallback = object : android.view.ActionMode.Callback {
+      override fun onCreateActionMode(mode: android.view.ActionMode, menu: android.view.Menu): Boolean { across.offer(menu); return true }
+      override fun onPrepareActionMode(mode: android.view.ActionMode, menu: android.view.Menu): Boolean { across.offer(menu); return true }
+      override fun onActionItemClicked(mode: android.view.ActionMode, item: android.view.MenuItem) = across.chosen(item) { mode.finish() }
+      override fun onDestroyActionMode(mode: android.view.ActionMode) = Unit
+    }
     isSaveEnabled = false
     isFocusableInTouchMode = true
     if (Build.VERSION.SDK_INT >= 33) editor.isAutoHandwritingEnabled = false
@@ -976,6 +992,7 @@ internal open class NotebookSheet(
     val sameNote = pages.any { oldStrip.slotById(it.id) != null }
     val continuousScroll = !horizontalPaging
     val replaced = page.id != oldPage.id || page.width != oldPage.width || page.pdfTurns != oldPage.pdfTurns
+    if (replaced) across.pageChanged()
     val geometryChanged = !oldStrip.matchesGeometry(pages, paginated, continuousScroll, safeIndex)
     if (geometryChanged) touch.checkErasing(pages, paginated, continuousScroll, safeIndex)
     val nextStrip = if (geometryChanged) {
@@ -1129,6 +1146,7 @@ internal open class NotebookSheet(
     // Rebinding a saved selection can request a cursor reveal as if it were user input.
     // Once the page is bound, a new tap, key or change of selection can request it again.
     if (restoring) revealCursor = false
+    if (!across.moving) across.sync()
   }
 
   /** N2b (H5) · Ricostruisce la vista ancorata alla stessa pagina anche al passaggio 2→1 pagine. */
@@ -1159,6 +1177,7 @@ internal open class NotebookSheet(
    */
   internal fun activatePage(targetIndex: Int, notifySession: Boolean = true, layoutTextNow: Boolean = false): Boolean {
     if (targetIndex !in pages.indices || targetIndex == activeIndex) return false
+    across.pageChanged()
     cancelTextContact()
     touch.coordinatesChanging(leavingPage = true)
     val oldPage = page
@@ -1688,6 +1707,7 @@ internal open class NotebookSheet(
           pageMatrix(slot, slotMatrix)
           pageScreenRect(slot, slotRect)
           canvas.withClip(slotRect) {
+            if (across.visible) across.draw(canvas, i, slotMatrix, printed.staticLayout)
             canvas.withSave {
               canvas.concat(slotMatrix)
               printed.draw(canvas)

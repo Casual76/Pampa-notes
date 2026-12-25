@@ -87,5 +87,10 @@ internal fun NotebookDocument.textOf(stretch: TextStretch): StretchText? {
   return if (texts.canBeOne()) StretchText(parts, texts.joined(), texts.map { it.value.length }) else null
 }
 
+/** The same words as if they had been cut: [CutWords.after] is what they leave. */
+fun NotebookDocument.cutOf(stretch: TextStretch): CutWords? = textOf(stretch)?.let { text ->
+  CutWords(text.start, text.end, text.whole, PageTextEditor(text.whole).run { replace(text.start, text.end, ""); page })
+}
+
 /** The words of [stretch] as they are copied, with their look. A photo is not one of them. */
 fun NotebookDocument.wordsOf(stretch: TextStretch): PageText? = textOf(stretch)?.let { it.whole.clipboardSlice(it.start, it.end) }
