@@ -69,6 +69,7 @@ class NotebookPrint internal constructor(
     pageBreaks: Map<String, List<Float>> = emptyMap(),
     oversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT,
     separate: Boolean = false,
+    asTheyAre: Boolean = false,
   ): PdfDryRun {
     val oversized = mutableListOf<OversizedElement>()
     val continuous = mutableListOf<ContinuousSheetInfo>()
@@ -81,7 +82,7 @@ class NotebookPrint internal constructor(
       val budget = pdfBudget()
       val groupSheets = mutableListOf<PrintPage>()
       var groupPages = 0
-      for (note in group.map { it.withFlowingText(app) }) for (original in note.pages) {
+      for (note in if (asTheyAre) group else group.map { it.withFlowingText(app) }) for (original in note.pages) {
         currentCoroutineContext().ensureActive()
         if (original.pdf != null) hasPdf = true
         budget.accept(original)
@@ -131,6 +132,10 @@ class NotebookPrint internal constructor(
     oversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT,
     /** For a document: what is printed in it can also be looked for. On paper there is nothing to look for. */
     searchable: Boolean = false,
+    /** Every text is already on the pages it needs: some of its pages can have been left out, and it does not go looking for them. */
+    asTheyAre: Boolean = false,
+    /** On which sheet each page begins, from 1, and how many there are. */
+    placed: (Map<String, Int>, Int) -> Unit = { _, _ -> },
   ) = write(output, notes.sumOf { note -> note.pages.sumOf { if (note.printsWhole(it)) 1 else ceil(it.height / a4Capacity(it.width)).toInt() } }) { destination ->
     require(notes.size in 1..MAX_PRINT_PAGES && notes.sumOf { it.pages.size.toLong() } <= MAX_PRINT_PAGES)
     for (note in notes) {
@@ -138,7 +143,7 @@ class NotebookPrint internal constructor(
       note.validate()
     }
     // A text which is longer than its page would not be printed at all: it goes on the next ones, as in the note.
-    val laidOut = notes.map { it.withFlowingText(app) }
+    val laidOut = if (asTheyAre) notes else notes.map { it.withFlowingText(app) }
     val measure = pdfBudget()
     val planned = mutableListOf<PrintPage>()
     var count = 0
@@ -161,6 +166,8 @@ class NotebookPrint internal constructor(
       planned.add(PrintPage(note.info.id, page, whole, original.takeIf { text != null }, measure.plan(page, slices, text)))
     }
     val total = planned.sumOf { it.layers.size }
+    var sheet = 1
+    placed(planned.associate { page -> (page.page.id to sheet).also { sheet += page.layers.size } }, total)
     var done = 0
     val onPage = { progress.value = ++done to total }
     val groups = planned.byMemory(measure)

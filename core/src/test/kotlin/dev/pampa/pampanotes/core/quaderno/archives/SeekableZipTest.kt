@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.core.quaderno.archives
 
+import dev.pampa.pampanotes.core.quaderno.legacy.OldLibrary
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -84,5 +85,44 @@ class SeekableZipTest {
       assertEquals(100, zip.open(zip.entries.getValue("altra")).use { it.readBytes() }.size)
     }
     assertThrows(IOException::class.java) { reading(File(folder.root, "no").apply { writeText("not a zip") }) {} }
+  }
+
+  /** Sizes which go around the end of the numbers are not inside of the file. */
+  @Test fun aSizeWithoutAnEndIsRefused() {
+    val whole = zip { put("voce", ByteArray(100)) }.readBytes()
+    val directory = (0 until whole.size - 4).first { i -> whole[i] == 'P'.code.toByte() && whole[i + 1] == 'K'.code.toByte() && whole[i + 2].toInt() == 1 }
+    val end = whole.size - 22
+    fun le(size: Int) = java.nio.ByteBuffer.allocate(size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    for (offset in listOf(Long.MAX_VALUE, Long.MAX_VALUE - 60, -1L)) {
+      val record = le(56).putInt(0x06064b50).putLong(44).putShort(45).putShort(45).putInt(0).putInt(0).putLong(1).putLong(1).putLong((end - directory).toLong()).putLong(offset).array()
+      val locator = le(20).putInt(0x07064b50).putInt(0).putLong(end.toLong()).putInt(1).array()
+      val last = whole.copyOfRange(end, whole.size).also { java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(16, -1) }
+      val file = File(folder.root, "around.zip").apply { writeBytes(whole.copyOf(end) + record + locator + last) }
+      assertEquals("Damaged ZIP directory", assertThrows(IOException::class.java) { reading(file) {} }.message)
+    }
+  }
+
+  @Test fun aFileWhichIsCutWhileItIsReadIsLost() {
+    val file = zip { setLevel(Deflater.NO_COMPRESSION); put("voce", ByteArray(500_000)) }
+    RandomAccessFile(file, "rw").use { out ->
+      val zip = SeekableZip(out.channel)
+      out.setLength(1_000)
+      assertThrows(SeekableZip.Lost::class.java) { zip.open(zip.entries.getValue("voce")).use { it.readBytes() } }
+    }
+  }
+
+  @Test fun theOldBackupIsRecognizedFromItsBeginning() {
+    fun begins(vararg names: String, size: Int = 10) = OldLibrary.recognizes(zip { for (name in names) put(name, ByteArray(size)) }.inputStream())
+    assertTrue(begins("manifest.json", "database/pampa_notes.db"))
+    assertFalse(begins("database/pampa_notes.db", "manifest.json"))
+    assertFalse(OldLibrary.recognizes("no".byteInputStream()))
+    // A manifest of many megabytes of nothing is not read to its end.
+    var read = 0
+    val bomb = zip { put("manifest.json", ByteArray(400 shl 20)); put("database/pampa_notes.db", ByteArray(1)) }
+    val counting = object : java.io.FilterInputStream(bomb.inputStream()) {
+      override fun read(b: ByteArray, off: Int, len: Int) = super.read(b, off, len).also { if (it > 0) read += it }
+    }
+    assertFalse(OldLibrary.recognizes(counting))
+    assertTrue("$read", read <= 64 shl 10)
   }
 }

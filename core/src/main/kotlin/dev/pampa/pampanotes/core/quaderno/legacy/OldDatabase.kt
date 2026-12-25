@@ -27,7 +27,7 @@ internal class OldDatabase(file: File) : Closeable {
       createdAt = long("createdAt"), updatedAt = long("updatedAt"))
   }
 
-  fun body(noteId: String) = long("notes", "body", noteId).orEmpty()
+  fun body(noteId: String, check: () -> Unit) = long("notes", "body", noteId, check).orEmpty()
 
   fun tags() = rows("note_tags", "ORDER BY tag") { NoteTagEntity(text("noteId"), text("tag")) }
 
@@ -48,8 +48,8 @@ internal class OldDatabase(file: File) : Closeable {
       textOrNull("preset"), textOrNull("promptHash"), textOrNull("parentId"), int("wordCount"), one(text("status"), TranscriptStatus.OK), long("createdAt"))
   }
 
-  fun words(transcriptId: String) = long("transcripts", "text", transcriptId).orEmpty()
-  fun cloudSource(transcriptId: String) = if ("cloudSourceJson" in columns("transcripts")) long("transcripts", "cloudSourceJson", transcriptId) else null
+  fun words(transcriptId: String, check: () -> Unit) = long("transcripts", "text", transcriptId, check).orEmpty()
+  fun cloudSource(transcriptId: String, check: () -> Unit) = if ("cloudSourceJson" in columns("transcripts")) long("transcripts", "cloudSourceJson", transcriptId, check) else null
 
   fun segments(transcriptId: String) = rows("segments", "WHERE transcriptId = ? ORDER BY sessionStartMs, id", arrayOf(transcriptId)) {
     SegmentEntity(long("id"), transcriptId, text("partId"), int("indexInPart"), long("partStartMs"), long("partEndMs"), long("sessionStartMs"), long("sessionEndMs"),
@@ -79,10 +79,12 @@ internal class OldDatabase(file: File) : Closeable {
   }
 
   /** A text which can be longer than what a cursor takes at a time. */
-  private fun long(table: String, column: String, id: String): String? {
+  private fun long(table: String, column: String, id: String, check: () -> Unit): String? {
     val whole = StringBuilder()
     var from = 1
     while (true) {
+      check()
+      if (whole.length > MAX_TEXT) throw OldLibraryDamaged()
       val piece = db.rawQuery("SELECT substr(`$column`, $from, $PIECE) FROM `$table` WHERE id = ?", arrayOf(id)).use { if (it.moveToFirst()) it.getString(0) else null }
         ?: return if (from == 1) null else whole.toString()
       whole.append(piece)
@@ -102,7 +104,11 @@ internal class OldDatabase(file: File) : Closeable {
     fun floatOrNull(name: String): Float? = at(name)?.let(row::getFloat)
   }
 
-  private companion object { const val PIECE = 200_000 }
+  private companion object {
+    const val PIECE = 200_000
+    /** More than a note holds, whatever is written in it. */
+    const val MAX_TEXT = 16 shl 20
+  }
 }
 
 /** What was chosen is a backup, but not all of it can be read. */

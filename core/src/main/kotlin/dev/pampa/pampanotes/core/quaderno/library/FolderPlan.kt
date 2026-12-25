@@ -98,14 +98,30 @@ fun LibraryPreferences.planOldFolders(old: List<FolderEntity>, apart: String): O
   val byId = old.associateBy { it.id }
   fun place(id: String, folder: LibraryFolder): String {
     if (id in created || id in folders && classified(id) && !inTrash(id)) return id
-    return known.getOrPut(folder.parentId to key(folder.name)) { (if (id in folders) newId() else id).also { created[it] = folder } }
+    known[folder.parentId to key(folder.name)]?.let { return it }
+    // No more than a library holds: what is left stays in the one above.
+    if (folders.size + created.size >= MAX_FOLDERS) return folder.parentId
+    return (if (id in folders) newId() else id).also { created[it] = folder; known[folder.parentId to key(folder.name)] = it }
   }
-  fun placeOf(folder: FolderEntity, around: Set<String>): String = places.getOrPut(folder.id) {
-    val above = folder.parentId?.let(byId::get)?.takeIf { it.id !in around }
-    val parent = if (above != null) placeOf(above, around + folder.id) else if (!folder.isPersonal) root else place(oldId("folder", "personal"), LibraryFolder(called(apart), root, "music"))
-    place(oldId("folder", folder.id), LibraryFolder(called(folder.name).ifEmpty { "…" }, parent, folder.icon, color = folder.tone?.lowercase()?.takeIf { it in FolderColor.ALL }))
+  val depth = hashMapOf<String, Int>()
+  for (folder in old) {
+    // The ones above it which have no place yet, from the highest one: a tree which turns on itself, or never ends, is cut where it does.
+    val chain = ArrayDeque<FolderEntity>()
+    val around = hashSetOf<String>()
+    var cursor: FolderEntity? = folder
+    while (cursor != null && cursor.id !in places && chain.size < MAX_DEPTH && around.add(cursor.id)) {
+      chain.addFirst(cursor)
+      cursor = cursor.parentId?.let(byId::get)
+    }
+    for (one in chain) {
+      val above = one.parentId?.takeIf { it in places }
+      val parent = if (above != null) places.getValue(above) else if (!one.isPersonal) root else place(oldId("folder", "personal"), LibraryFolder(called(apart), root, "music"))
+      val deep = above?.let(depth::get) ?: 0
+      depth[one.id] = deep + 1
+      places[one.id] = if (deep >= MAX_DEPTH) parent.also { depth[one.id] = deep } else place(oldId("folder", one.id), LibraryFolder(called(one.name).ifEmpty { "…" }, parent,
+        one.icon?.takeIf { it.length <= 64 }, color = one.tone?.lowercase()?.takeIf { it in FolderColor.ALL }))
+    }
   }
-  for (folder in old) placeOf(folder, setOf(folder.id))
   return OldFolders(places, FolderPlan(old.map { places.getValue(it.id) }, created))
 }
 
@@ -113,3 +129,6 @@ private fun key(name: String) = Normalizer.normalize(name.trim().lowercase(Local
 /** As it will be called here. */
 private fun called(name: String) = name.filterNot(Char::isISOControl).trim().take(MAX_NAME).trimEnd { it.isHighSurrogate() }.trim()
 private const val MAX_NAME = 200
+/** As many as a copy of the library can hold. */
+private const val MAX_FOLDERS = 2_000
+private const val MAX_DEPTH = 64

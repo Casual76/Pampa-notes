@@ -1,5 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.library
 
+import dev.pampa.pampanotes.core.db.FolderEntity
+import dev.pampa.pampanotes.core.quaderno.backup.BackupLayout
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import org.junit.Assert.*
@@ -52,5 +54,17 @@ class FolderPlanTest {
     assertTrue("a second time it is the same one", entered.planFolders(root, listOf(listOf("x".repeat(500)), listOf("A\n")), ::id).created.isEmpty())
     assertEquals(root, long.destinations[1])
     assertEquals(listOf("a", "b"), long.label(long.destinations[2], library, root))
+  }
+
+  /** Lotto CU · A backup made on purpose does not stop the app, and what comes out of it can always be kept in a copy of the library. */
+  @Test fun aTreeWithoutAnEndIsCut() {
+    fun folder(id: String, parent: String?, icon: String? = null) = FolderEntity(id, id, parent, icon = icon, createdAt = 1, updatedAt = 1)
+    val chain = List(15_000) { folder("f$it", "f${it + 1}", icon = "x".repeat(200)) }
+    for (old in listOf(chain, chain.asReversed(), listOf(folder("a", "b"), folder("b", "c"), folder("c", "a")))) {
+      val plan = LibraryPreferences().planOldFolders(old, "Registrazioni")
+      val made = LibraryPreferences().withFolders(plan.plan, plan.plan.created.keys)
+      BackupLayout(made, emptySet()).validate()
+      assertTrue(old.all { made.classified(plan.place(it.id)) && made.pathTo(plan.place(it.id)).size <= 70 })
+    }
   }
 }

@@ -1794,10 +1794,11 @@ class NotebookStore internal constructor(
         if (info.conversion == null || info.id in catalog.unsupported || !DocumentKind.isSupported(info.kind)) continue
         try {
           ZipFile(source(info.id)).use { zip ->
-            val original = NotebookArchive.samsungSource(zip, info.id, checkCancelled) ?: return@use
-            if (original.sha256 in this || candidates != null && original.sha256 !in candidates) return@use
-            if (candidates != null) NotebookArchive.copyAsset(zip, original, null, checkCancelled)
-            add(original.sha256)
+            for (original in NotebookArchive.samsungSources(zip, info.id, checkCancelled)) {
+              if (original.sha256 in this || candidates != null && original.sha256 !in candidates) continue
+              if (candidates != null) NotebookArchive.copyAsset(zip, original, null, checkCancelled)
+              add(original.sha256)
+            }
           }
         } catch (_: IOException) {
           uncertain = true
