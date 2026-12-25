@@ -457,9 +457,9 @@ internal fun NotebookEditor(
   var tagsOpen by remember(info.id) { mutableStateOf(false) }
   var pageList by rememberSaveable { mutableStateOf(false) }
   var find by rememberSaveable { mutableStateOf(false) }
-  var readPdf by rememberSaveable { mutableStateOf(false) }
+  var readPdf by rememberSaveable(info.id) { mutableStateOf(false) }
   /** The page of a handout whose outline is being read, from whatever page one is on. */
-  var handout by rememberSaveable { mutableStateOf<String?>(null) }
+  var handout by rememberSaveable(info.id) { mutableStateOf<String?>(null) }
   var pdfDestination by remember { mutableStateOf<PdfJump?>(null) }
   var destination by remember { mutableStateOf<TextMatch?>(null) }
   var prefillFindQuery by remember(info.id) { mutableStateOf(editorDrafts?.prefillFindQuery.orEmpty()) }
@@ -1536,6 +1536,7 @@ internal fun NotebookEditor(
                         } else {
                           // The new space is below: it is shown, wherever one was.
                           if (session.insertVerticalSpace(state.index, page.height, MORE_PAPER)) canvas?.showBottom(session, reading)
+                          else onNotice(R.string.qlottoe_insert_space_unavailable)
                         }
                       }
                     }
@@ -1667,7 +1668,9 @@ internal fun NotebookEditor(
     onSend = onSendPages, onShare = onSharePages.takeUnless { info.locked }) {
     pageList = false
   }
-  val printedPage = handout?.let { id -> note.pages.firstOrNull { it.id == id && it.pdf != null } } ?: page.takeIf { it.pdf != null }
+  val printedPage = handout.let { id -> if (id == null) page else note.pages.firstOrNull { it.id == id } }?.takeIf { it.pdf != null }
+  // The page has gone away under its panel: nothing is open any more, and the keys are for the sheet again.
+  LaunchedEffect(readPdf, printedPage == null) { if (readPdf && printedPage == null) readPdf = false }
   if (printedPage != null) PdfPagePanel(note, printedPage, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf, sensitive = info.locked,
     outline = handout != null)
   MissingMediaSheet(
@@ -2214,7 +2217,7 @@ internal fun NotebookEditor(
       }
       if (onSharePage != null || onSharePageRegion != null) {
         // The name says what is sent: of a sheet which is too long for an image, only what is seen now.
-        val part = !note.paginated && page.isTallerThanAnImage && onSharePageRegion != null
+        val part = !note.paginated && (page.isTallerThanAnImage || canvas?.isTallerThanAnImage == true) && onSharePageRegion != null
         add(FluidAlertAction(stringResource(if (part) R.string.qlottocm_share_seen else R.string.qn6_share_page), onClick = {
           shareSheet = false
           val seen = if (part) canvas?.visibleArea() else null

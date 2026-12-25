@@ -99,6 +99,7 @@ internal fun OutlineSheet(
         }
         // The outline which came with a handout. From a page of exercises between two slides it is still the one to look at.
         if (handouts.isNotEmpty()) {
+          item { FluidSectionHeader(stringResource(R.string.qlottocm_handouts), modifier = Modifier.semantics { heading() }) }
           fluidGroupedItems(handouts, animateItems = false) { handout ->
             FluidListRow(
               title = stringResource(R.string.qlottocm_handout),

@@ -154,7 +154,10 @@ private fun PdfPageContent(
     key(tab) {
       LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false),
         verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.BodyGap)) {
-        if (outline && ready.outline.isEmpty()) item { Text(stringResource(R.string.qlottocm_no_outline)) }
+        if (outline && ready.outline.isEmpty() && tab == PdfTab.Text) item {
+          Text(if (ready.textFailed || ready.text.isBlank()) stringResource(R.string.qlottocm_no_outline)
+            else stringResource(R.string.qlottocm_no_outline) + " " + stringResource(R.string.qlottocm_no_outline_text))
+        }
         if (ready.partial && !ready.textFailed) item { Text(stringResource(R.string.qn_pdf_partial)) }
         if (tab == PdfTab.Text) {
           item {

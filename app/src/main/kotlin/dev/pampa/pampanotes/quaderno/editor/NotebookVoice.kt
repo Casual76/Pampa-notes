@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
+import dev.pampa.pampanotes.core.quaderno.timeline.ListeningVoice
 import dev.pampa.pampanotes.core.quaderno.timeline.listeningVoices
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformDraft
 import dev.antigravity.fluidengine.ui.fluid.*
@@ -1216,19 +1217,26 @@ private fun TranscriptVersionDiffView(currentText: String, candidateText: String
 
 @Composable
 private fun ListeningPoints(note: NotebookDocument, close: () -> Unit, play: (AudioAnchor) -> Unit) {
-  val voices = remember(note.pages, note.recordings) { note.listeningVoices() }
+  // A whole term has tens of thousands of strokes: they are read aside.
+  val found by produceState<List<ListeningVoice>?>(null, note.pages, note.recordings) { value = withContext(Dispatchers.Default) { note.listeningVoices() } }
+  val voices = found.orEmpty()
   FluidSheetScaffold(
     title = stringResource(R.string.qn_listen_links), scrollable = false,
     actions = { FluidButton(stringResource(R.string.qn_voice), close, fillWidth = true) },
   ) {
     LazyColumn(Modifier.fillMaxWidth()) {
+      if (found == null) item { Text(stringResource(R.string.qn_working)) }
       for (voice in voices) {
         val part = voice.part
         val recording = voice.recording
         // The same word at the same minute of two recordings is not the same moment.
         if (voices.size > 1) item {
-          val name = recording?.title?.ifBlank { null } ?: stringResource(R.string.qn_voice)
-          val named = if (voice.sameName > 0) stringResource(R.string.qlottocm_voice_number, name, voice.sameName) else name
+          val named = when {
+            recording == null -> stringResource(R.string.qlottocm_voice_gone)
+            recording.title.isBlank() -> stringResource(R.string.qn_record_name, voice.order)
+            voice.sameName > 0 -> stringResource(R.string.qlottocm_voice_number, recording.title, voice.sameName)
+            else -> recording.title
+          }
           FluidSectionHeader(if (recording != null && recording.parts.size > 1) stringResource(R.string.qlottocm_voice_part, named, voice.number) else named,
             modifier = Modifier.semantics { heading() })
         }

@@ -414,6 +414,16 @@ class HardeningAppAndVisualAuditTest {
       assertTrue("the mark goes on from the left edge", red(2) && red(700))
       assertFalse("and ends at 900", red(760))
     } finally { seen.recycle() }
+
+    // 4. Nothing was seen: the beginning, and not an empty image.
+    val none = ByteArrayOutputStream()
+    printer.writePageImage(tallContinuous, 0, none, android.graphics.RectF(500f, 9_000f, 400f, 8_000f))
+    requireNotNull(BitmapFactory.decodeByteArray(none.toByteArray(), 0, none.size())).run { assertTrue(width >= 800 && height > 1_500); recycle() }
+
+    // 5. The words are longer than the paper, which has not grown yet: still one part, and it can be read.
+    val words = ByteArrayOutputStream()
+    printer.writePageImage(NotebookDocument(pages = listOf(NotePage(height = 1_440f, text = PageText("riga\n".repeat(900))))), 0, words)
+    requireNotNull(BitmapFactory.decodeByteArray(words.toByteArray(), 0, words.size())).run { assertTrue("$width × $height", width >= 800); recycle() }
   }
 
   @Test fun blocker1AndHigh1LiveInkRendererHandlesShrinkingPredictionDuplicatePointsAndTwoPiOrientation() {

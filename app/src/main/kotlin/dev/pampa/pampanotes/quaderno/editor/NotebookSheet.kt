@@ -44,6 +44,7 @@ import dev.pampa.pampanotes.quaderno.ink.InkViewport
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.output.PrintText
+import dev.pampa.pampanotes.quaderno.output.isTallerThanAnImage
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.text.TextEdge
 import dev.pampa.pampanotes.quaderno.text.showsFrom
@@ -1378,8 +1379,11 @@ internal open class NotebookSheet(
   fun visibleArea(): RectF? = transform?.viewport?.let { view ->
     val from = screenToPage(ScreenPoint(view.leftPx, view.topPx))
     val to = screenToPage(ScreenPoint(view.leftPx + view.widthPx, view.topPx + view.heightPx))
-    RectF(from.x.toFloat(), from.y.toFloat(), to.x.toFloat(), to.y.toFloat()).takeIf { it.intersect(0f, 0f, page.width, page.height) }
+    RectF(from.x.toFloat(), from.y.toFloat(), to.x.toFloat(), to.y.toFloat()).takeIf { it.intersect(0f, 0f, page.width, shownHeight().toFloat()) }
   }
+
+  /** Also when it is long because of its words, before the paper has grown under them. */
+  val isTallerThanAnImage get() = page.copy(height = shownHeight().toFloat()).isTallerThanAnImage
 
   fun restore(point: SheetPoint, zoom: Double) {
     scroll.reset()

@@ -313,13 +313,13 @@ class NotebookPrint internal constructor(
     budget.include(page, text = text != null)
     val maxEdge = 2048f
     val area = RectF(0f, 0f, page.width, page.height)
-    if (!note.paginated && original.isTallerThanAnImage) {
+    if (!note.paginated && page.isTallerThanAnImage) {
       area.bottom = page.width * MAX_IMAGE_ASPECT
-      seen?.takeIf { listOf(it.left, it.top, it.right, it.bottom).all(Float::isFinite) && it.right > 0f && it.left < page.width && it.bottom > 0f && it.top < page.height }?.let {
+      seen?.takeIf { listOf(it.left, it.top, it.right, it.bottom).all(Float::isFinite) && it.right > 0f && it.left < page.width && it.bottom > 0f && it.top < page.height && it.left < it.right && it.top < it.bottom }?.let {
         area.left = it.left.coerceIn(0f, page.width - 1f)
         area.top = it.top.coerceIn(0f, page.height - 1f)
         area.right = it.right.coerceIn(area.left + 1f, page.width)
-        area.bottom = it.bottom.coerceIn(area.top + 1f, minOf(page.height, area.top + page.width * MAX_IMAGE_ASPECT))
+        area.bottom = it.bottom.coerceIn(area.top + 1f, minOf(page.height, area.top + page.width * MAX_SEEN_ASPECT))
       }
     }
     val scale = minOf(2f, maxEdge / maxOf(area.width(), area.height()))
@@ -408,6 +408,8 @@ class NotebookPrint internal constructor(
 
 /** How many times taller than wide an image can be, and its words still be read. */
 private const val MAX_IMAGE_ASPECT = 2.5f
+/** The tallest phone, with the sheet as small as it can be: what is seen is all there. */
+private const val MAX_SEEN_ASPECT = 3.5f
 
 /** An image does not hold all of it: a part is sent. */
 internal val NotePage.isTallerThanAnImage get() = height > width * MAX_IMAGE_ASPECT

@@ -6,7 +6,10 @@
   <string name="qlottocm_share_seen">Image of the part you see</string>
   <string name="qlottocm_handout">Outline of the handout</string>
   <string name="qlottocm_handout_pages">Pages %1$d–%2$d</string>
-  <string name="qlottocm_no_outline">This handout has no outline. Below is the text of its nearest page.</string>
+  <string name="qlottocm_handouts">Handouts</string>
+  <string name="qlottocm_no_outline">This handout has no outline.</string>
+  <string name="qlottocm_no_outline_text">Below is the text of its nearest page.</string>
+  <string name="qlottocm_voice_gone">Recording which is no longer in this note</string>
   <string name="qlottocm_voice_number">%1$s (%2$d)</string>
   <string name="qlottocm_voice_part">%1$s · part %2$d</string>
   <plurals name="qlottocm_by_hand">

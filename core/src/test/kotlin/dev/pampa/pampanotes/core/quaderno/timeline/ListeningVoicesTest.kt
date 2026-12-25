@@ -23,6 +23,9 @@ class ListeningVoicesTest {
     assertEquals(listOf(Triple("r1", 2, 1), Triple("r2", 1, 2), Triple(null, 0, 0)), voices.map { Triple(it.recording?.id, it.number, it.sameName) })
     assertEquals(listOf(0, 1, 2), voices.map { it.points.single().page })
     assertEquals("Persa", voices.last().points.single().text)
+    assertEquals(listOf(1, 2, 0), voices.map { it.order })
+    // Without a title they are told apart by their number, and not by a name which they do not have.
+    assertEquals(listOf(0, 0, 0), note.copy(recordings = note.recordings.map { it.copy(title = " ") }).listeningVoices().map { it.sameName })
   }
 
   @Test fun theStrokesOfAWordAreOnePoint() {
@@ -37,6 +40,16 @@ class ListeningVoicesTest {
     assertEquals(AudioAnchor("p", 10_000L, 18_000L), points.first().anchor)
     assertEquals("who never stops still has some", 3, points.count { it.anchor.startMs >= 100_000L })
     assertEquals(114, points.sumOf { it.strokes })
+  }
+
+  /** What was said there was cut away: all that was written meanwhile is heard from the first word which is left. */
+  @Test fun whatWasWrittenOverACutIsOnePoint() {
+    val strokes = listOf(1_000L, 30_000L, 90_000L, 121_000L, 300_000L).map { stroke("p", it) }
+    val note = NotebookDocument(paginated = true, pages = listOf(NotePage(strokes = strokes)),
+      recordings = listOf(Recording(id = "r", parts = listOf(part("p").copy(trimStartMs = 120_000L)))))
+    assertEquals(listOf(4, 1), note.listeningVoices().single().points.map { it.strokes })
+    val lost = note.copy(recordings = emptyList(), pages = note.pages + NotePage(strokes = listOf(stroke("altra", 2_000L))))
+    assertEquals(listOf(1_000L, 2_000L, 30_000L), lost.listeningVoices().single().points.take(3).map { it.anchor.startMs })
   }
 
   @Test fun theHandoutsOfANote() {
