@@ -277,18 +277,26 @@ internal class PrintedWords(
     while (at < text.length) {
       if (text[at].isApart()) { at++; continue }
       val from = at
-      while (at < text.length && !text[at].isApart()) {
+      var row = -1
+      var divided = false
+      var letter = false
+      while (at < text.length && !text[at].isApart() && !letter) {
+        // Two cells of a table can have nothing between them but the room which separates them.
+        if (line[at] >= 0) { if (row >= 0 && line[at] != row && !divided) break; row = line[at] }
         val half = PrintedText.secondHalf(text, at)
-        at = if (half >= 0) half else at + 1
+        divided = half >= 0 || divided && line[at] < 0
         // In Chinese and in Japanese there are no spaces, and every letter can be looked for.
-        if (alone(at - 1) || at < text.length && alone(at)) break
+        letter = alone(at)
+        at = if (half >= 0) half else at + Character.charCount(text.codePointAt(at))
+        while (at < text.length && (PrintedText.isAccent(text[at]) || text[at] in '\uFE00'..'\uFE0F')) at++
+        letter = letter || at < text.length && alone(at)
       }
-      pieces(from, at, line).takeIf { it.isNotEmpty() }?.let(found::add)
+      pieces(from, at, line, space = !letter || at >= text.length || text[at].isApart()).takeIf { it.isNotEmpty() }?.let(found::add)
     }
     return found
   }
 
-  private fun pieces(from: Int, to: Int, line: IntArray): List<Piece> {
+  private fun pieces(from: Int, to: Int, line: IntArray, space: Boolean): List<Piece> {
     val found = ArrayList<Piece>()
     val words = StringBuilder()
     val letters = ArrayList<Rect>()
@@ -296,12 +304,13 @@ internal class PrintedWords(
     var begins = 0f
     var ends = 0f
     var divided = false
-    fun close(space: Boolean) {
+    fun close(last: Boolean) {
       if (row >= 0 && letters.isNotEmpty() && words.isNotEmpty()) {
         val on = rows[row]
         val quarters = leans(on.reading)
         val flat = Rect(letters.minOf { it.left }, on.top, letters.maxOf { it.right }, on.bottom)
-        found += Piece(words.toString(), letters.map { it.turned(quarters) }, flat.turned(quarters), quarters, ends < begins, space)
+        found += Piece(words.toString(), letters.map { it.turned(quarters) }, flat.turned(quarters), quarters,
+          if (letters.size == 1) words[0].isFromRight() else ends < begins, space = last && space)
       }
       words.setLength(0)
       letters.clear()
@@ -317,7 +326,7 @@ internal class PrintedWords(
         // The hyphen of a divided word is seen at the end of its line, and not in the middle of one.
         val before = rows.getOrNull(row)
         if (divided && before != null && box.center.y !in before.top..before.bottom) words.append('-')
-        close(space = false)
+        close(last = false)
         row = line[i]
       }
       divided = false
@@ -329,10 +338,13 @@ internal class PrintedWords(
       // The two letters which some fonts print as one: whoever looks for them writes both.
       if (c in '\uFB00'..'\uFB06') words.append(Normalizer.normalize(c.toString(), Normalizer.Form.NFKC)) else words.append(c)
     }
-    close(space = to >= text.length || text[to].isApart())
+    close(last = true)
     return found
   }
 
+  private fun Char.isFromRight() = Character.getDirectionality(this).let {
+    it == Character.DIRECTIONALITY_RIGHT_TO_LEFT || it == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
+  }
   private fun Char.isApart() = isWhitespace() || Character.isSpaceChar(this) || isISOControl() && !PrintedText.isSign(this)
   private fun alone(at: Int) = when (Character.UnicodeScript.of(text.codePointAt(at))) {
     Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> true

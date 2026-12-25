@@ -12,69 +12,105 @@ import androidx.core.graphics.withSave
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.quaderno.editor.PrintedWords
-import dev.pampa.pampanotes.quaderno.ink.InkIndex
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import java.nio.ByteBuffer
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.sqrt
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** A word of a PDF, or its half on a line, and where it is seen on the page. [quarters]: which way it is read, clockwise. */
 internal class PrintedRun(val text: String, val box: Rect, val quarters: Int, val fromRight: Boolean, val space: Boolean)
 
 /**
  * The words which are printed on this page, where they are seen. Not the ones under a photo or a tape: in the picture they cannot be read,
- * and whoever hid them did not mean to send them. One letter which is hidden takes its whole word away, also on the next line.
+ * and whoever hid them did not mean to send them. One letter which is hidden takes its whole word away, also on the next line. A pen hides
+ * a word only when it has gone over most of it: a line under it, through it or around it is a note on it.
  */
-internal fun NotePage.printedRuns(words: PrintedWords): List<PrintedRun> {
-  val covers = covers()
+internal suspend fun NotePage.printedRuns(words: PrintedWords, ink: NotebookInkRenderer): List<PrintedRun> {
   val wide = width
   val tall = height
   fun Rect.onPage() = Rect(left * wide, top * tall, right * wide, bottom * tall)
-  return words.words().filter { word -> covers == null || word.none { piece -> piece.letters.any { covers.hides(it.onPage()) } } }
+  val all = words.words()
+  val hidden = hidden(all.map { word -> word.flatMap { piece -> piece.letters.map { it.onPage() } } }, ink)
+  return all.filterIndexed { at, _ -> !hidden[at] }
     .flatMap { word -> word.map { PrintedRun(it.text, it.area.onPage(), it.quarters, it.fromRight, it.space) } }
 }
 
-/** The page seen from above, with nothing on it but what hides the paper. */
-private class Covers(private val wide: Int, private val tall: Int, private val row: Int, private val scale: Float, private val opaque: ByteArray) {
-  /** A letter which is half hidden cannot be read any more. A line under it, or through it, leaves it there. */
-  fun hides(letter: Rect): Boolean {
+private class Letter(val word: Int, val box: Rect)
+
+/** Which of the [words], each with the places of its letters. A long sheet is looked at a piece at a time. */
+private suspend fun NotePage.hidden(words: List<List<Rect>>, ink: NotebookInkRenderer): BooleanArray {
+  val hidden = BooleanArray(words.size)
+  val tapes = images.isNotEmpty() || strokes.any { it.brush == Brush.TAPE }
+  // Under a highlighter the words are read.
+  val clear = strokes.mapNotNullTo(HashSet()) { stroke -> stroke.id.takeIf { stroke.brush == Brush.HIGHLIGHTER } }
+  val pens = strokes.any { it.brush != Brush.TAPE && it.brush != Brush.HIGHLIGHTER }
+  if (!tapes && !pens) return hidden
+  val inked = LongArray(words.size)
+  val area = LongArray(words.size)
+  val bands = words.flatMapIndexed { at, letters -> letters.map { Letter(at, it) } }.groupBy { (it.box.center.y / (width * BAND)).toInt() }
+  for (letters in bands.values) {
+    val top = letters.minOf { it.box.top }.coerceIn(0f, height)
+    val bottom = letters.maxOf { it.box.bottom }.coerceIn(top, height)
+    if (bottom - top < 1e-3f) continue
+    if (tapes) {
+      val over = cover(top, bottom) { canvas ->
+        val full = Paint().apply { color = Color.BLACK }
+        for (image in images) canvas.withRotation(image.rotation % 360f, image.left + image.width / 2, image.top + image.height / 2) {
+          drawRect(image.left, image.top, image.left + image.width, image.top + image.height, full)
+        }
+        ink.drawLayer(canvas, strokes, Matrix(), false, InkLayer.TAPE)
+      }
+      for (letter in letters) if (!hidden[letter.word]) over.look(letter.box, 160) { covered, size -> if (covered * 2 >= size) hidden[letter.word] = true }
+    }
+    if (pens) {
+      val over = cover(top, bottom) { ink.drawLayer(it, strokes, Matrix(), false, InkLayer.BEHIND_TEXT, skip = clear) }
+      // A pencil lets the words through, until it has gone over them twice.
+      for (letter in letters) if (!hidden[letter.word]) over.look(letter.box, 230) { covered, size -> inked[letter.word] += covered; area[letter.word] += size }
+    }
+  }
+  for (at in words.indices) if (area[at] > 0 && inked[at] * 5 >= area[at] * 3) hidden[at] = true
+  return hidden
+}
+
+/** A piece of the page seen from above, with nothing on it but what [look] looks for. */
+private class Cover(private val top: Float, private val wide: Int, private val tall: Int, private val row: Int, private val scale: Float, private val opaque: ByteArray) {
+  /** Says how much of [letter] is covered, and how much of it there is. */
+  inline fun look(letter: Rect, from: Int, say: (covered: Long, size: Long) -> Unit) {
     val left = floor(letter.left * scale).toInt().coerceIn(0, wide - 1)
-    val top = floor(letter.top * scale).toInt().coerceIn(0, tall - 1)
+    val first = floor((letter.top - top) * scale).toInt().coerceIn(0, tall - 1)
     val right = ceil(letter.right * scale).toInt().coerceIn(left + 1, wide)
-    val bottom = ceil(letter.bottom * scale).toInt().coerceIn(top + 1, tall)
-    var hidden = 0
-    for (y in top until bottom) for (x in left until right) if (opaque[y * row + x].toInt() and 255 >= OPAQUE) hidden++
-    return hidden * 2 >= (right - left) * (bottom - top)
+    val last = ceil((letter.bottom - top) * scale).toInt().coerceIn(first + 1, tall)
+    var covered = 0L
+    for (y in first until last) for (x in left until right) if (opaque[y * row + x].toInt() and 255 >= from) covered++
+    say(covered, (right - left).toLong() * (last - first))
   }
 }
 
-/** Drawn as they are on the page: a tape has its own shape, a photo can be turned, and a black pen can have gone over a name many times. */
-private fun NotePage.covers(): Covers? {
-  // Under a highlighter the words are read.
-  val over = strokes.filter { it.brush != Brush.HIGHLIGHTER }
-  if (images.isEmpty() && over.isEmpty()) return null
-  val scale = minOf(2f, sqrt(COVER_PIXELS / (width * height)))
-  val bitmap = createBitmap(ceil(width * scale).toInt().coerceAtLeast(1), ceil(height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ALPHA_8)
+/** Drawn as on the page: a tape has its own shape, a photo can be turned, and a black pen can have gone over a name many times. */
+private suspend fun NotePage.cover(top: Float, bottom: Float, draw: (Canvas) -> Unit): Cover {
+  currentCoroutineContext().ensureActive()
+  val scale = minOf(2f, sqrt(COVER_PIXELS / (width * (bottom - top))))
+  val bitmap = createBitmap(ceil(width * scale).toInt().coerceAtLeast(1), ceil((bottom - top) * scale).toInt().coerceAtLeast(1), Bitmap.Config.ALPHA_8)
   try {
     val canvas = Canvas(bitmap)
     canvas.scale(scale, scale)
-    val full = Paint().apply { color = Color.BLACK }
-    for (image in images) canvas.withRotation(image.rotation % 360f, image.left + image.width / 2, image.top + image.height / 2) {
-      drawRect(image.left, image.top, image.left + image.width, image.top + image.height, full)
-    }
-    if (over.isNotEmpty()) NotebookInkRenderer(InkIndex(), cachePaths = false).drawLayer(canvas, over, Matrix(), false, InkLayer.ALL)
+    canvas.translate(0f, -top)
+    draw(canvas)
     val opaque = ByteArray(bitmap.byteCount)
     bitmap.copyPixelsToBuffer(ByteBuffer.wrap(opaque))
-    return Covers(bitmap.width, bitmap.height, bitmap.rowBytes, scale, opaque)
+    return Cover(top, bitmap.width, bitmap.height, bitmap.rowBytes, scale, opaque)
   } finally {
     bitmap.recycle()
   }
 }
 
-private const val COVER_PIXELS = 4_000_000f
-private const val OPAQUE = 160
+/** How tall a piece is, over the width of the page: an A4 sheet is one. */
+private const val BAND = 1.5f
+private const val COVER_PIXELS = 2_000_000f
 
 /** The words go under the picture of their page: nobody sees them, but they can be looked for, copied and read aloud. */
 internal fun Canvas.drawPrintedRuns(runs: List<PrintedRun>, paint: Paint) {

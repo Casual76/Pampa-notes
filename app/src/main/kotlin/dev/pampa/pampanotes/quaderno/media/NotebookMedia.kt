@@ -259,10 +259,11 @@ class NotebookMedia internal constructor(
 
     /** A PDF which has been charged and is opened again, because its reader has stopped on the words. */
     private var paid: Pair<String, Asset>? = null
-    private var silent = 0
+    private val silent = HashMap<Pair<String, Asset>, Int>()
 
     override suspend fun words(noteId: String, asset: Asset, index: Int, onRead: (Long) -> Unit): FluidPageTextLayout? {
-      if (silent == MAX_SILENT) return null
+      val source = noteId to asset
+      if ((silent[source] ?: 0) >= MAX_SILENT) return null
       var asked = false
       return try {
         read(noteId, asset, index, onRead) { pdf ->
@@ -274,8 +275,8 @@ class NotebookMedia internal constructor(
       } catch (failure: Exception) {
         // The PDF itself cannot be read, and its picture could not either.
         if (!asked) throw failure
-        silent++
-        paid = noteId to asset
+        silent[source] = (silent[source] ?: 0) + 1
+        paid = source
         null
       }
     }

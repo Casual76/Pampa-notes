@@ -18,7 +18,8 @@ class LottoCQWordsDeviceTest : LongNoteDeviceBench() {
     val real = context.baseContext
     val file = File(context.cacheDir, "slide.pdf")
     PdfDocument().apply {
-      for (n in 1..3) {
+      // More than what is written at once: the pieces are joined, and each has its own letters.
+      for (n in 1..13) {
         val sheet = startPage(PdfDocument.PageInfo.Builder(842, 595, n).create())
         sheet.canvas.drawText("Rifrazione numero $n", 100f, 120f, Paint().apply { textSize = 28f; color = Color.BLACK })
         sheet.canvas.drawText("soluzione segreta", 100f, 300f, Paint().apply { textSize = 28f; color = Color.BLACK })
@@ -47,7 +48,7 @@ class LottoCQWordsDeviceTest : LongNoteDeviceBench() {
     assertFalse("under the tape: ${texts[2]}", texts[2].contains("segreta") || texts[2].contains("soluzione"))
     // On paper there is nothing to look for, and the words stay out of what goes to the printer.
     val paper = File(context.cacheDir, "stampa.pdf")
-    paper.outputStream().use { NotebookPrint(real, media).writePdf(listOf(note), it) }
+    paper.outputStream().use { NotebookPrint(real, media).writePdf(listOf(note.copy(pages = note.pages.take(1))), it) }
     val sheet = media.pdfNote(paper, "Stampa", NoteInfo.ROOT).let { store.save(it, mapOf(it.assets().single().sha256 to paper)) }
     NotebookPdfReader(sheet.info.id, media).let { plain ->
       try { assertNull("on paper", plain.words(sheet, sheet.pages[0].id)) } finally { plain.dispose() }

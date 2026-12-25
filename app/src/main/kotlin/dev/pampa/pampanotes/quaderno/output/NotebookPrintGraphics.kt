@@ -52,7 +52,7 @@ internal class PrintGraphics(
   private suspend fun printed(): List<PrintedRun> = printed ?: run {
     val pdf = page.pdf
     val words = if (pdf == null) null else backgrounds?.words(noteId, pdf.asset, pdf.index, budget::read)
-    if (pdf == null || words == null) emptyList() else page.printedRuns(PrintedWords(pdf, words, page.width / page.height, page.pdfTurns))
+    if (pdf == null || words == null) emptyList() else page.printedRuns(PrintedWords(pdf, words, page.width / page.height, page.pdfTurns), ink)
   }.also { printed = it }
 
   /** [searchable]: for a document, where what is printed can also be looked for. */

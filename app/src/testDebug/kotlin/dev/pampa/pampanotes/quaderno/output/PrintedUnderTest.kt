@@ -15,6 +15,8 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.editor.PrintedWords
+import dev.pampa.pampanotes.quaderno.ink.InkIndex
+import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.quaderno.media.PdfPages
@@ -52,7 +54,9 @@ class PrintedUnderTest {
     return FluidPageTextLayout(text, boxes)
   }
 
-  private fun NotePage.printedRuns(layout: FluidPageTextLayout) = printedRuns(PrintedWords(pdf!!, layout, width / height, pdfTurns))
+  private fun NotePage.printedRuns(layout: FluidPageTextLayout) = runBlocking {
+    printedRuns(PrintedWords(pdf!!, layout, width / height, pdfTurns), NotebookInkRenderer(InkIndex(), cachePaths = false))
+  }
 
   private fun line(width: Float, x0: Float, y0: Float, x1: Float, y1: Float, brush: Brush = Brush.TAPE) =
     PenStroke(brush = brush, color = Color.BLACK, width = width, points = InkPoints.Builder().apply { add(x0, y0, 0); add(x1, y1, 9) }.build())
@@ -85,6 +89,38 @@ class PrintedUnderTest {
     assertEquals(4, page.copy(strokes = notes).printedRuns(all).size)
     // A tape between two lines only grazes their letters.
     assertEquals(4, page.copy(strokes = listOf(line(70f, 90f, 170f, 320f, 170f))).printedRuns(all).size)
+  }
+
+  /** The body of a handout: letters of 8 units, a comma of 2, and the pen of every day. */
+  @Test fun aLineUnderSmallWordsLeavesThemThere() {
+    val text = "come, il lume"
+    val boxes = FloatArray(text.length * 4)
+    for ((i, c) in text.withIndex()) if (c != ' ') {
+      val left = .1f + i * .006f
+      if (c == ',') floatArrayOf(left, .106f, left + .002f, .110f).copyInto(boxes, i * 4)
+      else floatArrayOf(left, if (c == 'l') .095f else .1f, left + if (c in "il") .002f else .005f, .108f).copyInto(boxes, i * 4)
+    }
+    val layout = FluidPageTextLayout(text, boxes)
+    for (note in listOf(line(3.5f, 95f, 109f, 185f, 109f, Brush.MONOLINE), line(3.5f, 95f, 104f, 185f, 104f, Brush.FOUNTAIN), line(9f, 95f, 104f, 185f, 104f, Brush.PENCIL))) {
+      assertEquals("${note.brush}", listOf("come,", "il", "lume"), page.copy(strokes = listOf(note)).printedRuns(layout).map { it.text })
+    }
+    assertTrue("black all over", page.copy(strokes = listOf(line(14f, 95f, 102f, 185f, 102f, Brush.MONOLINE))).printedRuns(layout).isEmpty())
+  }
+
+  @Test fun atTheEndOfAVeryLongSheetAWordIsHiddenAllTheSame() {
+    val long = page.copy(height = 200_000f)
+    val layout = FluidPageTextLayout("a b", floatArrayOf(.1f, 100f / 200_000, .12f, 130f / 200_000, 0f, 0f, 0f, 0f, .1f, 199_900f / 200_000, .12f, 199_930f / 200_000))
+    assertEquals(listOf("a", "b"), long.printedRuns(layout).map { it.text })
+    assertEquals(listOf("a"), long.copy(strokes = listOf(line(60f, 90f, 199_915f, 200f, 199_915f))).printedRuns(layout).map { it.text })
+  }
+
+  @Test fun twoCellsWithNothingInBetweenAreTwoWords() {
+    val text = "CapitaleRoma"
+    val boxes = FloatArray(text.length * 4)
+    for (i in text.indices) { val left = if (i < 8) .1f + i * .015f else .6f + (i - 8) * .015f; floatArrayOf(left, .2f, left + .015f, .24f).copyInto(boxes, i * 4) }
+    val layout = FluidPageTextLayout(text, boxes)
+    assertEquals(listOf("Capitale" to true, "Roma" to true), page.printedRuns(layout).map { it.text to it.space })
+    assertEquals(listOf("Capitale"), page.copy(strokes = listOf(line(60f, 580f, 220f, 700f, 220f))).printedRuns(layout).map { it.text })
   }
 
   /** «rifra» at the end of a line and «zione» at the beginning of the next, as PDFium gives them: with no end of line in the middle. */
@@ -123,6 +159,9 @@ class PrintedUnderTest {
     val han = page.copy(strokes = listOf(line(20f, 108f, 90f, 108f, 150f))).printedRuns(words("\u5149\u7684\u6298\u5C04"))
     assertEquals("every letter by itself", listOf("\u7684", "\u6298", "\u5C04"), han.map { it.text })
     assertFalse(han.first().space)
+    // A letter of two units, one with its accent apart, and one which is read from the right.
+    for (whole in listOf("\uD840\uDC00", "\u304B\u3099")) assertEquals(listOf(whole), page.printedRuns(words(whole)).map { it.text })
+    assertTrue(page.printedRuns(words("\u0648")).single().fromRight)
     assertEquals(listOf("fisica"), page.printedRuns(words("\uFB01sica")).map { it.text })
   }
 
@@ -175,6 +214,13 @@ class PrintedUnderTest {
       assertEquals("read once, and paid once", asset.bytes, charged)
     }
     assertEquals("after two pages nobody asks any more", 2, asked.get())
+    pages(failing = true, encrypted = false, asked) { pages, note, asset ->
+      for (index in 0..3) pages.words(note, asset, index)
+      assertEquals(4, asked.get())
+      // Another PDF in the same export has done nothing wrong. This one is not in the note, and it is known only when it is opened.
+      val other = asset.copy(sha256 = "c".repeat(64))
+      assertTrue("it is asked for", runCatching { pages.words(note, other, 0) }.isFailure)
+    }
   }
 
   @Test fun theWordsWhichCannotBeCopiedStayInThePicture() {
