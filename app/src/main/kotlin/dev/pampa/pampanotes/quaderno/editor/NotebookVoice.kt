@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
@@ -67,6 +68,7 @@ import dev.pampa.pampanotes.quaderno.computer.said
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
+import dev.pampa.pampanotes.quaderno.playback.Rest
 import dev.pampa.pampanotes.quaderno.terminal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -210,6 +212,8 @@ internal fun PlaybackBar(
   onJumpBookmark: ((AudioAnchor) -> Unit)? = null,
   /** One row, for a window as low as a phone in landscape: the speed and the marks go in a menu. */
   compact: Boolean = false,
+  /** What is chosen once for a whole lesson. */
+  onOptions: (() -> Unit)? = null,
 ) {
   val part = status.partId ?: return
   var drag by remember(part) { mutableStateOf<Float?>(null) }
@@ -250,6 +254,14 @@ internal fun PlaybackBar(
     )
   }
   val low = compact && !status.failed
+  // That the voice will stop by itself is said by its button.
+  val restLeft = minutesLeft(status.rest)
+  val optionsLabel = stringResource(R.string.qlottocs_options) + when (status.rest) {
+    Rest.Never -> ""
+    Rest.AfterThisPart -> " · " + stringResource(R.string.qlottocs_rest_part)
+    is Rest.Later -> " · " + stringResource(R.string.qlottocs_rest_in, restLeft)
+  }
+  val optionsIcon = if (status.rest == Rest.Never) FluidIcons.Tune else FluidIcons.Bedtime
   val jumpTo = onJumpBookmark?.takeIf { partBookmarks.isNotEmpty() }
   Column(Modifier.fillMaxWidth().padding(horizontal = FluidScreenDefaults.HorizontalPadding)) {
     // Due contenitori, sopra e sotto il cursore: la maniglia di vetro del cursore non è un pezzo di nessuno dei due.
@@ -272,10 +284,12 @@ internal fun PlaybackBar(
           FluidBarAction(FluidIcons.SkipNext, stringResource(R.string.qlottoe_playback_forward_10s), {
             player.seek((time + 10_000).coerceAtMost(maxTime))
           }, id("forward10").testTag("qvoice:playback-forward10"), enabled = !status.loading)
-          Text(if (status.loading) stringResource(R.string.qn_working) else elapsedLabel(shownElapsed),
-            if (low && !status.loading) Modifier.padding(horizontal = FluidMetrics.GlassSpacing)
+          val skipped = if (status.skippedMs > 0L) stringResource(R.string.qlottocs_skipped, silenceLabel(status.skippedMs)) else null
+          // As short as the time it takes the place of, for the few seconds in which it is there.
+          Text(if (skipped != null) "+" + silenceLabel(status.skippedMs) else if (status.loading) stringResource(R.string.qn_working) else elapsedLabel(shownElapsed),
+            (if (low && !status.loading) Modifier.padding(horizontal = FluidMetrics.GlassSpacing)
             else if (low) Modifier.weight(1f).padding(horizontal = FluidMetrics.GlassSpacing)
-            else Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            else Modifier.weight(1f).horizontalScroll(rememberScrollState())).semantics { if (skipped != null) contentDescription = skipped },
             style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
           // While it loads there is no place to go to, and its words are longer than a time.
           if (low && !status.loading) slider(Modifier.weight(1f))
@@ -293,6 +307,7 @@ internal fun PlaybackBar(
                     add(FluidContextAction(words[0], icon = FluidIcons.ChevronLeft, enabled = prevBookmark != null) { prevBookmark?.let { jumpTo(it.audio) } })
                     add(FluidContextAction(words[1], icon = FluidIcons.ChevronRight, enabled = nextBookmark != null) { nextBookmark?.let { jumpTo(it.audio) } })
                   }
+                  if (onOptions != null) add(FluidContextAction(optionsLabel, icon = optionsIcon, onClick = onOptions))
                   addAll(speeds())
                 }
               })
@@ -310,6 +325,7 @@ internal fun PlaybackBar(
         })
         FluidBarAction(FluidIcons.Speed, stringResource(R.string.qn_listen_speed, speed), {},
           opensOn = FluidMenuOpensOn.Tap, actions = speeds)
+        if (onOptions != null) FluidBarAction(optionsIcon, optionsLabel, onOptions, Modifier.testTag("qvoice:playback-options"), enabled = !status.loading)
       }
       // La stella sta in mezzo e non si muove: al primo segno le due frecce nascono da lei, una per lato.
       if (!low) FluidGlassContainer(Modifier.fillMaxWidth()) {

@@ -18,6 +18,11 @@ internal class ListeningLead(context: Context) {
       preferences.edit { putInt(KEY, value.coerceIn(0, MAX_SECONDS)) }
     }
 
+  /** Whether the long silences of a lesson are passed over. */
+  var passSilences: Boolean
+    get() = try { preferences.getBoolean(PASS, false) } catch (_: ClassCastException) { false }
+    set(value) { preferences.edit { putBoolean(PASS, value) } }
+
   fun startMs(anchor: AudioAnchor): Long = startMs(anchor.startMs, seconds)
 
   companion object {
@@ -27,5 +32,6 @@ internal class ListeningLead(context: Context) {
     const val MAX_SECONDS = 10
     private const val DEFAULT_SECONDS = 2
     private const val KEY = "leadSeconds"
+    private const val PASS = "passSilences"
   }
 }

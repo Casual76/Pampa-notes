@@ -467,9 +467,11 @@ internal fun NotebookEditor(
   var destination by remember { mutableStateOf<TextMatch?>(null) }
   var prefillFindQuery by remember(info.id) { mutableStateOf(editorDrafts?.prefillFindQuery.orEmpty()) }
   var prefillFindPdf by remember(info.id) { mutableStateOf(editorDrafts?.prefillFindPdf) }
-  LaunchedEffect(info.id, prefillFindQuery, prefillFindPdf) {
+  var prefillFindHeard by remember(info.id) { mutableStateOf(editorDrafts?.prefillFindHeard == true) }
+  LaunchedEffect(info.id, prefillFindQuery, prefillFindPdf, prefillFindHeard) {
     editorDrafts?.prefillFindQuery = prefillFindQuery
     editorDrafts?.prefillFindPdf = prefillFindPdf
+    editorDrafts?.prefillFindHeard = prefillFindHeard
   }
   var searchBannerQuery by remember(info.id, page.id) { mutableStateOf<String?>(null) }
   var searchCell by remember(info.id, page.id) { mutableStateOf<SearchSource.Cell?>(null) }
@@ -632,6 +634,7 @@ internal fun NotebookEditor(
     editorDrafts?.run { lastAppliedInitialQuery = ""; lastAppliedInitialPdf = null }
     prefillFindQuery = term
     prefillFindPdf = true
+    prefillFindHeard = false
   }
 
   fun visitPdf(target: PdfJump) {
@@ -768,13 +771,15 @@ internal fun NotebookEditor(
     banner = { term, pdf, cell ->
       prefillFindQuery = term
       prefillFindPdf = pdf
+      prefillFindHeard = false
       searchBannerQuery = term
       searchCell = cell
       editorDrafts?.libraryVisit = visit?.takeIf { it.position != null }
     },
     showVoice = { target ->
       prefillFindQuery = visit?.query.orEmpty()
-      prefillFindPdf = false
+      prefillFindPdf = null
+      prefillFindHeard = true
       voiceEdits.searchMark = target
       voiceEdits.expandedTranscriptId = target.recordingId.takeIf { target.versionId != null }
       voices = true
@@ -1070,6 +1075,7 @@ internal fun NotebookEditor(
             searchBannerQuery = null
             prefillFindQuery = ""
             prefillFindPdf = null
+            prefillFindHeard = false
           },
         )
       }
@@ -1650,8 +1656,16 @@ internal fun NotebookEditor(
     readingOnly = readingOnly,
     initialQuery = prefillFindQuery,
     initialPdf = prefillFindPdf,
+    initialHeard = prefillFindHeard,
     onSearchAllNotes = onSearchAllNotes?.let { visit -> { term -> visit(term, readingOnly) } },
     drafts = editorDrafts,
+    listen = { moment ->
+      if (find) {
+        find = false
+        finish()
+        playLinked(moment)
+      }
+    },
   ) { hit ->
     if (!find) return@NotebookFindPanel
     find = false
@@ -2303,9 +2317,18 @@ private fun EditorPlaybackBarHost(
   compact: Boolean = false,
 ) {
   val playback by player.state.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  val habit = remember(context) { ListeningLead(context) }
+  var pass by remember(habit) { mutableStateOf(habit.passSilences) }
+  SideEffect { player.passSilences = pass }
+  var options by remember { mutableStateOf(false) }
+  // Closed with the voice: the next one does not open it again.
+  if (playback.partId == null) SideEffect { options = false }
   if (playback.partId != null) {
-    PlaybackBar(player, playback, follow, onToggleFollow, onAddBookmark, bookmarks, onJumpBookmark, compact)
+    PlaybackBar(player, playback, follow, onToggleFollow, onAddBookmark, bookmarks, onJumpBookmark, compact, onOptions = { options = true })
   }
+  ListeningOptions(options && playback.partId != null, playback,
+    passSilences = pass, onPassSilences = { pass = it; habit.passSilences = it }, onRest = player::restAfter, onDismiss = { options = false })
 }
 
 @Composable
