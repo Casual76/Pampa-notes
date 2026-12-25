@@ -65,6 +65,7 @@ import dev.pampa.pampanotes.quaderno.noteTextCopy
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.computer.said
+import dev.pampa.pampanotes.quaderno.playback.ListeningPlace
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
@@ -389,6 +390,7 @@ internal fun VoicePanel(
   onRecord: () -> Unit,
   play: (AudioAnchor) -> Unit,
   onTranscribe: (() -> Unit)?,
+  leftAt: (Recording) -> ListeningPlace? = { null },
   playLinked: (AudioAnchor) -> Unit = play,
   correction: VoiceEditing = remember(note.info.id) { VoiceEditing() },
   readingOnly: Boolean = false,
@@ -472,6 +474,16 @@ internal fun VoicePanel(
           }
           FluidListGroup {
             var rowCount = 0
+            val left = leftAt(recording)
+            if (left != null) {
+              rowCount++
+              FluidListRow(
+                title = stringResource(R.string.qlottocw_resume_from, elapsedLabel(left.heardMs)), subtitle = "",
+                leading = { Icon(FluidIcons.PlayArrow, null) },
+                onClick = { onDismiss(); play(AudioAnchor(left.partId, left.positionMs, left.positionMs)) },
+                modifier = Modifier.testTag("qvoice:resume"),
+              )
+            }
             recording.parts.forEachIndexed { index, part ->
               if (rowCount++ > 0) FluidListDivider()
               val duration = elapsedLabel(part.effectiveDurationMs)

@@ -80,6 +80,9 @@ import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOwner
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.quaderno.playback.ListeningPlace
+import dev.pampa.pampanotes.quaderno.playback.ListeningPlaces
+import dev.pampa.pampanotes.quaderno.editor.isOnlyAVoice
 import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryImport
 import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryResult
 import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryReview
@@ -288,6 +291,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
   val media = if (openPdf == null) NotebookMedia(application, store) else NotebookMedia(application, store, openPdf)
   val reading = ReadingPositions(application.getSharedPreferences("quaderno.reading", Application.MODE_PRIVATE))
+  /** Lotto CW · Where each voice was left. */
+  val listeningPlaces = ListeningPlaces(application.getSharedPreferences("quaderno.reading", Application.MODE_PRIVATE))
   val files = NotebookFiles(application, store, media)
   /** N6 + Lotto F · Condivisione verso altre app (PDF, PNG, audio pulito, trascrizione), vietata sulle note bloccate. */
   val share = NotebookShare(application, media, pdfWriter = printWriter, store = store)
@@ -913,6 +918,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
     }
     player.permit = ::mayListen
+    viewModelScope.launch {
+      player.state.collect { playback ->
+        // A cut which is being tried is not a lesson which is being heard.
+        if (playback.partId != null && player.previewing == null) session?.let { listeningPlaces.follow(it.state.value.document, playback) }
+      }
+    }
     // A note which has been closed, an import or a request which has just ended, another computer.
     viewModelScope.launch {
       snapshotFlow { Triple(session?.noteId, busy, computerLink.linked) }.collect { (_, waiting, _) -> if (!waiting) computerWork.look() }
@@ -1400,6 +1411,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     catalog = withContext(Dispatchers.IO) { store.catalog() }
     val (locked, open) = catalog.notes.partition { it.locked }
     reading.protect(locked.mapTo(hashSetOf()) { it.id }, open.mapTo(hashSetOf()) { it.id })
+    listeningPlaces.protect(locked.mapTo(hashSetOf()) { it.id }, open.mapTo(hashSetOf()) { it.id })
     // D54 · The pane still holds the copy read before the note was protected.
     referenceDoc?.info?.let { shown -> if (!shown.locked && locked.any { it.id == shown.id }) clearReference() }
     // And the saved state still holds the first line of the open one.
@@ -2200,7 +2212,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val card = now?.info ?: document.info.copy(locked = true)
       withContext(Dispatchers.Main.immediate) {
         catalog = catalog.copy(notes = catalog.notes.map { if (it.id == id) card else it })
-        if (card.locked) reading.protect(setOf(id), emptySet())
+        if (card.locked) {
+          reading.protect(setOf(id), emptySet())
+          listeningPlaces.protect(setOf(id), emptySet())
+        }
       }
       if (card.locked) {
         WaveformCache.forget(document.audioDigests())
@@ -2448,11 +2463,30 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     openWithinOperation(id, authenticator, restorePage, jump)
   }
 
+  /** The voice which was left in the middle, among the notes which can be shown. Not one of a long time ago. */
+  fun leftListening(since: Long): Pair<NoteInfo, ListeningPlace>? {
+    listeningPlaces.version
+    val notes = catalog.notes.associateBy { it.id }
+    return listeningPlaces.newest().firstNotNullOfOrNull { place ->
+      notes[place.noteId]?.takeIf { !it.locked && it.trashedAt == null && place.at >= since }?.let { it to place }
+    }
+  }
+
+  /** It opens the note, and the voice goes on from where it was. */
+  fun resumeListening(place: ListeningPlace, authenticator: NoteAuthenticator? = null) = fromLibrary(R.string.qn_open_failed) {
+    openWithinOperation(place.noteId, authenticator, quietly = true)
+    val note = session?.takeIf { it.noteId == place.noteId }?.state?.value?.document ?: return@fromLibrary
+    val left = note.recordings.firstOrNull { it.id == place.recordingId }?.let { listeningPlaces.of(note, it) }
+    if (left != null) player.play(note, left.partId, left.positionMs) else if (note.recordings.isNotEmpty()) voiceEdits.visible = true
+  }
+
+  /** [quietly]: what is opened together with the note is decided by who opens it. */
   private suspend fun openWithinOperation(
     id: String,
     authenticator: NoteAuthenticator? = null,
     restorePage: String? = null,
     jump: SearchJump? = null,
+    quietly: Boolean = false,
   ) {
     val inspection = withContext(Dispatchers.IO) { store.inspect(id) }
     val folders = context.notebookFolders()
@@ -2508,6 +2542,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     try {
       activate(opening, restorePage = restorePage)
       pendingSearchJump = jump
+      // A note which is only a voice: there is nothing to see on its page, and whoever opens it wants to hear it.
+      if (jump == null && restorePage == null && !quietly && doc.isOnlyAVoice()) voiceEdits.visible = true
     } catch (error: Throwable) {
       QuadernoMetrics.cancelOpen(id)
       if (preUnlocked) access = access.revoke(id)
@@ -3017,6 +3053,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun clearRecentsAndPositions() {
     device.clearRecent()
     reading.clear()
+    listeningPlaces.clear()
     say(R.string.qnav_settings_clear_recents_done)
   }
 

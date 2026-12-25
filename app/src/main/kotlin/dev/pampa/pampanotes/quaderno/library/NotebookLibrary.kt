@@ -1,5 +1,8 @@
 package dev.pampa.pampanotes.quaderno.library
 
+import androidx.compose.ui.platform.testTag
+import dev.pampa.pampanotes.quaderno.editor.elapsedLabel
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -117,9 +120,15 @@ internal fun NotebookLibrary(
  * registrazioni senza appunti, i tipi di documento, e le azioni sulle cartelle e sul cestino (N3). Di serie niente:
  * chi non le passa ha la biblioteca di prima, col cassetto.
  */
+internal class ResumeListening(val title: String, val heardMs: Long, val go: () -> Unit)
+
 internal class LibraryExtras(
   val opened: Map<String, Long> = emptyMap(),
   val recordings: Set<String> = emptySet(),
+  /** Lotto CW · The voice which was left in the middle: its note, the minute, and how to go on. */
+  val resume: ResumeListening? = null,
+  /** The library of the app which came before, for whoever begins here. */
+  val onOldLibrary: (() -> Unit)? = null,
   val types: List<DocumentType> = DocumentTypes.available(),
   val onSettings: (() -> Unit)? = null,
   val onDeleteFolder: ((String) -> Unit)? = null,
@@ -1023,6 +1032,15 @@ internal fun LibraryBrowser(
           }
         }
       } else {
+      val resume = extras.resume?.takeIf { !selecting && !filtered && (view == LibraryView.Recordings || view == LibraryView.All) }
+      if (resume != null) item("resume") {
+        FluidListGroup {
+          FluidListRow(
+            title = stringResource(R.string.qlottocw_resume), subtitle = "${resume.title} · ${elapsedLabel(resume.heardMs)}",
+            leading = { Icon(FluidIcons.PlayArrow, null) }, onClick = resume.go, modifier = Modifier.testTag("qlib:resume"),
+          )
+        }
+      }
       sections.forEach { (month, group) ->
         if (month != null) {
           item("month-$month") {
@@ -1150,12 +1168,18 @@ internal fun LibraryBrowser(
               title = stringResource(R.string.qlibrary_empty),
               detail = stringResource(R.string.qnav_all_empty_detail),
             )
-            else -> FluidEmptyState(
-              title = stringResource(R.string.qlibrary_empty),
-              detail = stringResource(R.string.qlibrary_empty_detail),
-              actionLabel = newLabel,
-              onAction = create,
-            )
+            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              FluidEmptyState(
+                title = stringResource(R.string.qlibrary_empty),
+                detail = stringResource(R.string.qlibrary_empty_detail),
+                actionLabel = newLabel,
+                onAction = create,
+              )
+              // Whoever has nothing here yet has perhaps years of lessons in the other one.
+              if (catalog.notes.isEmpty() && writes) extras.onOldLibrary?.let {
+                FluidButton(stringResource(R.string.qlottocu_open), it, Modifier.testTag("qlib:old-library"), style = FluidButtonStyle.Plain)
+              }
+            }
           }
         }
       }
