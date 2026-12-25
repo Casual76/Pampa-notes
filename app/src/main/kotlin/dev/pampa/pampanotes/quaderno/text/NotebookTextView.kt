@@ -627,10 +627,6 @@ class NotebookTextView(context: Context) : EditText(context) {
     return true
   }
 
-  /** The keyboard on the screen sees only this page. Where it is in the middle of its commands, and takes the caret to the end of the words chosen here, it is about to erase them. */
-  internal fun aboutToErase(start: Int, end: Int) =
-    across != null && batching && hasSelection() && start == end && end == maxOf(selectionStart, selectionEnd)
-
   /** The words which are chosen on this page, and with them the other ones. */
   internal fun choosesBeyond(start: Int, end: Int) = across != null && hasSelection() &&
     minOf(start, end) == minOf(selectionStart, selectionEnd) && maxOf(start, end) == maxOf(selectionStart, selectionEnd)

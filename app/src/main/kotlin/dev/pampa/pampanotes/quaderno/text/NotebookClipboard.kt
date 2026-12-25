@@ -81,40 +81,7 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
       return true
     }
 
-    /**
-     * Backspace over chosen words, for many keyboards, is: the caret at their end, and then as many letters away as they know of. With
-     * words on other pages too they are still all chosen until the letters go, or something else is done.
-     */
-    private var folded = false
-
-    private fun unfold() {
-      if (!folded) return
-      folded = false
-      if (this in active && view.beyond?.visible == true) super.setSelection(maxOf(view.selectionStart, view.selectionEnd), maxOf(view.selectionStart, view.selectionEnd))
-    }
-
-    override fun setSelection(start: Int, end: Int): Boolean {
-      if (outOfPlace()) return false
-      if (this in active && view.aboutToErase(start, end)) {
-        folded = true
-        return true
-      }
-      folded = false
-      return super.setSelection(start, end)
-    }
-
-    private var depth = 0
-
-    override fun beginBatchEdit(): Boolean {
-      depth++
-      return super.beginBatchEdit()
-    }
-
-    override fun endBatchEdit(): Boolean {
-      if (depth > 0) depth--
-      if (depth == 0) unfold()
-      return super.endBatchEdit()
-    }
+    override fun setSelection(start: Int, end: Int): Boolean = !outOfPlace() && super.setSelection(start, end)
 
     override fun setComposingRegion(start: Int, end: Int): Boolean = !outOfPlace() && super.setComposingRegion(start, end)
 
@@ -124,8 +91,6 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
      */
     private fun inTheirPlace(text: CharSequence?): Boolean {
       if (this !in active || text.isNullOrEmpty() && !view.hasSelection()) return true
-      // Where a photo stops everything, they are still chosen as they were.
-      folded = false
       return !view.eraseBeyond() || view.beyond?.visible != true
     }
 
@@ -162,7 +127,6 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
 
     private fun erasesBeyond(before: Int, after: Int): Boolean {
       if (this !in active || before <= 0 && after <= 0) return false
-      folded = false
       return view.eraseBeyond()
     }
 

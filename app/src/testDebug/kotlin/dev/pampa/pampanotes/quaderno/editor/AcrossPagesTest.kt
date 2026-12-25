@@ -272,7 +272,7 @@ class AcrossPagesTest {
       assertTrue(across.visible)
     }
     assertEquals(lines + "altro", whole)
-    // Backspace of a keyboard which knows how many letters are chosen here.
+    // Backspace of a keyboard which knows how many letters are chosen here: first the caret at their end, then so many away, all in one go.
     rule.runOnIdle {
       val keys = connection()
       keys.beginBatchEdit()
@@ -325,11 +325,6 @@ class AcrossPagesTest {
     rule.runOnIdle {
       val keys = connection()
       keys.beginBatchEdit()
-      keys.beginBatchEdit()
-      val end = sheet().editor.selectionEnd
-      keys.setSelection(end, end)
-      keys.endBatchEdit()
-      assertTrue("the outer commands go on", across.visible)
       keys.commitText("x", 1)
       keys.endBatchEdit()
     }
