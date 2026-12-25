@@ -165,9 +165,9 @@ class LottoXFramesDeviceTest : LongNoteDeviceBench() {
                 sheet.restore(SheetPoint(page.width * .5, top + visible * .5), zoom)
                 if (active != null) times.record(System.nanoTime() - start)
                 assertEquals(zoom, requireNotNull(sheet.transform).zoom, .001)
-                val band = requireNotNull(sheet.visibleVerticalBand())
-                assertEquals(top, band.first.toDouble(), .5)
-                assertEquals(visible, band.second.toDouble(), .5)
+                val seen = requireNotNull(sheet.visibleArea())
+                assertEquals(top, seen.top.toDouble(), .5)
+                assertEquals(visible, seen.height().toDouble(), .5)
               }
               suspend fun awaitPhotos() {
                 if (cache == null) return

@@ -32,6 +32,8 @@ data class NotebookTools(
   val rectangle: Boolean = false,
   val shapes: Boolean = true,
   val drawWithFinger: Boolean = false,
+  /** Two fingers move the sheet and do not change its size, which was chosen to write. */
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val keepZoom: Boolean = false,
   val writingGuide: Boolean = true,
   val guideStrength: Int = 58,
   val keepGuide: Boolean = false,

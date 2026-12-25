@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocm_more_paper">Add space at the end</string>
+  <string name="qlottocm_zoom_keep">Lock the zoom</string>
+  <string name="qlottocm_zoom_free">Unlock the zoom</string>
+  <string name="qlottocm_share_seen">Image of the part you see</string>
+  <string name="qlottocm_handout">Outline of the handout</string>
+  <string name="qlottocm_handout_pages">Pages %1$d–%2$d</string>
+  <string name="qlottocm_no_outline">This handout has no outline. Below is the text of its nearest page.</string>
+  <string name="qlottocm_voice_number">%1$s (%2$d)</string>
+  <string name="qlottocm_voice_part">%1$s · part %2$d</string>
+  <plurals name="qlottocm_by_hand">
+    <item quantity="one">Written by hand, %1$d stroke</item>
+    <item quantity="other">Written by hand, %1$d strokes</item>
+  </plurals>
+</resources>

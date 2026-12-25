@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import androidx.core.graphics.createBitmap
 import dev.pampa.pampanotes.core.quaderno.aria.SheetArea
@@ -25,6 +26,7 @@ import java.io.IOException
 import java.io.OutputStream
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -293,15 +295,13 @@ class NotebookPrint internal constructor(
   /**
    * N6 / M9 · Esporta una singola pagina come PNG in chiaro (carta bianca, sfondo PDF, foto, tratti, testo/tabelle e
    * nastri) pronta per la condivisione verso altre app, anche se l'editor è in vista scura.
-   * Su note continue molto lunghe limita la fascia verticale (max `2.5×` la larghezza, partendo da [viewportTop])
-   * evitando di generare strisce verticali illeggibili da ~70 px di larghezza.
+   * A sheet which is too tall to be read in one image gives only what is [seen] of it, as it is on the screen.
    */
   suspend fun writePageImage(
     note: NotebookDocument,
     pageIndex: Int,
     output: OutputStream,
-    viewportTop: Float = 0f,
-    viewportHeight: Float? = null,
+    seen: RectF? = null,
   ) = write(output) { destination ->
     require(pageIndex in note.pages.indices) { "Pagina non disponibile" }
     note.validate()
@@ -312,32 +312,29 @@ class NotebookPrint internal constructor(
     val budget = pdfBudget()
     budget.include(page, text = text != null)
     val maxEdge = 2048f
-    val maxContinuousHeight = page.width * MAX_CONTINUOUS_PNG_ASPECT
-    val sliceTop: Float
-    val sliceHeight: Float
-    if (!note.paginated && page.height > maxContinuousHeight) {
-      val safeTop = if (viewportTop.isFinite()) viewportTop else 0f
-      val safeHeight = viewportHeight?.takeIf { it.isFinite() && it > 0f }
-      val desiredH = safeHeight?.coerceIn(page.width * 0.5f, maxContinuousHeight) ?: maxContinuousHeight
-      sliceTop = safeTop.coerceIn(0f, (page.height - desiredH).coerceAtLeast(0f))
-      sliceHeight = minOf(desiredH, page.height - sliceTop).coerceAtLeast(1f)
-    } else {
-      sliceTop = 0f
-      sliceHeight = page.height
+    val area = RectF(0f, 0f, page.width, page.height)
+    if (!note.paginated && original.isTallerThanAnImage) {
+      area.bottom = page.width * MAX_IMAGE_ASPECT
+      seen?.takeIf { listOf(it.left, it.top, it.right, it.bottom).all(Float::isFinite) && it.right > 0f && it.left < page.width && it.bottom > 0f && it.top < page.height }?.let {
+        area.left = it.left.coerceIn(0f, page.width - 1f)
+        area.top = it.top.coerceIn(0f, page.height - 1f)
+        area.right = it.right.coerceIn(area.left + 1f, page.width)
+        area.bottom = it.bottom.coerceIn(area.top + 1f, minOf(page.height, area.top + page.width * MAX_IMAGE_ASPECT))
+      }
     }
-    val scale = minOf(2f, maxEdge / maxOf(page.width, sliceHeight))
-    val w = (page.width * scale).toInt().coerceIn(1, maxEdge.toInt())
-    val h = (sliceHeight * scale).toInt().coerceIn(1, maxEdge.toInt())
+    val scale = minOf(2f, maxEdge / maxOf(area.width(), area.height()))
+    val w = (area.width() * scale).toInt().coerceIn(1, maxEdge.toInt())
+    val h = (area.height() * scale).toInt().coerceIn(1, maxEdge.toInt())
     val bitmap = createBitmap(w, h, Bitmap.Config.ARGB_8888)
     try {
       bitmap.eraseColor(if (page.pdf == null) page.paperTint.lightArgb else Color.WHITE)
       val canvas = Canvas(bitmap)
-      canvas.scale(w / page.width, h / sliceHeight)
-      canvas.translate(0f, -sliceTop)
-      canvas.clipRect(0f, sliceTop, page.width, sliceTop + sliceHeight)
+      canvas.scale(w / area.width(), h / area.height())
+      canvas.translate(-area.left, -area.top)
+      canvas.clipRect(area)
       media.pdfPages().use { backgrounds ->
         val graphics = PrintGraphics(media, note.info.id, page, budget, backgrounds)
-        val slice = PrintSlice(sliceTop, sliceTop + sliceHeight, w, h)
+        val slice = PrintSlice(area.top, area.bottom, (page.width * w / area.width()).roundToInt().coerceAtLeast(1), h)
         val layers = budget.plan(page, listOf(slice), text)
         budget.allocate(layers)
         val layer = layers.single()
@@ -406,9 +403,14 @@ class NotebookPrint internal constructor(
     /** Of the PDF which is being written, how many sheets are ready and of how many. One is written at a time. */
     val written: StateFlow<Pair<Int, Int>?> = progress
     private val printLock = Mutex()
-    private const val MAX_CONTINUOUS_PNG_ASPECT = 2.5f
   }
 }
+
+/** How many times taller than wide an image can be, and its words still be read. */
+private const val MAX_IMAGE_ASPECT = 2.5f
+
+/** An image does not hold all of it: a part is sent. */
+internal val NotePage.isTallerThanAnImage get() = height > width * MAX_IMAGE_ASPECT
 
 private class PrintOutput(private val output: OutputStream, private val task: CoroutineContext) : OutputStream() {
   private var failure: Exception? = null

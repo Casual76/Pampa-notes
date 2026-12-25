@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.RectF
 import androidx.core.content.FileProvider
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
@@ -85,8 +86,7 @@ internal class NotebookShare(
     note: NotebookDocument,
     pageIndex: Int,
     title: String,
-    viewportTop: Float = 0f,
-    viewportHeight: Float? = null,
+    seen: RectF? = null,
   ): PreparedShare =
     withContext(Dispatchers.IO) {
       require(!note.info.locked && note.info.trashedAt == null)
@@ -96,7 +96,7 @@ internal class NotebookShare(
       val file = File(dir, "${safeStem(title)}-p${pageIndex + 1}-${shortId()}.png")
       try {
         file.outputStream().buffered().use { out ->
-          printer.writePageImage(note, pageIndex, out, viewportTop, viewportHeight)
+          printer.writePageImage(note, pageIndex, out, seen)
         }
         PreparedShare(file, "image/png", title)
       } catch (error: Throwable) {

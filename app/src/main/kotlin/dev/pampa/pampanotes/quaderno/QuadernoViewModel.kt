@@ -6,6 +6,7 @@ import android.content.ContentResolver
 import android.content.res.Configuration
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
 import androidx.compose.runtime.getValue
@@ -5426,7 +5427,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     publishShare(prepared)
   }
 
-  fun shareActivePage(viewportTop: Float = 0f, viewportHeight: Float? = null) = operation(R.string.qn6_share_failed) {
+  fun shareActivePage(seen: RectF? = null) = operation(R.string.qn6_share_failed) {
     val active = session ?: return@operation
     if (active.state.value.document.draft != null) {
       message = recordingBlock()
@@ -5441,7 +5442,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (note.info.locked) throw LockedNoteActionBlocked()
     requireShareableOnDisk(note.info.id)
     val title = note.info.title.ifBlank { context.getString(R.string.note_untitled) }
-    val prepared = share.preparePageImage(note, state.index, title, viewportTop, viewportHeight)
+    val prepared = share.preparePageImage(note, state.index, title, seen)
     if (session !== active || activeLocked || relocked) {
       withContext(NonCancellable + Dispatchers.IO) { prepared.delete() }
       throw LockedNoteActionBlocked()

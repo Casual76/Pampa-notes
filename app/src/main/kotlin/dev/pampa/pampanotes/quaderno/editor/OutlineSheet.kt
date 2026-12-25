@@ -24,6 +24,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffoldDefaults
 import dev.antigravity.fluidengine.ui.fluid.fluidGroupedItems
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Mic
+import dev.antigravity.fluidengine.ui.fluid.icons.PictureAsPdf
 import dev.antigravity.fluidengine.ui.fluid.icons.Star
 import dev.antigravity.fluidengine.ui.fluid.icons.Visibility
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -32,6 +33,7 @@ import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.text.DocumentOutline
 import dev.pampa.pampanotes.core.quaderno.text.OutlineItem
+import dev.pampa.pampanotes.core.quaderno.text.handouts
 
 /**
  * N6b + Lotto E · Navigatore unificato del documento: mostra titoli (H1/H2/H3), pagine contrassegnate da segnalibro,
@@ -43,6 +45,9 @@ internal fun OutlineSheet(
   note: NotebookDocument,
   onJump: (OutlineItem) -> Unit,
   onDismiss: () -> Unit,
+  /** The page which is open, to say which copy of a handout is the nearest. */
+  from: Int = 0,
+  onHandout: ((String) -> Unit)? = null,
   onJumpPage: ((Int) -> Unit)? = null,
   onJumpVoice: ((AudioAnchor) -> Unit)? = null,
 ) {
@@ -55,7 +60,8 @@ internal fun OutlineSheet(
     val showBookmarks = onJumpPage != null && nav.pageBookmarks.isNotEmpty()
     val showTapes = onJumpPage != null && nav.tapePages.isNotEmpty()
     val showVoice = onJumpVoice != null && nav.voiceBookmarks.isNotEmpty()
-    val empty = nav.headings.isEmpty() && !showBookmarks && !showTapes && !showVoice
+    val handouts = remember(note.pages, from, onHandout == null) { if (onHandout == null) emptyList() else note.handouts(from) }
+    val empty = nav.headings.isEmpty() && !showBookmarks && !showTapes && !showVoice && handouts.isEmpty()
     FluidSheetScaffold(
       title = title,
       message = if (empty) stringResource(R.string.qlottoe_nav_empty) else null,
@@ -87,6 +93,20 @@ internal fun OutlineSheet(
                 )
               }) else null,
               onClick = { onJump(item) },
+            )
+          }
+          item { Spacer(Modifier.height(gap)) }
+        }
+        // The outline which came with a handout. From a page of exercises between two slides it is still the one to look at.
+        if (handouts.isNotEmpty()) {
+          fluidGroupedItems(handouts, animateItems = false) { handout ->
+            FluidListRow(
+              title = stringResource(R.string.qlottocm_handout),
+              subtitle = if (handout.first == handout.last) stringResource(R.string.qlottoe_nav_page_label, handout.first + 1)
+                else stringResource(R.string.qlottocm_handout_pages, handout.first + 1, handout.last + 1),
+              leading = { Icon(FluidIcons.PictureAsPdf, contentDescription = null) },
+              modifier = Modifier.testTag("qnav:handout:${handout.first}"),
+              onClick = { onHandout?.invoke(handout.nearest) },
             )
           }
           item { Spacer(Modifier.height(gap)) }

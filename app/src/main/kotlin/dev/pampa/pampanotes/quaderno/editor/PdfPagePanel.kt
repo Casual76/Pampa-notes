@@ -96,6 +96,8 @@ internal fun PdfPagePanel(
   note: NotebookDocument, page: NotePage, reader: NotebookPdfReader,
   visible: Boolean, close: () -> Unit, visit: (PdfJump) -> Unit,
   sensitive: Boolean = false,
+  /** Its outline is what was asked for, and not its words. */
+  outline: Boolean = false,
 ) {
   val number = remember(note.pages, page.id) { note.pages.indexOfFirst { it.id == page.id } + 1 }
   val title = stringResource(R.string.qn_pdf_page_title, number)
@@ -127,7 +129,7 @@ internal fun PdfPagePanel(
         FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true)
       }
     } else {
-      PdfPageContent(title, ready, close, visit, placement, note.info.id, sensitive || note.info.locked)
+      PdfPageContent(title, ready, close, visit, placement, note.info.id, sensitive || note.info.locked, outline)
     }
   })
 }
@@ -135,7 +137,7 @@ internal fun PdfPagePanel(
 @Composable
 private fun PdfPageContent(
   title: String, ready: PdfTextPage, close: () -> Unit, visit: (PdfJump) -> Unit, modifier: Modifier,
-  noteId: String, sensitive: Boolean,
+  noteId: String, sensitive: Boolean, outline: Boolean,
 ) {
   val options = buildList {
     add(PdfTab.Text)
@@ -143,7 +145,7 @@ private fun PdfPageContent(
     if (ready.links.isNotEmpty()) add(PdfTab.Links)
   }
   val labels = options.map { stringResource(it.label) }
-  var selected by rememberSaveable(ready.page.id) { mutableStateOf(PdfTab.Text) }
+  var selected by rememberSaveable(ready.page.id, outline) { mutableStateOf(if (outline) PdfTab.Outline else PdfTab.Text) }
   val tab = selected.takeIf { it in options } ?: PdfTab.Text
   FluidSheetScaffold(title = title, modifier = modifier, scrollable = false) {
     if (options.size > 1) FluidSegmentedControl(options, tab, { selected = it }, modifier = Modifier.fillMaxWidth()) {
@@ -152,6 +154,7 @@ private fun PdfPageContent(
     key(tab) {
       LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false),
         verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.BodyGap)) {
+        if (outline && ready.outline.isEmpty()) item { Text(stringResource(R.string.qlottocm_no_outline)) }
         if (ready.partial && !ready.textFailed) item { Text(stringResource(R.string.qn_pdf_partial)) }
         if (tab == PdfTab.Text) {
           item {

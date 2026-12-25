@@ -846,7 +846,7 @@ private fun NotebookPages(
                     onTakePhoto = model::takePhoto,
                     onSharePdf = model::shareActivePdf,
                     onSharePage = { model.shareActivePage() },
-                    onSharePageRegion = { top, height -> model.shareActivePage(top, height) },
+                    onSharePageRegion = { seen -> model.shareActivePage(seen) },
                     onShareSelection = model::shareSelection,
                     onOpenLink = onOpenLink,
                     referenceOpen = model.referenceDoc != null,

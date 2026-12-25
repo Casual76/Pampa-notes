@@ -1374,14 +1374,11 @@ internal open class NotebookSheet(
     ) else point
   } ?: SheetPoint(page.width / 2.0, page.height / 2.0)
 
-  /** HIGH-5 / M9 · Fascia verticale attualmente visibile (`top`, `height`) per l'esportazione PNG di note continue. */
-  fun visibleVerticalBand(): Pair<Float, Float>? = transform?.let {
-    val top = screenToPage(ScreenPoint(it.viewport.leftPx, it.viewport.topPx)).y.toFloat()
-    val bottom = screenToPage(ScreenPoint(it.viewport.leftPx, it.viewport.topPx + it.viewport.heightPx)).y.toFloat()
-    if (!top.isFinite() || !bottom.isFinite() || bottom <= top) return null
-    val clampedTop = top.coerceIn(0f, page.height)
-    val clampedHeight = (bottom - clampedTop).coerceAtLeast(1f)
-    clampedTop to clampedHeight
+  /** What is seen of the page, in its own units. */
+  fun visibleArea(): RectF? = transform?.viewport?.let { view ->
+    val from = screenToPage(ScreenPoint(view.leftPx, view.topPx))
+    val to = screenToPage(ScreenPoint(view.leftPx + view.widthPx, view.topPx + view.heightPx))
+    RectF(from.x.toFloat(), from.y.toFloat(), to.x.toFloat(), to.y.toFloat()).takeIf { it.intersect(0f, 0f, page.width, page.height) }
   }
 
   fun restore(point: SheetPoint, zoom: Double) {
