@@ -255,10 +255,11 @@ internal fun PlaybackBar(
   }
   val low = compact && !status.failed
   // That the voice will stop by itself is said by its button.
-  val optionsLabel = stringResource(R.string.qlottocs_options) + when (val rest = status.rest) {
+  val restLeft = minutesLeft(status.rest)
+  val optionsLabel = stringResource(R.string.qlottocs_options) + when (status.rest) {
     Rest.Never -> ""
     Rest.AfterThisPart -> " · " + stringResource(R.string.qlottocs_rest_part)
-    is Rest.Later -> " · " + stringResource(R.string.qlottocs_rest_in, rest.minutesLeft())
+    is Rest.Later -> " · " + stringResource(R.string.qlottocs_rest_in, restLeft)
   }
   val optionsIcon = if (status.rest == Rest.Never) FluidIcons.Tune else FluidIcons.Bedtime
   val jumpTo = onJumpBookmark?.takeIf { partBookmarks.isNotEmpty() }

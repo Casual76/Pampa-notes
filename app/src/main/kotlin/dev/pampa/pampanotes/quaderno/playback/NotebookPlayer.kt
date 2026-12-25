@@ -60,6 +60,8 @@ internal data class Playback(
   val wanted: Boolean = false,
   /** Its long silences are known, and can be passed over. */
   val silences: Boolean = false,
+  /** Another part comes after this one by itself. */
+  val followed: Boolean = false,
   /** How long the last silence which was passed over is, until [positionMs] is a few seconds after it. */
   val skippedMs: Long = 0L,
   val rest: Rest = Rest.Never,
@@ -124,6 +126,7 @@ internal class NotebookPlayer internal constructor(
   ) {
     val part get() = parts[index]
     val available get() = !part.needsReview && part.asset.sha256 !in missing
+    val next: Source? get() = parts.getOrNull(index + 1)?.let { copy(index = index + 1) }?.takeIf { it.available }
   }
 
   private val status = MutableStateFlow(Playback())
@@ -140,10 +143,12 @@ internal class NotebookPlayer internal constructor(
   private var preferredSpeed = 1f
   /** Whether nobody has to listen to the long silences. */
   @Volatile var passSilences = false
-  /** One for each part of the recording which is heard, as its words were when it began. */
-  private var silences: Map<String, SilenceSkipper> = emptyMap()
+  /** Where nobody speaks in each part of the recording which is heard, as its words were when it began. */
+  private var silences: Map<String, List<SilenceSkipper.Gap>> = emptyMap()
   /** What [silences] was made of. A version never changes: another one takes its place. */
   private var silencesOf: Pair<List<RecordingPart>, List<String>>? = null
+  /** One for each part, since somebody asked to hear it: the silence which was chosen then is no longer chosen now. */
+  private var skippers: Map<String, SilenceSkipper> = emptyMap()
   /** The point which was chosen, until it is heard: before it there can be a few seconds of lead, or the end of a silence. */
   private var chosen = -1L
   private var resting: Job? = null
@@ -194,10 +199,14 @@ internal class NotebookPlayer internal constructor(
           if (trying === attempt) trying = null
           return@trySend
         }
-        val made = recording.parts to recording.versions.map { it.id }
-        if (silencesOf != made) {
-          silences = recording.parts.associate { it.id to SilenceSkipper(recording.silences(it)) }
-          silencesOf = made
+        // Whoever tries a cut listens to what is there.
+        if (attempt == null) {
+          val made = recording.parts to recording.versions.map { it.id }
+          if (silencesOf != made) {
+            silences = recording.silences()
+            silencesOf = made
+          }
+          skippers = silences.mapValues { SilenceSkipper(it.value) }
         }
         // Whoever goes to a point which is silent wants to hear it. The beginning is not chosen.
         chosen = if (positionMs > source.part.effectiveStartMs) positionMs else -1L
@@ -238,13 +247,17 @@ internal class NotebookPlayer internal constructor(
     }
   }
 
-  /** After [minutes], or at the end of this part when it is zero. Null: it goes on. */
+  /**
+   * After [minutes], or at the end of this part when it is zero. Null: it goes on. The minutes are for whoever falls asleep: they
+   * count also when another recording is chosen in the meantime.
+   */
   fun restAfter(minutes: Int?) = command {
     if (selected == null) return@command
     resting?.cancel()
     status.value = state.value.copy(rest = when (minutes) {
       null -> Rest.Never
-      in Int.MIN_VALUE..0 -> Rest.AfterThisPart
+      // After the last one it stops all the same.
+      0 -> if (state.value.followed) Rest.AfterThisPart else Rest.Never
       else -> Rest.Later(minutes, Rest.now() + minutes * 60_000L)
     })
     if (minutes != null && minutes > 0) resting = scope.launch {
@@ -308,6 +321,8 @@ internal class NotebookPlayer internal constructor(
     resting?.cancel()
     silences = emptyMap()
     silencesOf = null
+    skippers = emptyMap()
+    chosen = -1L
     status.value = Playback()
   }
 
@@ -335,7 +350,8 @@ internal class NotebookPlayer internal constructor(
       trimStartMs = minPos,
       trimEndMs = maxPos.coerceAtLeast(minPos),
       wanted = play,
-      silences = silences[part.id]?.gaps?.isNotEmpty() == true,
+      silences = !silences[part.id].isNullOrEmpty(),
+      followed = source.next != null,
       rest = state.value.rest,
     ).forCue(cue)
     val session = Session(source, play, cue, turn)
@@ -414,8 +430,7 @@ internal class NotebookPlayer internal constructor(
     private var ended = false
     /** «Riproduci» while the end is still being looked for: the last part is wanted from the beginning. */
     private var again = false
-    private val following get() = source.parts.getOrNull(source.index + 1)
-      ?.let { source.copy(index = source.index + 1) }?.takeIf { it.available }
+    private val following get() = source.next
 
     /** What is heard next keeps the turn: with a new one, headphones pulled out in between would find nobody. */
     fun handOver(): Turn? = turn.also { turn = null }
@@ -432,7 +447,7 @@ internal class NotebookPlayer internal constructor(
     fun giveWay() = guarded {
       if (canPlay) return@guarded
       if (state.value.playing) hush()
-      status.value = state.value.copy(waiting = true)
+      status.value = state.value.copy(waiting = true, skippedMs = 0L)
     }
 
     /** The decoder stops where it is. When that is the end, what comes next is the following part. */
@@ -587,7 +602,7 @@ internal class NotebookPlayer internal constructor(
       listen(play)
       playWhenReady = play
       if (!play) again = false
-      status.value = state.value.copy(waiting = play && !canPlay, wanted = play)
+      status.value = state.value.copy(waiting = play && !canPlay, wanted = play, skippedMs = if (play) state.value.skippedMs else 0L)
       // What comes after a part which is over is the following one, or nothing.
       if (ended && play) {
         if (canPlay) next()
@@ -598,6 +613,7 @@ internal class NotebookPlayer internal constructor(
         if (!canPlay) return@guarded
         val (startBound, endBound) = bounds()
         if (source.part.isTrimmed && endBound > startBound && state.value.positionMs >= endBound) {
+          chosen = -1L
           request(startBound, play = true)
           return@guarded
         }
@@ -627,18 +643,19 @@ internal class NotebookPlayer internal constructor(
 
     private fun heard(positionMs: Long) {
       status.value = at(positionMs).let { if (it.skippedMs > 0 && positionMs - landed > SAID_MS * it.speed) it.copy(skippedMs = 0L) else it }
-      val skipper = silences[source.part.id] ?: return
+      // Whoever tries a cut listens to what is there.
+      val skipper = skippers[source.part.id]?.takeIf { trying == null } ?: return
       if (chosen >= 0L) {
-        if (positionMs < chosen) return
+        // The end of the part can come before the point which was asked for.
+        if (positionMs < chosen && chosen < bounds().second) return
         skipper.onUserSeek(chosen)
         chosen = -1L
       }
       val jump = skipper.onTick(positionMs, playing = true) ?: return
-      // Whoever tries a cut listens to what is there.
-      if (!passSilences || trying != null || jump.skippedMs < WORTH_MS) return
+      if (!passSilences || jump.skippedMs < WORTH_MS) return
       landed = jump.toMs
       request(jump.toMs, play = true)
-      status.value = state.value.copy(skippedMs = jump.skippedMs)
+      if (!state.value.failed) status.value = state.value.copy(skippedMs = jump.skippedMs)
     }
 
     /** It can arrive after the pause of a call, or of a finger: the part is over all the same. */
@@ -701,7 +718,7 @@ internal class NotebookPlayer internal constructor(
       return state.value.copy(
         positionMs = positionMs.coerceIn(minPos, maxPos),
         durationMs = duration,
-        silences = silences[source.part.id]?.gaps?.isNotEmpty() == true,
+        silences = !silences[source.part.id].isNullOrEmpty(),
         trimStartMs = minPos,
         trimEndMs = if (duration > 0L) maxPos else duration,
       )

@@ -137,7 +137,7 @@ internal fun TranscriptText(
       destination
     } else section.coerceIn(sections.pages.indices)
     // Whoever looked for this word in the library wants to hear it, and not only to read it.
-    val moment by produceState<AudioAnchor?>(null, mark, version, note.draft != null) {
+    val moment by produceState<AudioAnchor?>(null, mark, version, recording.parts, note.draft != null) {
       value = if (mark == null || note.draft != null) null else withContext(Dispatchers.Default) { recording.heardAt(SpokenMoments(version), mark.start) }
     }
     val heard = moment?.let { at -> recording.parts.firstOrNull { it.id == at.partId } }

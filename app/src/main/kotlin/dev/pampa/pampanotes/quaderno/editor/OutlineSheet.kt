@@ -71,8 +71,8 @@ internal fun OutlineSheet(
     val showVoice = onJumpVoice != null && nav.voiceBookmarks.isNotEmpty()
     val handouts = remember(note.pages, from, onHandout == null) { if (onHandout == null) emptyList() else note.handouts(from) }
     // Long recordings only: where somebody speaks, and how it begins.
-    val spoken by produceState(emptyList<Pair<Recording, List<SpokenChapter>>>(), note.recordings) {
-      value = withContext(Dispatchers.Default) { note.recordings.map { it to it.chapters() }.filter { it.second.isNotEmpty() } }
+    val spoken by produceState(emptyList<Pair<Recording, List<SpokenChapter>>>(), note.recordings, onJumpVoice == null) {
+      if (onJumpVoice != null) value = withContext(Dispatchers.Default) { note.recordings.map { it to it.chapters() }.filter { it.second.isNotEmpty() } }
     }
     val empty = (spoken.isEmpty() || onJumpVoice == null) && nav.headings.isEmpty() && !showBookmarks && !showTapes && !showVoice && handouts.isEmpty()
     FluidSheetScaffold(
