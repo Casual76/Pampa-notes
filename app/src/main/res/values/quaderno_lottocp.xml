@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="qlottocp_backup_space">Questa copia ha bisogno di almeno %1$s liberi sul dispositivo. Fai spazio e riprova: non è cambiato niente.</string>
+  <string name="qlottocp_backup_full">Lo spazio sul dispositivo è finito a metà. Fai posto e riprova: quello che è già tornato resta, e non si raddoppia.</string>
 </resources>

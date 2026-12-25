@@ -127,8 +127,11 @@ class NotebookBackup(
 
   /** What has to be there to read the generation [id]: also what an older one had written and this one did not write again. */
   fun requiredObjects(id: UUID): BackupNeeds {
-    val items = read(id).notes.flatMap { it.entries.values }.distinctBy { it.id }
-    return BackupNeeds(items.groupBy({ UUID.fromString(it.generation) }, { UUID.fromString(it.id) }).mapValues { it.value.toSet() }, items.sumOf { it.size })
+    val notes = read(id).notes
+    val items = notes.flatMap { it.entries.values }.distinctBy { it.id }
+    val sizes = notes.map { note -> note.entries.values.sumOf { it.size } }
+    return BackupNeeds(items.groupBy({ UUID.fromString(it.generation) }, { UUID.fromString(it.id) }).mapValues { it.value.toSet() },
+      items.sumOf { it.size }, sizes.sum(), sizes.maxOrNull() ?: 0L)
   }
 
   private fun checkContent(manifest: BackupManifest, pending: BackupObjects? = null): Int {

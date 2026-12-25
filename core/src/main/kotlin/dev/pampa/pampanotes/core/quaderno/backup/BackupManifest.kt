@@ -87,8 +87,11 @@ data class BackupVersion(
 
 data class BackupCatalog(val versions: List<BackupVersion>, val unreadable: Int)
 
-/** [objects]: for each generation, the ones of its objects which are needed. [bytes]: how much they are, before being closed with the key. */
-class BackupNeeds(val objects: Map<UUID, Set<UUID>>, val bytes: Long)
+/**
+ * [objects]: for each generation, the ones of its objects which are needed, and [bytes] how much they are. [notes]: how much their notes are,
+ * where each has its own photos and voices again, and [largest] the biggest one.
+ */
+class BackupNeeds(val objects: Map<UUID, Set<UUID>>, val bytes: Long, val notes: Long, val largest: Long)
 
 @Serializable
 internal data class BackupItem(val id: String, val size: Long, val hash: String, val generation: String)
