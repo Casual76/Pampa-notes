@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -71,6 +72,9 @@ import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
 import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.core.quaderno.storage.toConflictSideStats
+import dev.pampa.pampanotes.core.quaderno.transcription.ComputerState
+import dev.pampa.pampanotes.core.quaderno.transcription.HeardWords
+import dev.pampa.pampanotes.core.quaderno.transcription.OpenNote
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOwner
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
@@ -120,6 +124,8 @@ import dev.pampa.pampanotes.quaderno.voiceexport.WaveformDraft
 import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
+import dev.pampa.pampanotes.quaderno.computer.ComputerLink
+import dev.pampa.pampanotes.quaderno.computer.ComputerWork
 import dev.pampa.pampanotes.quaderno.playback.NotebookListeningService
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.text.fitTextPhoto
@@ -136,11 +142,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** What is only a confirmation: during a lesson nobody stops writing to answer it. */
 private val IN_PASSING = setOf(
   R.string.qlottoe_page_bookmarked_notice, R.string.qlottoe_page_bookmark_removed_notice, R.string.qlottoc_bookmark_added,
   R.string.qlottoe_page_apply_paper_all_done, R.string.qlottoe_insert_space_done, R.string.qlottoe_saved_now, R.string.qn_pdf_copied,
+  R.string.qlottocr_arrived, R.string.qlottocr_arrived_beside,
   R.string.qn_ink_copy_done, R.string.qlock_locked_done, R.string.qlock_unlocked_done, R.string.qnav_settings_clear_recents_done,
 )
 
@@ -156,18 +165,22 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private val trashUpkeep: (suspend () -> Unit)? = null,
   /** Nelle prove interrompe la conferma anche dopo l'installazione del file. */
   private val saveNote: ((NotebookDocument, Map<String, File>, (Long) -> Unit) -> NotebookDocument)? = null,
+  computer: ComputerLink? = null,
 ) : AndroidViewModel(application) {
   /** D55 · Aperture e anteprime di questo dispositivo: «Tutte le note», le recenti, la pillola dei tipi, Q7 e SAF. */
   val device = DevicePreferences(application.getSharedPreferences("quaderno.device", Application.MODE_PRIVATE))
+  /** Lotto CR · The computer which turns the recordings into words, when there is one. */
+  val computerLink = computer ?: ComputerLink(application)
   /** Lotto F (Q7) · Registro durevole locale (fuori backup, 0 rete) sempre cablato; usa `scoped = false` in produzione. */
   private val activeTranscriptions: NotebookTranscriptions = transcriptions ?: NotebookTranscriptions(
     ledger = TranscriptionLedger(
       File(application.noBackupFilesDir, "quaderno-transcriptions"),
       TranscriptionOwner("local-device", "quaderno"),
     ),
-    preferences = { device.transcriptionPreferences(paired = false) },
+    // With a computer the choice is only whether every recording is asked for by itself.
+    preferences = { device.transcriptionPreferences(paired = computerLink.isLinked).let { if (it.paired) it.copy(pc = true) else it } },
     authorized = { info -> !info.locked && info.trashedAt == null },
-  )
+  ).also { it.automatic = { !computerLink.isLinked || device.transcriptionPreferences().pc } }
   private val libraryDirectory = File(application.filesDir, "quaderno")
   val store = libraryDirectory.let { location ->
     if (transcriptions == null) NotebookStore(location, activeTranscriptions, scoped = false)
@@ -217,6 +230,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         runCatching { WaveformCache.forget(doc.audioDigests()) }
       }
       if (doc.info.locked || doc.info.trashedAt != null) ThumbnailCache.forget(doc.info.id)
+      if (doc.recordings.any { it.currentVersion == null }) computerWork.look()
       // H1 / H3 / M5 · Mutazioni serializzate in ordine: nessuna revisione stantia può mai resuscitare una nota D54,
       // e i salvataggi ordinari accodano il flush su disco con debounce (rimozioni/D54 invece persistono subito).
       changeIndex {
@@ -352,8 +366,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** «Annulla» subito dopo un'eliminazione (N3): lo mostra la shell, l'azione la fa questo modello. */
   var undo by mutableStateOf<UndoOffer?>(null)
     private set
-  var session by mutableStateOf<NotebookSession?>(null)
-    private set
+  private var shownSession by mutableStateOf<NotebookSession?>(null)
+  var session: NotebookSession?
+    get() = shownSession
+    private set(value) {
+      openNow = value?.noteId
+      shownSession = value
+    }
+  /** [session] and [busy] for whoever writes the library from another thread. */
+  @Volatile private var openNow: String? = null
+  @Volatile private var busyNow = false
   var closing by mutableStateOf<NotebookSession?>(null)
     private set
   /** NUCLEO §1.7 · Seconda nota affiancata in sola lettura accanto all'editor attivo sul tablet. */
@@ -416,8 +438,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   /** BLOCKER #1 / D54 · Vero se un documento futuro bloccato va coperto dietro FluidLockedContent. */
   val unsupportedRelocked get() = unsupportedOpen?.info?.let { it.locked && it.id !in unlockedNoteIds } == true
-  var busy by mutableStateOf(false)
-    private set
+  private var shownBusy by mutableStateOf(false)
+  var busy: Boolean
+    get() = shownBusy
+    private set(value) {
+      busyNow = value
+      shownBusy = value
+    }
   /** Said in passing, about something which has been done and can be seen: it goes away by itself, and nobody has to answer. */
   class Passing(val text: String, val number: Long)
   var passing by mutableStateOf<Passing?>(null)
@@ -458,6 +485,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         // Legge gli stati Compose sul main thread per mantenere reattivo `canTranscribe` mentre i thread IO leggono lo snapshot atomico.
         device.transcribeLocalMode
         device.transcribeOnPc
+        computerLink.linked
       }
       return activeTranscriptions.route?.takeUnless { catalog.transcriptionUnavailable }
     }
@@ -466,6 +494,38 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   var transcriptionReview by mutableStateOf<TranscriptionReview?>(null)
     private set
+
+  /** The words of a note which is on the screen, or which is being opened, are put there by whoever has it. */
+  private val openNote = object : OpenNote {
+    override fun isOpen(noteId: String) = busyNow || openNow == noteId
+
+    override suspend fun receive(
+      noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion, wanted: () -> Boolean,
+    ): NotebookSession.Reception? {
+      // One which has just been closed may still be on its way to the disk.
+      ClosingNotebooks.await(libraryDirectory)
+      return withContext(Dispatchers.Main.immediate) {
+        val active = session
+        // Something is moving notes or recordings, or this one is covered: later.
+        fun free() = !busy && !activeLocked && !relocked && session === active
+        if (busy) NotebookSession.Reception.LATER
+        else if (active?.noteId != noteId) null
+        else active.receiveTranscript(recordingId, parts, version, allowed = ::free, wanted = wanted).let { if (active.flush()) it else NotebookSession.Reception.LATER }
+      }
+    }
+  }
+  val computerWork = ComputerWork(viewModelScope, application, store, activeTranscriptions, computerLink, openNote, ::wordsHaveCome)
+  var computerShown by mutableStateOf(false)
+    private set
+  fun showComputer(shown: Boolean) { computerShown = shown }
+
+  private fun wordsHaveCome(words: HeardWords) {
+    viewModelScope.launch {
+      transcriptionQueueVersion++
+      try { refresh() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { /* The next read of the library shows them. */ }
+      say(if (words.compare) R.string.qlottocr_arrived_beside else R.string.qlottocr_arrived)
+    }
+  }
   var savingIds by mutableStateOf<List<String>?>(null)
   var printPreview by mutableStateOf<PrintPreview?>(null)
     private set
@@ -841,6 +901,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
     }
     player.permit = ::mayListen
+    // A note which has been closed, an import or a request which has just ended, another computer.
+    viewModelScope.launch {
+      snapshotFlow { Triple(session?.noteId, busy, computerLink.linked) }.collect { (_, waiting, _) -> if (!waiting) computerWork.look() }
+    }
+    viewModelScope.launch {
+      computerWork.state.map { it::class to (it as? ComputerState.Working)?.hearing?.recordingId }.distinctUntilChanged().collect { transcriptionQueueVersion++ }
+    }
     viewModelScope.launch {
       NotebookCapture.state.collect { state ->
         val part = state.partId ?: return@collect
@@ -1327,6 +1394,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     scanRecordings()
     trackTrash()
     syncSearchIndexAsync()
+    computerWork.look()
   }
 
   /** H13 · Mantiene l'indice locale allineato al catalogo in background senza mai rileggere tutti gli ZIP a ogni tasto. */
@@ -2790,6 +2858,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun onAppResume() {
     foregroundGeneration.value = backgroundGeneration
+    computerWork.look()
   }
 
   private fun clearSensitiveOverlaysAndCaches() {
@@ -4703,6 +4772,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
         transcriptionReview = submitOrders(review, action)
         transcriptionQueueVersion++
+        computerWork.look()
       } catch (failure: Exception) {
         transcriptionReview = null
         throw failure

@@ -67,6 +67,42 @@ class VoiceEditingTest {
     assertEquals(version.id, delivered.currentVersion)
   }
 
+  /** Lotto CR. */
+  @Test fun wordsWhichArriveAreNotAStepToUndo() = runBlocking {
+    val heard = original.copy(id = newId())
+    val session = start(Recording(voice.id, parts = listOf(part)))
+    session.renameRecording(voice.id, "Ottica")
+    session.renameRecording(voice.id, "Ottica 2")
+    session.undo()
+    val gone = NotebookSession.Reception.GONE
+    val taken = NotebookSession.Reception.TAKEN
+    assertEquals("another recording by now", gone, session.receiveTranscript(voice.id, listOf(part.copy(trimStartMs = 100)), heard))
+    assertEquals(taken, session.receiveTranscript(voice.id, listOf(part), heard))
+    assertEquals("once", taken, session.receiveTranscript(voice.id, listOf(part), heard))
+    assertEquals(listOf(heard), saved(session).versions)
+    session.undo()
+    saved(session).let { assertEquals("", it.title); assertEquals(heard.id, it.currentVersion); assertFalse(it.manuallySelected) }
+    session.redo()
+    session.redo()
+    saved(session).let { assertEquals("Ottica 2", it.title); assertEquals(listOf(heard), it.versions) }
+    // Who had chosen another version keeps it.
+    val better = original.copy(id = newId(), text = "Luce viola")
+    assertEquals(NotebookSession.Reception.BESIDE, session.receiveTranscript(voice.id, listOf(part), better))
+    assertEquals(heard.id, saved(session).currentVersion)
+    // What a file cannot hold does not enter, not even in the steps to undo.
+    val huge = original.copy(id = newId(), text = "x".repeat(NotebookArchive.MAX_METADATA), anchors = emptyList(), voices = emptyList())
+    assertEquals(NotebookSession.Reception.TOO_LARGE, session.receiveTranscript(voice.id, listOf(part), huge))
+    // Protecting the note, or cancelling, has begun while the words were being looked at.
+    var free = true
+    val next = original.copy(id = newId())
+    assertEquals(NotebookSession.Reception.LATER, session.receiveTranscript(voice.id, listOf(part), next, allowed = { free }, wanted = { free = false; true }))
+    assertEquals(NotebookSession.Reception.GONE, session.receiveTranscript(voice.id, listOf(part), next, wanted = { false }))
+    session.renameRecording(voice.id, "Ancora scrivibile")
+    assertEquals(2, saved(session).versions.size)
+    assertTrue(session.changeLock(true) { true }.commandSaved)
+    assertEquals(NotebookSession.Reception.LATER, session.receiveTranscript(voice.id, listOf(part), original.copy(id = newId())))
+  }
+
   @Test fun aStaleCorrectionDoesNotReplaceNewWorkAfterARecordingWasDeletedOrChanged() = runBlocking {
     val newer = original.copy(id = newId(), text = "Luce viola")
     val session = start(voice.copy(versions = listOf(original, newer)))

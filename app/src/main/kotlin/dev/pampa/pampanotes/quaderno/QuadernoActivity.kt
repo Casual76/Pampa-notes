@@ -71,12 +71,15 @@ import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
 import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.transcription.LocalMode
 import dev.pampa.pampanotes.quaderno.diagnostics.ObserveEditorFrameMetrics
 import dev.pampa.pampanotes.quaderno.editor.BesideWords
 import dev.pampa.pampanotes.quaderno.editor.FullScreenBars
 import dev.pampa.pampanotes.quaderno.editor.LOW_WINDOW
 import dev.pampa.pampanotes.quaderno.editor.NoteThumbnail
 import dev.pampa.pampanotes.quaderno.aria.NotebookAriaPanel
+import dev.pampa.pampanotes.quaderno.computer.ComputerPanel
+import dev.pampa.pampanotes.quaderno.computer.computerStatus
 import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
 import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
 import dev.pampa.pampanotes.quaderno.editor.folderPaths
@@ -601,10 +604,13 @@ private fun NotebookPages(
         onOpenBackupFolder = model::requestBackupFolderPicker,
         wheelQuickAction = model.device.wheelQuickAction,
         onWheelQuickAction = model.device::chooseWheelQuickAction,
+        computerStatus = { computerStatus(model.computerLink.linked, model.computerWork.state.collectAsState().value) },
+        onComputer = if (model.computerLink.possible) ({ model.showComputer(true) }) else null,
         transcribeLocalMode = model.device.transcribeLocalMode,
-        onTranscribeLocalMode = model.device::chooseTranscribeLocalMode,
+        // Nothing on the device can transcribe yet. Whoever had asked for it can still take it back.
+        onTranscribeLocalMode = (model.device::chooseTranscribeLocalMode).takeUnless { model.computerLink.possible && model.device.transcribeLocalMode == LocalMode.OFF },
         transcribeOnPc = model.device.transcribeOnPc,
-        onTranscribeOnPc = model.device::chooseTranscribeOnPc,
+        onTranscribeOnPc = (model.device::chooseTranscribeOnPc).takeUnless { model.computerLink.possible },
         readPurgedCount = model::readPurgedCount,
         onCompactPurged = model::compactPurgedTombstones,
         onRebuildSearchIndex = model::rebuildSearchIndex,
@@ -866,6 +872,7 @@ private fun NotebookPages(
                     loadWaveform = model::loadRecordingWaveform,
                     loadQueueStatuses = model::recordingQueueStatuses,
                     queueVersion = model.transcriptionQueueVersion,
+                    computer = model.computerWork.state.takeIf { model.computerLink.linked != null },
                     windowFullScreen = wholeScreen[0],
                     onFullScreen = { model.showFullScreen(session, it) },
                   )
@@ -1013,6 +1020,15 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
     onListGenerations = model::loadBackupGenerations,
     onChangeFolder = model::changeBackupFolder,
     onForgetFolder = model::forgetBackupFolder,
+  )
+  ComputerPanel(
+    visible = model.computerShown,
+    link = model.computerLink,
+    doing = model.computerWork.state,
+    automatic = model.device.transcribeOnPc,
+    onAutomatic = model.device::chooseTranscribeOnPc,
+    onChanged = model.computerWork::look,
+    onDismiss = { model.showComputer(false) },
   )
   val details = model.visibleNoteDetails
   NoteDetailsSheet(

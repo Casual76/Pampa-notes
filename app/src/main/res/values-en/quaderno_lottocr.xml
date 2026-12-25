@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocr_title">Home computer</string>
+  <string name="qlottocr_what">Recordings become text on your computer, with Pampa Companion running. The audio only goes there.</string>
+  <string name="qlottocr_none">Not linked. You can listen to recordings, but they do not become text.</string>
+  <string name="qlottocr_ready">Linked</string>
+  <string name="qlottocr_refused">The computer answers, but does not accept the code</string>
+  <plurals name="qlottocr_away">
+    <item quantity="one">Not answering now. One recording is waiting.</item>
+    <item quantity="other">Not answering now. %1$d recordings are waiting.</item>
+  </plurals>
+  <string name="qlottocr_automatic">Transcribe after every recording</string>
+  <string name="qlottocr_automatic_detail">If the computer is off, as soon as it is back</string>
+  <string name="qlottocr_voices">Tell who is speaking</string>
+  <string name="qlottocr_voices_detail">Useful when there is more than one voice. It takes longer.</string>
+  <string name="qlottocr_again">Try again now</string>
+  <string name="qlottocr_unlink">Unlink</string>
+  <string name="qlottocr_link">Link</string>
+  <string name="qlottocr_address">Address, or the link copied from the computer</string>
+  <string name="qlottocr_code">Code, if the computer asks for one</string>
+  <string name="qlottocr_code_same">Code, if it has changed</string>
+  <string name="qlottocr_outside">Address away from home, if you have one</string>
+  <string name="qlottocr_silent">Nobody answers here. Check that the computer is on, with Pampa Companion open, and that you are on the same network.</string>
+  <string name="qlottocr_wrong_code">The computer answers, but wants another code.</string>
+  <string name="qlottocr_wrong_address">This is not an address. For example: 192.168.1.20:8765</string>
+  <string name="qlottocr_channel">Recordings becoming text</string>
+  <string name="qlottocr_working">The computer is listening to a recording</string>
+  <string name="qlottocr_sending">Sending · %1$d%%</string>
+  <string name="qlottocr_queued">Queued on the computer</string>
+  <string name="qlottocr_preparing">The computer is getting ready</string>
+  <string name="qlottocr_listening">On the computer · %1$d%%</string>
+  <string name="qlottocr_finishing">Almost ready</string>
+  <string name="qlottocr_waits">Waiting for the computer</string>
+  <string name="qlottocr_arrived">The recording has become text</string>
+  <string name="qlottocr_arrived_beside">Another transcript has arrived. The one you had chosen stays.</string>
+  <string name="qlottocr_voice">Voice %1$d</string>
+  <string name="qlottocr_no_room">There is no room to prepare the audio to send</string>
+  <string name="qlottocr_not_kept">This device cannot keep the code safe. Try again after restarting it.</string>
+  <string name="qlottocr_waits_code">The computer wants another code</string>
+  <string name="qlottocr_no_room_short">No room</string>
+</resources>
