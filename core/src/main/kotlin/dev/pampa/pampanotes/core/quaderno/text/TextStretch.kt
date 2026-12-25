@@ -94,3 +94,24 @@ fun NotebookDocument.cutOf(stretch: TextStretch): CutWords? = textOf(stretch)?.l
 
 /** The words of [stretch] as they are copied, with their look. A photo is not one of them. */
 fun NotebookDocument.wordsOf(stretch: TextStretch): PageText? = textOf(stretch)?.let { it.whole.clipboardSlice(it.start, it.end) }
+
+/**
+ * The words of page [index] as one looks for them: a word which is cut by the end of the page is whole, with its letters which are on
+ * the next one. «ING-INF/05» can go to a new line after its hyphen, and it is still one word.
+ */
+fun NotebookDocument.wordsOfPage(index: Int): String {
+  val value = pages[index].text.value
+  var at = index + 1
+  if (value.isEmpty() || value.last().isWhitespace() || pages.getOrNull(at)?.continuesText(pages[index]) != true) return value
+  return buildString {
+    append(value)
+    while (length < value.length + LONGEST_WORD && at < pages.size && pages[at].continuesText(pages[at - 1])) {
+      val rest = pages[at].text.value.takeWhile { !it.isWhitespace() }.take(value.length + LONGEST_WORD - length)
+      append(if (rest.lastOrNull()?.isHighSurrogate() == true) rest.dropLast(1) else rest)
+      if (rest.length < pages[at].text.value.length) break
+      at++
+    }
+  }
+}
+
+private const val LONGEST_WORD = 256

@@ -71,7 +71,7 @@ internal fun LibraryHitVisit(
           return@LaunchedEffect
         }
         when (source) {
-          is SearchSource.Body -> page.textMatchAt(initial.index, position.start, position.end)?.let {
+          is SearchSource.Body -> doc.textMatchAt(initial.index, position.start, position.end)?.let {
             canvas.readingMark.visit(it, tint, fromLibrary = true)
           }
           is SearchSource.Cell -> canvas.readingMark.visitCell(

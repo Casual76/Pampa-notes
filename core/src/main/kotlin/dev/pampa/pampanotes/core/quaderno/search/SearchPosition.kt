@@ -3,6 +3,7 @@ package dev.pampa.pampanotes.core.quaderno.search
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.model.TextTable
+import dev.pampa.pampanotes.core.quaderno.text.wordsOfPage
 
 /** Detail needed only by the derived index. A hit never retains the other cells. */
 sealed interface IndexedPart {
@@ -84,7 +85,7 @@ data class SearchPosition internal constructor(
     if (!current(note)) return false
     val text = when (source) {
       is SearchSource.Pdf -> pdfText?.takeIf { addressesPdf(note, source.pageId) }
-      is SearchSource.Body -> note.pages.firstOrNull { it.id == source.pageId }?.text?.value
+      is SearchSource.Body -> note.wordsOn(source.pageId)
       is SearchSource.Cell -> note.pages.firstOrNull { it.id == source.pageId }?.text?.tables
         ?.firstOrNull { it.id == source.tableId }?.rows?.getOrNull(source.row)?.getOrNull(source.column)
       is SearchSource.Voice -> {
@@ -127,6 +128,8 @@ data class SearchPosition internal constructor(
   }
 }
 
+private fun NotebookDocument.wordsOn(pageId: String) = pages.indexOfFirst { it.id == pageId }.takeIf { it >= 0 }?.let(::wordsOfPage)
+
 private fun String.stillMatches(start: Int, end: Int, term: String): Boolean {
   if (start !in 0 until end || end > length) return false
   val boundaries = SearchText.Graphemes(this)
@@ -159,7 +162,7 @@ internal data class SearchCondition(
         if (detail != currentPdfKey) return true
         layout
       }
-      SearchFieldKind.TEXT -> if (detail == null) page?.text?.value else {
+      SearchFieldKind.TEXT -> if (detail == null) pageId?.let(note::wordsOn) else {
         val table = page?.text?.tables?.firstOrNull { it.id == detail } ?: return false
         tables.getOrPut(detail) { table.indexedText().first }
       }

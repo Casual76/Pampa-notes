@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.search
 
 import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.text.wordsOfPage
 
 /**
  * N5 / NUCLEO §5.3 · Estrattore di ricerca per documenti `NotebookDocument` (`documentKind = "note"`).
@@ -67,7 +68,7 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
     val pendingPdfIds = mutableSetOf<String>()
     val sources = mutableListOf<IndexedPdfPage>()
     document.pages.forEachIndexed { index, page ->
-      addSegment(SearchFieldKind.TEXT, page.text.value, pageIndex = index, pageId = page.id)
+      addSegment(SearchFieldKind.TEXT, document.wordsOfPage(index), pageIndex = index, pageId = page.id)
       // N6 · Indicizza anche il testo delle tabelle semplici nel corpo della pagina.
       for (table in page.text.tables) {
         val (flat, source) = table.indexedText()

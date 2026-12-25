@@ -1391,7 +1391,7 @@ class NotebookSearchIndex private constructor(
     private const val PDF_MAGIC = 0x504E5054   // "PNPT"
     // Keep the paths: an earlier derived cache must be retired on the next load, even at the
     // same PN revision. The reverse transition also rebuilds from the original documents.
-    private const val SCHEMA_VERSION = 8
+    private const val SCHEMA_VERSION = 9
     // Joined words change the offsets in PDF text. The main index contains
     // page addresses, so other notes can remain searchable during the rebuild.
     private const val PDF_SCHEMA_VERSION = 5

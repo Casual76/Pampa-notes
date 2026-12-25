@@ -57,6 +57,19 @@ fun NotePage.textMatchAt(pageIndex: Int, start: Int, end: Int): TextMatch? {
   return TextMatch(id, pageIndex, start, end, text)
 }
 
+/** As [textMatchAt], also for a word which ends on the next page of the same text. */
+fun NotebookDocument.textMatchAt(pageIndex: Int, start: Int, end: Int): TextMatch? {
+  val page = pages.getOrNull(pageIndex) ?: return null
+  val length = page.text.value.length
+  if (end <= length) return page.textMatchAt(pageIndex, start, end)
+  if (start !in 0 until length) return null
+  var last = pageIndex
+  while (last < pages.lastIndex && pages[last + 1].continuesText(pages[last])) last++
+  val run = pages.subList(pageIndex, last + 1)
+  if (run.sumOf { it.text.value.length } < end) return null
+  return TextMatch(page.id, pageIndex, start, length, page.text, rests = run.rests(1, end - length, pageIndex))
+}
+
 class MatchSet(val matches: List<TextMatch>, val truncated: Boolean)
 
 /**

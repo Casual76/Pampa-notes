@@ -20,7 +20,7 @@ class PrintedSearchIndexTest {
     NotebookSearchIndex(cache).use { it.upsert(other) }
     NotebookSearchIndex(cache).use { it.upsert(note, mapOf(key to "Rig\r\na\r\n1\r\n7\r\n5")) }
     // Same on-disk structure, different page offsets under the previous reader.
-    for ((name, schema) in listOf("index-v2.bin" to 8, "pdf-text-v2.bin" to 4)) {
+    for ((name, schema) in listOf("index-v2.bin" to 9, "pdf-text-v2.bin" to 4)) {
       RandomAccessFile(cache.resolve(name), "rw").use { file ->
         file.seek(4)
         file.writeInt(schema)
