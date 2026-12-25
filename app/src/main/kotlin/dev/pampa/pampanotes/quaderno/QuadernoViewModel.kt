@@ -4945,7 +4945,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun selectExportFormat(format: NotebookFormat) {
     exportFormat = format
     val ids = savingIds ?: return
-    if (ids.size > 1 && !format.choosesSeparate) exportSeparate = format.separate(ids.size, true)
+    // For an assistant it is always one file: going back, the choice is the one of before.
+    if (ids.size > 1 && !format.choosesSeparate && format != NotebookFormat.ASSISTANT) exportSeparate = format.separate(ids.size, true)
     refreshExportPreflight(ids, format)
   }
 
@@ -5027,23 +5028,36 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   /** Lotto CV · Straight to the app of the assistant, without looking for a place on the device first. */
-  fun shareForAssistant() = forAssistant(R.string.qn6_share_failed) { ids ->
+  fun shareForAssistant() = forAssistant(R.string.qn6_share_failed) { ids, stillAllowed ->
     val title = catalog.notes.singleOrNull { it.id == ids.singleOrNull() }?.title.orEmpty().ifBlank { context.getString(R.string.qlottocv_title) }
-    publishShare(share.prepareAssistant(title) { files.assistant.write(ids, it) })
-  }
-
-  /** Only the words, for whoever cannot attach a file. */
-  fun copyForAssistant() = forAssistant(R.string.qn_export_failed) { ids ->
-    val text = withContext(Dispatchers.IO) { files.assistant.text(ids) }
-    // What goes from an app to another has a limit, and beyond it Android does not say anything.
-    if (text.length > MAX_COPIED) message = context.getString(R.string.qlottocv_copy_long)
-    else {
-      context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText(context.getString(R.string.qlottocv_title), text))
-      message = context.getString(R.string.qlottocv_copied)
+    val prepared = share.prepareAssistant(title) { files.assistant.write(ids, it) }
+    var published = false
+    try {
+      stillAllowed()
+      publishShare(prepared)
+      published = true
+    } finally {
+      if (!published) withContext(NonCancellable + Dispatchers.IO) { prepared.delete() }
     }
   }
 
-  private fun forAssistant(failure: Int, block: suspend (List<String>) -> Unit) {
+  /** Only the words, for whoever cannot attach a file. */
+  fun copyForAssistant() = forAssistant(R.string.qn_export_failed) { ids, stillAllowed ->
+    // What goes from an app to another has a limit, which is of all that is going at that moment.
+    val text = withContext(Dispatchers.IO) { files.assistant.text(ids, MAX_COPIED) }
+    stillAllowed()
+    val copied = text != null && try {
+      context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText(context.getString(R.string.qlottocv_title), text))
+      true
+    } catch (refused: RuntimeException) {
+      if (generateSequence<Throwable>(refused) { it.cause }.take(8).none { it is android.os.TransactionTooLargeException }) throw refused
+      false
+    }
+    message = context.getString(if (copied) R.string.qlottocv_copied else R.string.qlottocv_copy_long)
+  }
+
+  /** [block] has the notes, and what says that in the meantime none of them was changed, protected or thrown away. */
+  private fun forAssistant(failure: Int, block: suspend (List<String>, suspend () -> Unit) -> Unit) {
     val ids = savingIds ?: return
     if (busy) return
     dismissExport()
@@ -5052,14 +5066,19 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         message = recordingBlock()
         return@operation
       }
-      check(session?.flush() != false)
-      try {
+      val open = session
+      check(open?.flush() != false)
+      suspend fun revisions() = try {
         context.noteRevisions(store, ids, ::isExportAuthorized)
       } catch (denied: SecurityException) {
         if (denied is UnclassifiedFolder) throw denied
         throw LockedNoteActionBlocked()
       }
-      block(ids)
+      val selected = revisions()
+      block(ids) {
+        if (open != null && (session !== open || activeLocked || relocked)) throw LockedNoteActionBlocked()
+        if (revisions() != selected) throw StaleRevision()
+      }
     }
   }
 

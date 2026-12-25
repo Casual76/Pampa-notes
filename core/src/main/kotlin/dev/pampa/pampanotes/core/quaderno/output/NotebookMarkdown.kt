@@ -83,21 +83,27 @@ object NotebookMarkdown {
   }
 
   /** Only what is written on the pages, without the title and the recordings: for whoever has a place of its own for them. */
-  fun body(note: NotebookDocument, labels: Labels = Labels()): String {
-    require(!note.info.locked) { "Nota non esportabile in Markdown" }
-    return StringBuilder().also { writePages(it, note, labels) }.toString().trim()
+  fun body(note: NotebookDocument, labels: Labels = Labels(), sheets: Map<String, Int> = emptyMap()): String {
+    require(!note.info.locked && note.info.trashedAt == null) { "Nota non esportabile in Markdown" }
+    note.validate()
+    return StringBuilder().also { writePages(it, note, labels, sheets) }.toString().trim()
   }
 
-  private fun writePages(sb: StringBuilder, note: NotebookDocument, labels: Labels) {
-    // The pages which were born for the words are not here, and are in what is printed.
-    val seen = note.pages.withIndex().associate { it.value.id to it.index + 1 }
+  /** [sheets]: where each page is in the PDF which goes with it. */
+  private fun writePages(sb: StringBuilder, note: NotebookDocument, labels: Labels, sheets: Map<String, Int> = emptyMap()) {
+    // A photo which goes on with the words is seen on the page where it is, also when here the words are only one page.
+    val photos = if (sheets.isEmpty()) emptyMap() else note.pages.flatMap { page -> page.images.map { it.id to page.id } }.toMap()
     // Here there is no paper: a sentence which goes on in the next page is one sentence.
     note.pages.unflowed().forEachIndexed { pageIndex, page ->
       if (pageIndex > 0 && note.paginated) {
         ensureBlankLine(sb)
         sb.append("---\n\n")
       }
-      if (labels.sheet != null && note.paginated && page.hasSomethingToSee()) sb.append("> [").append(labels.sheet.invoke(seen.getValue(page.id))).append("]\n\n")
+      if (labels.sheet != null && note.paginated && page.hasSomethingToSee()) {
+        val own = page.id.takeIf { page.strokes.isNotEmpty() || page.pdf != null }
+        val numbers = (listOfNotNull(own) + page.images.mapNotNull { photos[it.id] }).mapNotNull(sheets::get).distinct().sorted()
+        if (numbers.isNotEmpty()) sb.append("> [").append(numbers.joinToString(" · ") { labels.sheet.invoke(it) }).append("]\n\n")
+      }
       writePage(sb, page, note.missingMedia, labels)
     }
   }

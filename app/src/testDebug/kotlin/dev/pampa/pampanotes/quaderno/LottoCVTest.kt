@@ -38,9 +38,13 @@ class LottoCVTest {
   private val directory = File(app.filesDir, "quaderno")
   private lateinit var model: QuadernoViewModel
   private val shared = mutableListOf<Intent>()
+  private var printed: (NotebookDocument) -> Unit = {}
 
   @Before fun library() {
     clean()
+    // Each test has its own folders, and the provider remembers the ones of the first.
+    val cache = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }
+    (cache.get(null) as MutableMap<*, *>).clear()
     runBlocking { app.libraryPreferences.updateData { LibraryPreferences(folders = mapOf("f" to LibraryFolder("Fisica"))) } }
     val store = NotebookStore(directory)
     store.save(NotebookDocument(NoteInfo("a", "Ottica", "f"), pages = listOf(NotePage(text = PageText("La luce va dritta.")))), emptyMap())
@@ -58,7 +62,7 @@ class LottoCVTest {
   private fun ready() { rule.waitUntil(60_000L) { ShadowLooper.idleMainLooper(); !model.busy && !model.exportPreflightLoading }; rule.waitForIdle() }
 
   private fun choose(vararg ids: String) {
-    rule.runOnUiThread { model = QuadernoViewModel(app, SavedStateHandle(), printWriter = { note, file -> file.writeText("%PDF ${note.info.title}") }) }
+    rule.runOnUiThread { model = QuadernoViewModel(app, SavedStateHandle(), printWriter = { note, file -> printed(note); file.writeText("%PDF ${note.info.title}") }) }
     rule.setContent { QuadernoApp(model, onShareIntent = { shared += it }) }
     ready()
     rule.runOnUiThread { model.startExport(ids.toList()) }
@@ -94,5 +98,46 @@ class LottoCVTest {
     assertEquals(app.getString(R.string.qlottocv_copied), model.message)
     val copied = app.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
     assertTrue(copied, "Schema della lente" in copied && "Si parla di lenti." in copied)
+  }
+
+  /** What was protected while the pages were being drawn does not go out. */
+  @Test fun aNoteProtectedInTheMeantimeStaysHere() {
+    val store = NotebookStore(directory)
+    printed = { note -> store.save(store.load(note.info.id).let { it.copy(info = it.info.copy(locked = true)) }, emptyMap()) }
+    choose("a", "b")
+    rule.onNodeWithTag("qexport:share").performClick()
+    ready()
+    assertNotNull(model.message)
+    assertTrue(shared.isEmpty())
+    assertTrue(NotebookShare.shareDir(app).walk().none { it.isFile })
+  }
+
+  /** Only the pages which show something are printed, and they are the ones which are counted. */
+  @Test fun onlyTheDrawnPagesArePrinted() {
+    val store = NotebookStore(directory)
+    val stroke = PenStroke(points = InkPoints.Builder().apply { add(100f, 100f, 0); add(300f, 300f, 20) }.build())
+    store.save(NotebookDocument(NoteInfo("c", "Molte", "f"), pages = List(600) { NotePage(id = "p$it", text = PageText("Pagina $it"), strokes = if (it == 550) listOf(stroke) else emptyList()) }, paginated = true), emptyMap())
+    val pages = mutableListOf<String>()
+    printed = { note -> pages += note.pages.map { it.id } }
+    choose("c")
+    assertNull(model.exportPreflightError)
+    assertEquals(1, model.exportPreflight!!.estimatedOutputPages)
+    rule.onNodeWithTag("qexport:share").assertIsEnabled().performClick()
+    ready()
+    assertNull(model.message)
+    assertEquals(listOf("p550"), pages)
+    ZipFile(NotebookShare.shareDir(app).walk().single { it.extension == "zip" }).use { zip ->
+      val note = zip.entries().asSequence().single { "/notes/" in it.name && it.name.endsWith(".md") }
+      val words = zip.getInputStream(note).use { it.readBytes() }.decodeToString()
+      // Of six hundred pages only one is in the PDF, and it is the first one there.
+      assertEquals(1, words.lines().count { it == "> [${app.getString(R.string.qlottocv_sheet, 1)}]" })
+      assertTrue(words.lines().indexOfFirst { "Pagina 549" in it } < words.lines().indexOfFirst { app.getString(R.string.qlottocv_sheet, 1) in it && it.startsWith("> [") })
+      assertTrue("Pagina 599" in words)
+    }
+  }
+
+  @Test fun theChoiceOfSeparateFilesIsStillThere() {
+    choose("a", "b")
+    assertTrue(model.exportSeparate)
   }
 }

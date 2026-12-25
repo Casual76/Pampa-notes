@@ -83,15 +83,19 @@ internal class NotebookShare(
   }
 
   /** Lotto CV · A package made by [write], in the place of the files which are lent to another app. */
-  suspend fun prepareAssistant(title: String, write: suspend (File) -> Unit): PreparedShare = withContext(Dispatchers.IO) {
-    val dir = shareDir(app).apply { mkdirs() }
-    pruneOldFiles(dir)
-    val file = File(dir, "${safeStem(title)}-${shortId()}.zip")
+  suspend fun prepareAssistant(title: String, write: suspend (File) -> Unit): PreparedShare {
+    var written: File? = null
     try {
-      write(file)
-      PreparedShare(file, "application/zip", title)
+      return withContext(Dispatchers.IO) {
+        val dir = shareDir(app).apply { mkdirs() }
+        pruneOldFiles(dir)
+        val file = File(dir, "${safeStem(title)}-${shortId()}.zip").also { written = it }
+        write(file)
+        PreparedShare(file, "application/zip", title)
+      }
     } catch (error: Throwable) {
-      file.delete()
+      // Also when it was finished, and nobody waits for it any more.
+      withContext(NonCancellable + Dispatchers.IO) { written?.delete() }
       throw error
     }
   }
@@ -238,7 +242,7 @@ internal class NotebookShare(
     /** H1 · Rimuove tutti i file temporanei condivisi in chiaro da `cacheDir/quaderno-share/`. */
     fun clearAll(context: Context) {
       val dir = shareDir(context.applicationContext ?: context)
-      dir.listFiles()?.forEach { it.delete() }
+      dir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
     fun clearAllAsync(context: Context) {
@@ -264,14 +268,14 @@ internal class NotebookShare(
     }
 
     private fun pruneOldFiles(dir: File) {
-      val files = dir.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
+      val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }.orEmpty()
       if (files.size >= MAX_KEPT_FILES) {
         files.drop(MAX_KEPT_FILES - 1).forEach { it.delete() }
       }
     }
 
     private fun safeStem(raw: String): String {
-      val cleaned = raw.trim().replace(Regex("[^\\p{L}\\p{N}._-]+"), "_").trim('_').take(48)
+      val cleaned = raw.trim().replace(Regex("[^\\p{L}\\p{N}._-]+"), "_").trim('_').take(48).trimEnd { it.isHighSurrogate() }
       return cleaned.ifEmpty { "nota" }
     }
 

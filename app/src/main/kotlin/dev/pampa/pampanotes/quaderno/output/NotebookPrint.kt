@@ -131,6 +131,8 @@ class NotebookPrint internal constructor(
     oversizedPolicy: OversizedPolicy = OversizedPolicy.SPLIT,
     /** For a document: what is printed in it can also be looked for. On paper there is nothing to look for. */
     searchable: Boolean = false,
+    /** On which sheet each page begins, from 1, and how many there are. */
+    placed: (Map<String, Int>, Int) -> Unit = { _, _ -> },
   ) = write(output, notes.sumOf { note -> note.pages.sumOf { if (note.printsWhole(it)) 1 else ceil(it.height / a4Capacity(it.width)).toInt() } }) { destination ->
     require(notes.size in 1..MAX_PRINT_PAGES && notes.sumOf { it.pages.size.toLong() } <= MAX_PRINT_PAGES)
     for (note in notes) {
@@ -161,6 +163,8 @@ class NotebookPrint internal constructor(
       planned.add(PrintPage(note.info.id, page, whole, original.takeIf { text != null }, measure.plan(page, slices, text)))
     }
     val total = planned.sumOf { it.layers.size }
+    var sheet = 1
+    placed(planned.associate { page -> (page.page.id to sheet).also { sheet += page.layers.size } }, total)
     var done = 0
     val onPage = { progress.value = ++done to total }
     val groups = planned.byMemory(measure)

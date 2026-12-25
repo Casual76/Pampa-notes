@@ -155,7 +155,14 @@ internal class NotebookFiles(
   private val printer = NotebookPrint(context, media)
   /** Lotto CV · The same notes, for an assistant. */
   val assistant by lazy {
-    AssistantExport(context, store, pages ?: { note, file -> file.outputStream().buffered().use { printer.writePdf(listOf(note), it, searchable = true) } })
+    AssistantExport(context, store) { note, file ->
+      val whole = note.pages.withIndex().associate { it.value.id to it.index + 1 }
+      if (pages != null) { pages.invoke(note, file); whole to note.pages.size } else {
+        var sheets = whole to note.pages.size
+        file.outputStream().buffered().use { printer.writePdf(listOf(note), it, searchable = true) { first, count -> sheets = first to count } }
+        sheets
+      }
+    }
   }
 
   suspend fun receive(uri: Uri, target: File, max: Long) {

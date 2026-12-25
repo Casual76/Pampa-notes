@@ -8,29 +8,37 @@ import dev.pampa.pampanotes.core.export.ExportNote
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.output.AssistantPackage
-import dev.pampa.pampanotes.core.quaderno.output.hasSomethingToSee
+import dev.pampa.pampanotes.core.quaderno.output.onlyWhatIsSeen
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.LockedNoteActionBlocked
 import dev.pampa.pampanotes.quaderno.markdownLabels
 import dev.pampa.pampanotes.quaderno.notebookFolders
 import dev.pampa.pampanotes.quaderno.requireFolder
+import dev.pampa.pampanotes.quaderno.text.withFlowingText
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /** Lotto CV · Some notes for Claude, ChatGPT or another assistant: the words in files it can look into, and the pages as they are seen in a PDF each. */
-internal class AssistantExport(private val context: Context, private val store: NotebookStore, private val sheet: suspend (NotebookDocument, File) -> Unit) {
-  private val writer = context.assistantPackage()
-
+internal class AssistantExport(
+  private val context: Context, private val store: NotebookStore,
+  /** Prints the pages of a note, and says on which sheet each one begins and how many there are. */
+  private val sheet: suspend (NotebookDocument, File) -> Pair<Map<String, Int>, Int>,
+) {
   suspend fun write(ids: List<String>, target: File) {
     val task = currentCoroutineContext()
-    val sheets = Files.createTempDirectory(context.cacheDir.toPath(), "quaderno-assistant-").toFile()
+    val writer = context.assistantPackage()
+    // It is cleaned as what is lent to the other apps, also when Android stops the app in the middle.
+    val sheets = Files.createTempDirectory(NotebookShare.shareDir(context).apply { mkdirs() }.toPath(), "assistant-").toFile()
     try {
       // One at a time: what is drawn on hundreds of pages does not stay in memory together.
-      val notes = read(ids) { note ->
-        if (note.pages.none { it.hasSomethingToSee() }) null
-        else File(sheets, "${note.info.id}.pdf").also { sheet(note, it) }
+      val notes = read(writer, ids) { note ->
+        note.onlyWhatIsSeen()?.let { seen ->
+          val file = File(sheets, "${note.info.id}.pdf")
+          val (numbers, count) = sheet(seen, file)
+          AssistantPackage.Sheet(file, numbers, count)
+        }
       }
       target.outputStream().use { writer.write(notes, sheets, title(notes), System.currentTimeMillis(), it) { task.ensureActive() } }
     } finally {
@@ -38,16 +46,28 @@ internal class AssistantExport(private val context: Context, private val store: 
     }
   }
 
-  /** Only the words, to be pasted. */
-  suspend fun text(ids: List<String>): String = read(ids) { null }.let { writer.text(it, title(it), System.currentTimeMillis()) }
+  /** Only the words, to be pasted. Null when they are more than [most]. */
+  suspend fun text(ids: List<String>, most: Int): String? {
+    val writer = context.assistantPackage()
+    var count = 0L
+    val notes = read(writer, ids) { note ->
+      count += note.pages.sumOf { it.text.value.length.toLong() } + note.recordings.sumOf { voice -> voice.versions.firstOrNull { it.id == voice.currentVersion }?.text?.length ?: 0 }
+      if (count > most) return null
+      null
+    }
+    return writer.text(notes, title(notes), System.currentTimeMillis()).takeIf { it.length <= most }
+  }
 
-  private suspend fun read(ids: List<String>, sheet: suspend (NotebookDocument) -> File?): List<ExportNote> {
+  private suspend inline fun read(writer: AssistantPackage, ids: List<String>, sheet: (NotebookDocument) -> AssistantPackage.Sheet?): List<ExportNote> {
     val folders = context.notebookFolders()
     return ids.map { id ->
       currentCoroutineContext().ensureActive()
-      val note = store.load(id)
-      if (note.info.locked) throw LockedNoteActionBlocked()
-      folders.requireFolder(note.info.folderId)
+      val stored = store.load(id)
+      if (stored.info.locked) throw LockedNoteActionBlocked()
+      folders.requireFolder(stored.info.folderId)
+      check(!folders.inTrash(stored.info.folderId))
+      // On the pages where they are seen, as they are printed.
+      val note = stored.withFlowingText(context)
       writer.entry(note, folders.pathTo(note.info.folderId).filter { it != NoteInfo.ROOT }.map { folders.folders.getValue(it).name }, sheet(note))
     }
   }
@@ -57,10 +77,8 @@ internal class AssistantExport(private val context: Context, private val store: 
     ?: notes.map { it.folderPath }.distinct().singleOrNull()?.lastOrNull() ?: context.getString(R.string.qn_collection)
 }
 
-/** How much there is to read, for whoever has to choose how many notes to give. */
-internal fun Context.assistantTokens(notes: List<NotebookDocument>): Long = assistantPackage().run {
-  tokens(notes.map { entry(it, emptyList()) }, notes.sumOf { note -> note.pages.count { it.hasSomethingToSee() } })
-}
+/** How much there is to read, for whoever has to choose how many notes to give. [sheets]: how many pages are printed. */
+internal fun Context.assistantTokens(notes: List<NotebookDocument>, sheets: Int): Long = assistantPackage().run { tokens(notes.map { entry(it, emptyList()) }, sheets) }
 
 private fun Context.assistantPackage() = AssistantPackage("Pampa Notes ${BuildConfig.VERSION_NAME}", assistantLabels(),
   markdownLabels(this).copy(sheet = { getString(R.string.qlottocv_sheet, it) }))

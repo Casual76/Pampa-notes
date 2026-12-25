@@ -44,7 +44,7 @@ class SkillWriter(private val labels: ExportLabels = ExportLabels()) {
       chosen += title
     }
     val suffix = if (titles.size > chosen.size) more else ""
-    return (head + chosen.joinToString("; ") + suffix + tail).take(MAX_DESCRIPTION)
+    return (head + chosen.joinToString("; ") + suffix + tail).take(MAX_DESCRIPTION).trimEnd { it.isHighSurrogate() }
   }
 
   fun skill(set: ExportSet): String = buildString {

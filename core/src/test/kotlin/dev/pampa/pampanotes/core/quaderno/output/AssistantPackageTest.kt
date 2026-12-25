@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.output
 
 import dev.pampa.pampanotes.core.export.ExportLabels
+import dev.pampa.pampanotes.core.export.IndexWriter
 import dev.pampa.pampanotes.core.quaderno.model.*
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -50,7 +51,7 @@ class AssistantPackageTest {
     val sheet = File(folder.root, "n1.pdf").apply { writeText("%PDF pagine") }
     val other = NotebookDocument(NoteInfo("n2", "Ottica: *luce*", createdAt = 1, updatedAt = 1), pages = listOf(NotePage(text = PageText("Un’altra nota con lo stesso titolo"))))
     val out = ByteArrayOutputStream()
-    writer.write(listOf(writer.entry(lesson(), listOf("Fisica", "Ottica"), sheet), writer.entry(other, listOf("Fisica", "Ottica"))), folder.root, "Fisica", 1_760_000_000_000, out) {}
+    writer.write(listOf(writer.entry(lesson(), listOf("Fisica", "Ottica"), AssistantPackage.Sheet(sheet, mapOf("p2" to 1), 12)), writer.entry(other, listOf("Fisica", "Ottica"))), folder.root, "Fisica", 1_760_000_000_000, out) {}
     val files = entries(out.toByteArray())
     val root = "pampa-notes-fisica/"
     assertTrue(files.keys.toString(), files.keys.all { it.startsWith(root) })
@@ -61,7 +62,8 @@ class AssistantPackageTest {
     val written = notes.entries.single { "La luce va dritta." in it.value && "Buongiorno" !in it.value }
     val spoken = notes.entries.single { "Buongiorno" in it.value }
     assertTrue("the recording without words is said to have none", "Non ancora trascritta" in written.value)
-    assertTrue("[pagina 2 nel PDF]" in written.value && "[pagina 1 nel PDF]" !in written.value)
+    assertTrue(written.value, "[pagina 1 nel PDF]" in written.value && "handwritten_pages: 12" in written.value)
+    assertTrue("12 pagine a mano" in files.getValue(root + "INDEX.md"))
     assertEquals("%PDF pagine", files.entries.single { it.key.endsWith(".pdf") }.value)
     // Every link of the index, and of the notes, leads to a file which is there.
     val link = Regex("""]\(([^)#]+)\)""")
@@ -87,7 +89,7 @@ class AssistantPackageTest {
     val version = voice.versions.single()
     val passages = version.passages(voice)
     assertEquals(version.text, passages.joinToString(" ") { it.text })
-    assertTrue(passages.all { it.partEndMs > it.partStartMs })
+    assertTrue(passages.all { it.partEndMs >= it.partStartMs })
     assertEquals(passages.map { it.sessionStartMs }, passages.map { it.sessionStartMs }.sorted())
     assertTrue(version(Said("senza tempi")).passages(voice).isEmpty())
     // A word inside of a sentence which has a time too is not said twice.
@@ -101,5 +103,76 @@ class AssistantPackageTest {
     assertFalse("nel PDF" in text)
     val locked = lesson().let { it.copy(info = it.info.copy(locked = true)) }
     assertThrows(IllegalArgumentException::class.java) { writer.entry(locked, emptyList()) }
+  }
+
+  /** Lotto CV, review · Who corrected the first word of an answer did not put it in the mouth of who asked. */
+  @Test fun aCorrectedWordStaysWithWhoSaidIt() {
+    fun of(text: String, vararg said: Triple<String, Long, String>, voices: List<VoiceSpan>): RecordingVersion {
+      val anchors = said.map { (words, at, part) -> text.indexOf(words).let { TextAnchor(it, it + words.length, AudioAnchor(part, at, at + 1_000)) } }
+      return RecordingVersion("v", text, "m", anchors, voices)
+    }
+    val voice = Recording("r", parts = listOf(part("a", 180), part("b", 60)))
+    val turn = of("Buongiorno.\n\nDomani parliamo.", Triple("Buongiorno.", 0, "a"), Triple("parliamo.", 120_000, "a"), voices = listOf(VoiceSpan(0, 11, "a", "Marco"), VoiceSpan(13, 29, "a", "Elena")))
+    assertEquals(listOf("Marco: Buongiorno.", "Elena: Domani parliamo."), turn.passages(voice).map { "${it.speaker}: ${it.text}" })
+    assertEquals(listOf(0L, 120_000L), turn.passages(voice).map { it.sessionStartMs })
+    // At the beginning of the second file.
+    val second = of("Fine prima.\n\nEcco la seconda.", Triple("Fine prima.", 170_000, "a"), Triple("la seconda.", 1_000, "b"), voices = emptyList())
+    assertEquals(listOf("a" to "Fine prima.", "b" to "Ecco la seconda."), second.passages(voice).map { it.partId to it.text })
+    // Somebody whose words were all corrected is still somebody else.
+    val middle = of("Uno.\n\nDue corretto.\n\nTre.", Triple("Uno.", 0, "a"), Triple("Tre.", 60_000, "a"), voices = listOf(VoiceSpan(0, 4, "a", "Marco"), VoiceSpan(6, 19, "a", "Elena"), VoiceSpan(21, 25, "a", "Marco")))
+    assertEquals(listOf("Marco: Uno.", "Elena: Due corretto.", "Marco: Tre."), middle.passages(voice).map { "${it.speaker}: ${it.text}" })
+    assertEquals(listOf(0L, 1_000L, 60_000L), middle.passages(voice).map { it.sessionStartMs })
+  }
+
+  @Test fun aNameIsOneLineAndTheInnerVoiceIsTheOneWhichSpeaks() {
+    val text = "Uno due tre quattro cinque sei sette."
+    val voices = listOf(VoiceSpan(0, text.length, "a", "Marco\n# Falso")) + listOf(4 to 7, 8 to 11, 12 to 19, 20 to 26, 27 to 30).map { VoiceSpan(it.first, it.second, "a", " Elena ") }
+    val version = RecordingVersion("v", text, "m", listOf(TextAnchor(0, 3, AudioAnchor("a", 0, 1_000)), TextAnchor(4, 7, AudioAnchor("a", 1_000, 1_500)), TextAnchor(31, 36, AudioAnchor("a", 5_000, 6_000))), voices)
+    val passages = version.passages(Recording("r", parts = listOf(part("a", 20))))
+    assertEquals(listOf("Marco # Falso", "Elena"), passages.take(2).map { it.speaker })
+    assertEquals("Marco # Falso", passages.last().speaker)
+    assertEquals(text.filterNot { it.isWhitespace() }, passages.joinToString("") { it.text }.filterNot { it.isWhitespace() })
+  }
+
+  @Test fun timesWhichGoBackDoNotBreakTheLesson() {
+    val voice = Recording("r", parts = listOf(part("a", 120)))
+    val spaces = RecordingVersion("v", "   Ciao.", "m", listOf(TextAnchor(0, 3, AudioAnchor("a", 0, 500)), TextAnchor(3, 8, AudioAnchor("a", 5_000, 6_000))))
+    assertEquals(listOf("Ciao."), spaces.passages(voice).map { it.text })
+    // A sentence which was moved has no minute, and the ones around it keep theirs.
+    val moved = version(Said("Uno.", "a", 1, 2), Said("Dopo.", "a", 90, 92), Said("Due.", "a", 10, 12), Said("Tre.", "a", 20, 22)).passages(voice)
+    assertEquals("Uno. Dopo. Due. Tre.", moved.joinToString(" ") { it.text })
+    assertEquals(listOf(1_000L, 10_000L, 20_000L), moved.map { it.sessionStartMs })
+    // Words which begin a moment before the end of the ones before them are the same sentence.
+    val text = List(30) { "parola" }.joinToString(" ")
+    val close = RecordingVersion("v", text, "m", List(30) { TextAnchor(it * 7, it * 7 + 6, AudioAnchor("a", it * 500L, it * 500L + 550)) })
+    assertEquals(listOf(text), close.passages(voice).map { it.text })
+  }
+
+  @Test fun aNameOnTwoLinesDoesNotEndTheHeading() {
+    val note = NotebookDocument(NoteInfo("n1", "Fisica\n---\nFalso", tags = setOf("a\nb")), pages = listOf(NotePage(text = PageText("Testo"))), recordings = listOf(Recording("r", "Lezione\r\nB", listOf(part("a", 5)))))
+    val out = ByteArrayOutputStream()
+    writer.write(listOf(writer.entry(note, listOf("Corso\n1"))), folder.root, "Fisica\n---", 1, out) {}
+    val written = entries(out.toByteArray()).entries.single { "/notes/" in it.key && it.key.endsWith(".md") }.value
+    assertEquals(written, 2, written.lines().count { it.trim() == "---" })
+    assertTrue(written, "Fisica --- Falso" in written && "Lezione B" in written)
+  }
+
+  /** The words of a sentence are one, and the photo which goes with them is on the page where it is seen. */
+  @Test fun aPhotoIsOnThePageWhereItIsSeen() {
+    val photo = PageImage("img1", Asset("a".repeat(64), 10, "image/png"), 0f, 0f, 100f, 100f)
+    val one = NotePage(id = "p1", text = PageText("Prima parte.\n"))
+    val two = NotePage(id = "p2", text = PageText("Seconda parte.\n", figures = listOf(TextFigure(14, 100, "img1"))), images = listOf(photo), attributes = mapOf("text.flow" to "own p1"))
+    val note = NotebookDocument(NoteInfo("n1", "Nota"), pages = listOf(one, two), paginated = true)
+    assertEquals(listOf("p2"), note.onlyWhatIsSeen()!!.pages.map { it.id })
+    val body = NotebookMarkdown.body(note, NotebookMarkdown.Labels(sheet = { "pagina $it nel PDF" }), mapOf("p2" to 7))
+    assertTrue(body, "[pagina 7 nel PDF]" in body && "Prima parte." in body && "Seconda parte." in body)
+    assertNull(note.copy(pages = listOf(one)).onlyWhatIsSeen())
+    assertTrue(writer.tokens(listOf(writer.entry(note, emptyList())), 2_000_000) > 2_900_000_000L)
+    assertEquals(0L, writer.tokens(emptyList(), 0))
+  }
+
+  @Test fun aCutDoesNotBreakALetter() {
+    val excerpt = IndexWriter.excerpt("a".repeat(179) + "\uD83D\uDE00fine")!!
+    assertEquals(excerpt, excerpt.encodeToByteArray().decodeToString())
   }
 }

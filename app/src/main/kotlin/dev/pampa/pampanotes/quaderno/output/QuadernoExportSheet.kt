@@ -143,10 +143,11 @@ internal fun QuadernoExportSheet(
         Text(stringResource(R.string.qlottob_export_checking), style = MaterialTheme.typography.bodyMedium)
       } else {
         FluidListGroup {
-          val statsTitle = listOf(
+          val statsTitle = listOfNotNull(
             pluralStringResource(R.plurals.qlottob_export_notes_count, preflight.noteCount, preflight.noteCount),
             pluralStringResource(R.plurals.qlottob_export_pages_count, preflight.pageCount, preflight.pageCount),
-            pluralStringResource(
+            // For an assistant only the drawn ones are printed, and there may be none.
+            if (preflight.estimatedOutputPages == 0) null else pluralStringResource(
               R.plurals.qlottob_export_output_pages_count,
               preflight.estimatedOutputPages,
               preflight.estimatedOutputPages,
