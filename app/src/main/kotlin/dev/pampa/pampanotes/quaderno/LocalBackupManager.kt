@@ -319,6 +319,7 @@ internal object LocalBackupManager {
     passphrase: CharArray,
     check: () -> Unit = {},
   ): BackupVersion {
+    store.checkBackup()
     val tree = DocumentFile.fromTreeUri(context, treeUri) ?: throw IOException("Cartella SAF non accessibile")
     val rootStage = File(context.noBackupFilesDir, "quaderno-backup-stage").apply { mkdirs() }
     val work = File(rootStage, "cap-${UUID.randomUUID()}").apply { mkdirs() }
