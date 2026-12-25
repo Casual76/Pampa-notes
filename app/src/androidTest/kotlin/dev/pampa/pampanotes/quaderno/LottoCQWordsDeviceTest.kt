@@ -45,6 +45,15 @@ class LottoCQWordsDeviceTest : LongNoteDeviceBench() {
     } finally { reader.dispose() }
     for ((i, text) in texts.withIndex()) assertTrue("page $i: $text", text.contains("Rifrazione numero ${i + 1}"))
     assertTrue(texts[0], texts[0].contains("soluzione segreta"))
+    // One which was not made by Android, with letters which are not as wide as ours: its words are as far from each other as they were.
+    val written = File(context.cacheDir, "scritta.pdf").apply { writeBytes(plainPdf(listOf("Il lume e la molla di un orologio", "due parole"))) }
+    val plainNote = media.pdfNote(written, "Scritta", NoteInfo.ROOT).let { store.save(it, mapOf(it.assets().single().sha256 to written)) }
+    val sent = File(context.cacheDir, "scritta-uscita.pdf")
+    sent.outputStream().use { NotebookPrint(real, media).writePdf(listOf(plainNote), it, searchable = true) }
+    val sentNote = media.pdfNote(sent, "Scritta uscita", NoteInfo.ROOT).let { store.save(it, mapOf(it.assets().single().sha256 to sent)) }
+    val sentReader = NotebookPdfReader(sentNote.info.id, media)
+    val sentWords = try { sentNote.pages.map { page -> checkNotNull(sentReader.words(sentNote, page.id)).text.replace(Regex("\\s+"), " ").trim() } } finally { sentReader.dispose() }
+    assertEquals(listOf("Il lume e la molla di un orologio", "due parole"), sentWords)
     assertFalse("under the tape: ${texts[2]}", texts[2].contains("segreta") || texts[2].contains("soluzione"))
     // On paper there is nothing to look for, and the words stay out of what goes to the printer.
     val paper = File(context.cacheDir, "stampa.pdf")
@@ -55,4 +64,25 @@ class LottoCQWordsDeviceTest : LongNoteDeviceBench() {
     }
     report("phase=verified letters=${texts.sumOf { it.length }} out=${out.length()}")
   }
+}
+
+/** A PDF written by hand, as many programs make them: the letters of the document, and a space where there is one. */
+internal fun plainPdf(pages: List<String>): ByteArray {
+  val out = java.io.ByteArrayOutputStream()
+  val at = ArrayList<Int>()
+  fun put(text: String) = out.write(text.toByteArray(Charsets.ISO_8859_1))
+  fun item(text: String) { at += out.size(); put("${at.size} 0 obj\n$text\nendobj\n") }
+  put("%PDF-1.4\n")
+  item("<< /Type /Catalog /Pages 2 0 R >>")
+  item("<< /Type /Pages /Count ${pages.size} /Kids [${pages.indices.joinToString(" ") { "${4 + it * 2} 0 R" }}] >>")
+  item("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+  pages.forEachIndexed { i, text ->
+    item("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>")
+    val body = "BT /F1 28 Tf 100 475 Td ($text) Tj ET"
+    item("<< /Length ${body.length} >>\nstream\n$body\nendstream")
+  }
+  val table = out.size()
+  put("xref\n0 ${at.size + 1}\n0000000000 65535 f \n" + at.joinToString("") { "%010d 00000 n \n".format(it) })
+  put("trailer\n<< /Size ${at.size + 1} /Root 1 0 R >>\nstartxref\n$table\n%%EOF\n")
+  return out.toByteArray()
 }

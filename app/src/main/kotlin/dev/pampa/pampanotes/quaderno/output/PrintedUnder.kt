@@ -122,7 +122,12 @@ internal fun Canvas.drawPrintedRuns(runs: List<PrintedRun>, paint: Paint) {
     paint.textSize = tall
     val wide = paint.measureText(run.text)
     if (wide <= 0f || tall < .5f) continue
-    paint.textScaleX = (long / wide).coerceIn(.2f, 5f)
+    // As wide as they are seen, by their size: between words which are stretched, on Android 8, whoever copies them finds no space. Only the ones which
+    // would be much taller than their line are stretched too.
+    val stretch = (long / wide).coerceIn(.2f, 5f)
+    val size = stretch.coerceIn(.5f, 2.2f)
+    paint.textSize = tall * size
+    paint.textScaleX = stretch / size
     // The space says to whoever reads that a word has ended there: where the page has one, on the side where the next word is.
     val text = if (run.space) run.text + " " else run.text
     withSave {
