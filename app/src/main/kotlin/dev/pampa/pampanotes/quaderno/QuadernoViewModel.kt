@@ -2706,7 +2706,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     // The word which the keyboard still holds is part of the page where they go.
     editorDrafts.finishInput(active)
     editorDrafts.cutWords = null
+    val before = active.state.value.document.pages
     if (!active.putBack(kept.page, kept.cut, kept.held)) return false
+    val now = active.state.value.document
+    // They were on more pages: they go on in the next ones again.
+    if (now.paginated) now.pages.zip(before).filter { (page, was) -> page.text !== was.text }.mapTo(hashSetOf()) { it.first.id }
+      .takeIf { it.isNotEmpty() }?.let { written -> active.flowText(written, null) { page, _ -> page.textEnd(context) } }
     // Nothing is said over the cover of a note.
     if (covering) wordsAreBack = true else message = context.getString(R.string.qlottocj_words_back)
     return true

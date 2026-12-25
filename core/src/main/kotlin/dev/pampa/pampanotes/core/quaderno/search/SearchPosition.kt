@@ -10,6 +10,8 @@ sealed interface IndexedPart {
   data class Table(val id: String, val cells: List<Cell>) : IndexedPart
   data class Cell(val row: Int, val column: Int, val start: Int, val end: Int)
   data object RecordingTitle : IndexedPart
+  /** The words of a page, whose last one ends on the next page: from [own] on the letters are there, and are found there. */
+  data class Words(val own: Int) : IndexedPart
   data class Transcript(val versionId: String) : IndexedPart
   data class Bookmark(val id: String, val partId: String) : IndexedPart
 }
@@ -192,7 +194,7 @@ internal fun IndexedSegment.position(
   val start = range.first
   val end = range.last + 1
   val source = when (val detail = part) {
-    null -> when {
+    null, is IndexedPart.Words -> when {
       kind == SearchFieldKind.TEXT && pageId != null -> SearchSource.Body(pageId)
       kind == SearchFieldKind.PDF && pageId != null -> {
         val page = document.pdfSources.firstOrNull { it.pageId == pageId && it.index == pageIndex } ?: return null

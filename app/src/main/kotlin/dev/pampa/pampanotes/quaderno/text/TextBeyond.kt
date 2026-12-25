@@ -13,11 +13,15 @@ internal interface TextBeyond {
   /** The same words in the text of their pages, for who may have to put them back. */
   fun whole(): CutWords?
   fun change(action: PageTextEditor.() -> Unit): Boolean
+  /** The page where they begin as it would be after a [change], which is not made. */
+  fun after(action: PageTextEditor.() -> Unit): PageText?
   fun erase(): Boolean
   /** Shift and an arrow, where this page ends. */
   fun extend(edge: TextEdge): Boolean
   /** The whole text, when this page is already chosen from the beginning to the end. */
   fun everything(): Boolean
+  /** The end which moves is on the page which is being written: Shift and a key go on from there. */
+  fun toMovingEnd()
   fun collapse(toStart: Boolean)
   fun clear()
   fun selectionMoved(start: Int, end: Int)

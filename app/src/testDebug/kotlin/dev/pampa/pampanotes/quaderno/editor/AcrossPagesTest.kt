@@ -17,12 +17,15 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.text.StretchPart
 import dev.pampa.pampanotes.core.quaderno.text.continuesText
+import dev.pampa.pampanotes.quaderno.NoteAuthOutcome
+import dev.pampa.pampanotes.quaderno.NoteAuthenticator
 import dev.pampa.pampanotes.quaderno.QuadernoApp
 import dev.pampa.pampanotes.quaderno.QuadernoViewModel
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.text.textEnd
 import dev.pampa.pampanotes.quaderno.text.withFlowingText
+import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -76,7 +79,7 @@ class AcrossPagesTest {
     rule.runOnUiThread { model = QuadernoViewModel(app, SavedStateHandle()) }
     rule.setContent { QuadernoApp(model) }
     ready()
-    rule.runOnIdle { model.open("n") }
+    rule.runOnIdle { if (info.locked) model.open("n", NoteAuthenticator { _, _ -> NoteAuthOutcome.SUCCESS }) else model.open("n") }
     ready()
     rule.onNodeWithContentDescription(app.getString(R.string.qtools_keyboard)).performScrollTo().performClick()
     ready()
@@ -112,8 +115,8 @@ class AcrossPagesTest {
     rule.runOnIdle { sheet().dispatchKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0, 0)) }
   }
   /** «uno due tre» on the first page, «quattro cinque sei» on the second one, «sette» on the third. */
-  private fun lesson() {
-    open(page("a", "uno\ndue\ntre\nquattro\ncinque\nsei\nsette"), page("z", "altro"))
+  private fun lesson(info: NoteInfo = NoteInfo()) {
+    open(page("a", "uno\ndue\ntre\nquattro\ncinque\nsei\nsette"), page("z", "altro"), info = info)
     rule.runOnIdle { assertTrue(sheet().flowText(session, null, setOf("a"))) }
     pause()
     assertEquals(listOf("uno\ndue\ntre", "quattro\ncinque\nsei", "sette", "altro"), texts)
@@ -186,6 +189,24 @@ class AcrossPagesTest {
     assertEquals(Triple("a", 10, 10), rule.runOnIdle { caret() })
   }
 
+  /** Shift is pressed once, and the arrows many times. */
+  @Test fun shiftHeldDownGoesOnOverThePages() {
+    lesson()
+    select(9)
+    val meta = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+    rule.runOnIdle { sheet().dispatchKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0, meta)) }
+    repeat(2) { key(KeyEvent.KEYCODE_DPAD_DOWN, meta) }
+    repeat(3) { key(KeyEvent.KEYCODE_DPAD_RIGHT, meta) }
+    rule.runOnIdle { sheet().dispatchKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0, 0)) }
+    ctrl(KeyEvent.KEYCODE_C)
+    assertEquals("re\nquattro\ncinq", clip)
+    // Let go, an arrow moves the caret and nothing else.
+    key(KeyEvent.KEYCODE_DPAD_RIGHT)
+    key(KeyEvent.KEYCODE_DPAD_RIGHT)
+    assertFalse(across.visible)
+    rule.runOnIdle { assertFalse(sheet().editor.hasSelection()) }
+  }
+
   @Test fun whatIsTypedTakesTheirPlace() {
     lesson()
     select(5)
@@ -204,6 +225,152 @@ class AcrossPagesTest {
     if (across.visible) key(KeyEvent.KEYCODE_DEL) else key(KeyEvent.KEYCODE_DEL)
     pause()
     assertEquals("altro", whole)
+  }
+
+  private fun all() { ctrl(KeyEvent.KEYCODE_A); ctrl(KeyEvent.KEYCODE_A); assertTrue(across.visible) }
+  private val lines = "uno\ndue\ntre\nquattro\ncinque\nsei\nsette"
+  private fun copied(clip: android.content.ClipData) = rule.runOnIdle { app.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip) }
+
+  @Test fun whatIsPastedTakesTheirPlaceInOneStepOrNothingHappens() {
+    lesson()
+    all()
+    copied(android.content.ClipData.newPlainText("t", ""))
+    ctrl(KeyEvent.KEYCODE_V)
+    assertTrue("there was nothing to put", across.visible)
+    assertEquals(lines + "altro", whole)
+    val tall = "<table>" + "<tr><td>a</td><td>b</td></tr>".repeat(20) + "</table>"
+    copied(android.content.ClipData.newHtmlText("t", "a\tb\n".repeat(20), tall))
+    ctrl(KeyEvent.KEYCODE_V)
+    assertTrue("this table has no room on a page", across.visible)
+    assertEquals(lines + "altro", whole)
+    assertFalse(rule.runOnIdle { sheet().editor.pastePhoto() })
+    assertEquals(lines + "altro", whole)
+    copied(android.content.ClipData.newPlainText("t", "nuovo"))
+    ctrl(KeyEvent.KEYCODE_V)
+    assertEquals("nuovoaltro", whole)
+    assertEquals(Triple("a", 5, 5), rule.runOnIdle { caret() })
+    ctrl(KeyEvent.KEYCODE_Z)
+    assertEquals("one step", lines + "altro", whole)
+    // As many letters as there were: they are other words, and nothing is chosen any more.
+    if (sheet().page.id != "a") rule.runOnIdle { sheet().selectPage(session, null, 0) }
+    ready()
+    all()
+    copied(android.content.ClipData.newPlainText("t", "x".repeat(lines.length)))
+    ctrl(KeyEvent.KEYCODE_V)
+    assertFalse(across.visible)
+    assertEquals("x".repeat(lines.length) + "altro", whole)
+  }
+
+  @Test fun aKeyboardErasesThemOnlyWhenItMeansTo() {
+    lesson()
+    all()
+    rule.runOnIdle {
+      val keys = connection()
+      keys.deleteSurroundingText(0, 0)
+      keys.deleteSurroundingTextInCodePoints(0, 0)
+      // A caret which goes to the end of the words, and nothing else.
+      assertTrue(across.visible)
+    }
+    assertEquals(lines + "altro", whole)
+    // Backspace of a keyboard which knows how many letters are chosen here.
+    rule.runOnIdle {
+      val keys = connection()
+      keys.beginBatchEdit()
+      val end = sheet().editor.selectionEnd
+      keys.setSelection(end, end)
+      keys.deleteSurroundingText(end, 0)
+      keys.endBatchEdit()
+    }
+    pause()
+    assertEquals("altro", whole)
+    ctrl(KeyEvent.KEYCODE_Z)
+    assertEquals(lines + "altro", whole)
+    if (sheet().page.id != "a") rule.runOnIdle { sheet().selectPage(session, null, 0) }
+    ready()
+    all()
+    rule.runOnIdle {
+      val keys = connection()
+      keys.beginBatchEdit()
+      keys.setComposingText("a", 1)
+      keys.endBatchEdit()
+      connection().commitText("ab", 1)
+    }
+    pause()
+    assertEquals("the first letter is there too", "abaltro", whole)
+    ctrl(KeyEvent.KEYCODE_Z)
+    assertEquals("and with them it is one step", lines + "altro", whole)
+  }
+
+  @Test fun whatWasCutFromAProtectedNoteGoesBackOnItsPages() {
+    lesson(NoteInfo(locked = true))
+    val before = texts
+    all()
+    ctrl(KeyEvent.KEYCODE_X)
+    assertEquals("altro", whole)
+    pause()
+    rule.runOnUiThread { model.close() }
+    ready()
+    assertEquals(before, store.load("n").pages.seen)
+  }
+
+  @Test fun aCaretWhichOnlyMovesLetsThemGo() {
+    lesson()
+    all()
+    rule.runOnIdle {
+      val keys = connection()
+      keys.beginBatchEdit()
+      val end = sheet().editor.selectionEnd
+      keys.setSelection(end, end)
+      keys.endBatchEdit()
+      assertFalse(across.visible)
+      // The return which begins the next page has nothing under it: the caret is at the end of the last word.
+      assertEquals(sheet().editor.shownEnd, sheet().editor.selectionStart)
+      assertFalse(sheet().editor.hasSelection())
+    }
+    all()
+    // Nothing is written where something is chosen: it is erased, as on one page.
+    rule.runOnIdle { connection().commitText("", 1) }
+    pause()
+    assertEquals("altro", whole)
+  }
+
+  @Test fun theKeysWhichWriteAndTheOnesWhichDoNot() {
+    lesson()
+    all()
+    val altGr = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+    // A shortcut writes nothing.
+    key(KeyEvent.KEYCODE_ALT_RIGHT, altGr)
+    assertTrue(across.visible)
+    key(KeyEvent.KEYCODE_TAB)
+    assertTrue("it moves the lines", across.visible)
+    assertEquals(lines + "altro", whole)
+    assertEquals(listOf(1), session.state.value.document.pages[1].text.paragraphs.map { it.style.indent }.distinct())
+    ctrl(KeyEvent.KEYCODE_DEL)
+    assertEquals("altro", whole)
+    ctrl(KeyEvent.KEYCODE_Z)
+    if (sheet().page.id != "a") rule.runOnIdle { sheet().selectPage(session, null, 0) }
+    ready()
+    all()
+    // Shift and an arrow go on from the end of all the text, wherever one was.
+    shift(KeyEvent.KEYCODE_DPAD_LEFT)
+    assertTrue(across.visible)
+    assertEquals("c", rule.runOnIdle { ('a' + sheet().activeIndex).toString() })
+    ctrl(KeyEvent.KEYCODE_C)
+    assertEquals(lines.dropLast(1), clip)
+    key(KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
+    assertEquals("ealtro", whole)
+    assertEquals(lines.dropLast(1), clip)
+  }
+
+  @Test fun theyGoWithThePenAndWhileOneReads() {
+    lesson()
+    all()
+    rule.runOnIdle { sheet().readingOnly = true; assertFalse(sheet().editor.beyond!!.erase()) }
+    assertEquals(lines + "altro", whole)
+    rule.runOnIdle { sheet().readingOnly = false; sheet().editor.clipboardAllowed = { false }; assertFalse(sheet().editor.beyond!!.erase()) }
+    assertEquals("a covered note", lines + "altro", whole)
+    rule.runOnIdle { sheet().editor.clipboardAllowed = { true }; sheet().bind(sheet().pages, 0, sheet().tools.copy(selected = EditorTool.PEN), false, true) }
+    assertFalse(across.visible)
   }
 
   @Test fun byTouchTheTwoEndsAreMarkedOnTheirPages() {

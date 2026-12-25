@@ -62,6 +62,52 @@ class HtmlTextTest {
     assertTrue(text.look("Alfa").bold)
   }
 
+  /** The first cut is of who copies: it can be in the middle of anything. */
+  @Test fun aTableWhichIsCopiedByHalves() {
+    val text = read("<html><body><table><tbody><!--StartFragment--><tr><td>Nome</td><td>Punti</td></tr><tr><td>Marta</td><td>20</td></tr><!--EndFragment--></tbody></table></body></html>")
+    assertEquals(listOf(listOf("Nome", "Punti"), listOf("Marta", "20")), text.tables.single().rows)
+    assertEquals(listOf(listOf("a", "b")), read("<td>a</td><td>b</td>").tables.single().rows)
+    assertEquals(listOf(listOf("fuori\nA B", "z")), read("<table><tr><td>fuori <table><tr><td>A</td><td>B</td></tr></table></td><td>z</td></tr></table>").tables.single().rows)
+    val named = read("Prima<table><caption>Tabella <b>1</b><tr><td>a<td>b</table>dopo")
+    assertEquals("Prima\nTabella 1\ndopo", named.value)
+    assertEquals(listOf(15 to listOf(listOf("a", "b"))), named.tables.map { it.offset to it.rows })
+    val lost = read("<table>nota<tr><td>a</td><td>b</td></tr></table>")
+    assertTrue("nothing is missing", lost.tables.single().rows.flatten().containsAll(listOf("nota", "a", "b")))
+  }
+
+  @Test fun theSignsOfWordAreNotNumbers() {
+    for (sign in listOf("&#183;", "&#8226;", "&#xB7;", "·")) {
+      val text = read("<p class=MsoListParagraph style='mso-list:l0 level1 lfo1'><![if !supportLists]><span>$sign&nbsp;</span><![endif]>Voce</p>")
+      assertEquals(sign, ParagraphList.BULLET, text.paragraphs.single().style.list)
+    }
+    val text = read("<div class=MsoListParagraph style='mso-list:l0 level1 lfo1'><![if !supportLists]>1.<![endif]>Voce</div><h2>Titolo</h2><blockquote>Detto</blockquote>")
+    assertEquals(listOf(ParagraphList.NUMBERED, ParagraphList.NONE), text.paragraphs.map { it.style.list })
+    val open = read("<p class=MsoListParagraph style='mso-list:l0 level1 lfo1'><![if !supportLists]>1.<![endif]>Voce<h2>Titolo</h2>")
+    assertEquals(listOf(0), open.paragraphs.map { it.start })
+  }
+
+  @Test fun marksWrittenByHand() {
+    assertEquals("testo e altro", read("<a title=d'onda>testo</a> e altro").value)
+    assertEquals("testo", read("<p title=\"a > b\">testo</p>").value)
+    assertEquals("dopo", read("<style/><title/>dopo").value)
+  }
+
+  /** Half of a letter is not one: then the plain words are as good. */
+  @Test fun lettersOfTwoHalves() {
+    val long = "a".repeat(TextTable.MAX_CELL_CHARS - 1)
+    assertEquals(long, read("<h1>Titolo</h1><table><tr><td>$long😀</td><td>ok</td></tr></table>").tables.single().rows[0][0])
+    assertNull(HtmlText.read("<b>\uD83D</b>\uDE00"))
+    assertNull(HtmlText.read("x\uD83D"))
+    assertNull(HtmlText.read("<table><tr><td>a\uD83D</td><td>b</td></tr></table>"))
+  }
+
+  @Test(timeout = 20_000) fun nobodyCanStopItWithAPage() {
+    val sparse = "<table><tr>" + "<td colspan=12>".repeat(5_000) + "<tr><td>a".repeat(5_000) + "</table>"
+    assertTrue(read(sparse).tables.isEmpty())
+    assertNotNull(HtmlText.read("&".repeat(150_000) + "<!--" + "x".repeat(2_000_000) + "-->"))
+    assertNotNull(HtmlText.read("<style>".repeat(100_000) + "x"))
+  }
+
   /** Google Docs puts everything in a bold which is not. */
   @Test fun theLookIsWhatIsSeen() {
     val text = read("<b style=\"font-weight:normal;\"><p dir=\"ltr\"><span style=\"font-size:11pt;font-weight:400\">piano </span><span style=\"font-weight:700;text-decoration:line-through\">forte</span></p></b>")

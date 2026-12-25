@@ -68,7 +68,9 @@ object NotebookSearchExtractor : DocumentSearchExtractor<NotebookDocument> {
     val pendingPdfIds = mutableSetOf<String>()
     val sources = mutableListOf<IndexedPdfPage>()
     document.pages.forEachIndexed { index, page ->
-      addSegment(SearchFieldKind.TEXT, document.wordsOfPage(index), pageIndex = index, pageId = page.id)
+      val words = document.wordsOfPage(index)
+      addSegment(SearchFieldKind.TEXT, words, pageIndex = index, pageId = page.id,
+        part = if (words.length > page.text.value.length) IndexedPart.Words(page.text.value.length) else null)
       // N6 · Indicizza anche il testo delle tabelle semplici nel corpo della pagina.
       for (table in page.text.tables) {
         val (flat, source) = table.indexedText()

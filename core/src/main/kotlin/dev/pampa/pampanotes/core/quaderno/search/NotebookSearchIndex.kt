@@ -49,6 +49,7 @@ class NotebookSearchIndex private constructor(
     val clipped: Boolean = false,
   ) {
     fun find(term: String): IntRange? {
+      (segment.part as? IndexedPart.Words)?.let { words -> return SearchText.findRange(normalized, term) { at -> at < words.own } }
       val table = segment.part as? IndexedPart.Table
       // Only a literal middle dot inside a cell can start a hit. Try the next occurrence
       // when the first one was inserted by the table flattener.
@@ -1312,6 +1313,10 @@ class NotebookSearchIndex private constructor(
         }
       }
       IndexedPart.RecordingTitle -> out.writeByte(2)
+      is IndexedPart.Words -> {
+        out.writeByte(5)
+        out.writeInt(part.own)
+      }
       is IndexedPart.Transcript -> {
         out.writeByte(3)
         writeUtf8(out, part.versionId)
@@ -1358,6 +1363,10 @@ class NotebookSearchIndex private constructor(
       4 -> {
         require(kind == SearchFieldKind.BOOKMARK)
         IndexedPart.Bookmark(readUtf8(input, 256), readUtf8(input, 256))
+      }
+      5 -> {
+        require(kind == SearchFieldKind.TEXT)
+        IndexedPart.Words(input.readInt().also { require(it in 1 until length) })
       }
       else -> throw IOException("Unknown search entry")
     }
