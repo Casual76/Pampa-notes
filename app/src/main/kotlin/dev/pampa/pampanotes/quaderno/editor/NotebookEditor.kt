@@ -75,6 +75,7 @@ import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.output.isTallerThanAnImage
+import dev.pampa.pampanotes.quaderno.playback.ListeningPlaces
 import dev.pampa.pampanotes.quaderno.playback.KeepListening
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookListeningService
@@ -119,6 +120,8 @@ internal fun NotebookEditor(
   media: NotebookMedia,
   player: NotebookPlayer,
   voiceEdits: VoiceEditing,
+  /** Lotto CW · Where a voice was left the last time. */
+  listeningPlaces: ListeningPlaces? = null,
   onRecord: () -> Unit,
   onRecover: () -> Unit,
   onKeepLocal: () -> Unit,
@@ -1700,6 +1703,7 @@ internal fun NotebookEditor(
     session = session,
     player = player,
     visible = voices,
+    leftAt = { listeningPlaces?.run { version; of(note, it) } },
     onDismiss = voiceEdits::close,
     onRecord = onRecord,
     play = ::play,

@@ -80,6 +80,9 @@ import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOwner
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.quaderno.playback.ListeningPlace
+import dev.pampa.pampanotes.quaderno.playback.ListeningPlaces
+import dev.pampa.pampanotes.quaderno.editor.isOnlyAVoice
 import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryImport
 import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryResult
 import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryReview
@@ -289,6 +292,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
   val media = if (openPdf == null) NotebookMedia(application, store) else NotebookMedia(application, store, openPdf)
   val reading = ReadingPositions(application.getSharedPreferences("quaderno.reading", Application.MODE_PRIVATE))
+  /** Lotto CW · Where each voice was left. */
+  val listeningPlaces = ListeningPlaces(application.getSharedPreferences("quaderno.reading", Application.MODE_PRIVATE))
   val files = NotebookFiles(application, store, media, printWriter)
   /** N6 + Lotto F · Condivisione verso altre app (PDF, PNG, audio pulito, trascrizione), vietata sulle note bloccate. */
   val share = NotebookShare(application, media, pdfWriter = printWriter, store = store)
@@ -915,6 +920,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
     }
     player.permit = ::mayListen
+    viewModelScope.launch {
+      player.state.collect { playback ->
+        // A cut which is being tried is not a lesson which is being heard.
+        if (playback.partId == null || playback.preview) listeningPlaces.flush()
+        else session?.let { listeningPlaces.follow(it.state.value.document, playback) }
+      }
+    }
     // A note which has been closed, an import or a request which has just ended, another computer.
     viewModelScope.launch {
       snapshotFlow { Triple(session?.noteId, busy, computerLink.linked) }.collect { (_, waiting, _) -> if (!waiting) computerWork.look() }
@@ -1170,9 +1182,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       clearReference()
       leaveEditor(active)
       leftEditor = true
-      withContext(Dispatchers.IO) {
+      val moving = active.state.value.document.recordings.firstOrNull { it.id == recordingId }
+      val (_, target) = withContext(Dispatchers.IO) {
         store.moveRecording(sourceId, targetNoteId, recordingId, allowedNote)
       }
+      if (moving != null) listeningPlaces.moved(moving, target)
       message = context.getString(R.string.qlottoc_voice_moved)
     } finally {
       if (unlockedTarget && targetNoteId != sourceId) {
@@ -1286,6 +1300,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   override fun onCleared() {
     context.unregisterComponentCallbacks(memoryCallbacks)
+    listeningPlaces.flush()
     foregroundGeneration.value = null
     dropInkWindow()
     access.protectedId?.let(::revokeClipboard)
@@ -1402,6 +1417,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     catalog = withContext(Dispatchers.IO) { store.catalog() }
     val (locked, open) = catalog.notes.partition { it.locked }
     reading.protect(locked.mapTo(hashSetOf()) { it.id }, open.mapTo(hashSetOf()) { it.id })
+    listeningPlaces.protect(locked.mapTo(hashSetOf()) { it.id }, open.mapTo(hashSetOf()) { it.id })
     // D54 · The pane still holds the copy read before the note was protected.
     referenceDoc?.info?.let { shown -> if (!shown.locked && locked.any { it.id == shown.id }) clearReference() }
     // And the saved state still holds the first line of the open one.
@@ -2148,6 +2164,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** D54 · What is still shown or kept of [id] outside of its file. Before it is protected. */
   private fun letGoOf(id: String) {
+    reading.protect(setOf(id), emptySet())
+    listeningPlaces.protect(setOf(id), emptySet())
     revokeClipboard(id)
     forgetOpenedTitle()
     aria.dismiss()
@@ -2202,7 +2220,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val card = now?.info ?: document.info.copy(locked = true)
       withContext(Dispatchers.Main.immediate) {
         catalog = catalog.copy(notes = catalog.notes.map { if (it.id == id) card else it })
-        if (card.locked) reading.protect(setOf(id), emptySet())
+        if (card.locked) {
+          reading.protect(setOf(id), emptySet())
+          listeningPlaces.protect(setOf(id), emptySet())
+        }
       }
       if (card.locked) {
         WaveformCache.forget(document.audioDigests())
@@ -2236,7 +2257,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun forgetMissing() {
-    device.keepOnly(catalog.notes.mapTo(hashSetOf()) { it.id })
+    // One which cannot be read today is not one which has gone.
+    if (catalog.unreadable > 0) return
+    val here = catalog.notes.mapTo(hashSetOf()) { it.id }
+    device.keepOnly(here)
+    listeningPlaces.keepOnly(here)
   }
 
   private fun offerUndo(title: String, action: () -> Unit) {
@@ -2450,11 +2475,38 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     openWithinOperation(id, authenticator, restorePage, jump)
   }
 
+  /** The voice which was left in the middle, among the notes which are [shown]. Not one of a long time ago. */
+  fun leftListening(since: Long, shown: Map<String, NoteInfo>): Pair<NoteInfo, ListeningPlace>? {
+    listeningPlaces.version
+    return listeningPlaces.newest().firstNotNullOfOrNull { place ->
+      shown[place.noteId]?.takeIf { !it.locked && it.trashedAt == null && place.at >= since && !place.away && it.id in catalog.durations && it.id !in catalog.unsupported && DocumentKind.isSupported(it.kind) }
+        ?.let { it to place }
+    }
+  }
+
+  /** It opens the note, and the voice goes on from where it was. */
+  fun resumeListening(place: ListeningPlace, authenticator: NoteAuthenticator? = null) = fromLibrary(R.string.qn_open_failed) {
+    openWithinOperation(place.noteId, authenticator, quietly = true)
+    val note = session?.takeIf { it.noteId == place.noteId }?.state?.value?.document ?: return@fromLibrary
+    if (note.draft != null || isActiveRecording()) {
+      message = recordingBlock()
+      return@fromLibrary
+    }
+    val left = note.recordings.firstOrNull { it.id == place.recordingId }?.let { listeningPlaces.of(note, it) }
+    if (left != null) player.play(note, left.partId, left.positionMs) else {
+      // It is not there any more: it is not offered again.
+      listeningPlaces.settle(note)
+      if (note.recordings.isNotEmpty()) voiceEdits.visible = true
+    }
+  }
+
+  /** [quietly]: what is opened together with the note is decided by who opens it. */
   private suspend fun openWithinOperation(
     id: String,
     authenticator: NoteAuthenticator? = null,
     restorePage: String? = null,
     jump: SearchJump? = null,
+    quietly: Boolean = false,
   ) {
     val inspection = withContext(Dispatchers.IO) { store.inspect(id) }
     val folders = context.notebookFolders()
@@ -2509,7 +2561,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     try {
       activate(opening, restorePage = restorePage)
+      // As it was left on the disk, by whoever wrote it last.
+      listeningPlaces.settle(doc)
       pendingSearchJump = jump
+      // A note which is only a voice: there is nothing to see on its page, and whoever opens it wants to hear it.
+      if (jump == null && restorePage == null && !quietly && doc.draft == null && doc.isOnlyAVoice()) voiceEdits.visible = true
     } catch (error: Throwable) {
       QuadernoMetrics.cancelOpen(id)
       if (preUnlocked) access = access.revoke(id)
@@ -2850,6 +2906,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun onAppBackground() {
+    listeningPlaces.flush()
     // Of what was done in a note nothing is said over the cover of it, nor to who comes back later.
     passing = null
     keepTable()
@@ -3019,6 +3076,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun clearRecentsAndPositions() {
     device.clearRecent()
     reading.clear()
+    listeningPlaces.clear()
     say(R.string.qnav_settings_clear_recents_done)
   }
 
@@ -3892,7 +3950,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     player.stop()
     clearReference()
-    leaveEditor(active)
+    leaveEditor(active, written = false)
     if (copy.missingMedia.isNotEmpty()) message = context.getString(R.string.qn_copy_missing)
   }
 
@@ -3978,6 +4036,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         return@operation
       }
       val bgBefore = backgroundGeneration
+      if (disk.info.locked) {
+        reading.protect(setOf(noteId), emptySet())
+        listeningPlaces.protect(setOf(noteId), emptySet())
+      }
       var replaced = disk.revision to disk.info.locked
       var mine = local
       // After the first write there is no going back: what was drawn or typed meanwhile is mine too, and follows it.
@@ -4004,10 +4066,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         revokeClipboard(noteId)
         closingLocked = true
       }
-      leaveEditor(active)
+      leaveEditor(active, written = false)
       if (stillUnlocked) access = access.grant(noteId)
       refresh()
-      openWithinOperation(noteId, authenticator)
+      openWithinOperation(noteId, authenticator, quietly = true)
     }
   }
 
@@ -4033,10 +4095,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val stillUnlocked = !relocked && id in unlockedNoteIds && backgroundGeneration == bgBefore
       player.stop()
       clearReference()
-      leaveEditor(active)
+      leaveEditor(active, written = false)
       if (stillUnlocked) access = access.grant(id)
       refresh()
-      openWithinOperation(id, authenticator)
+      openWithinOperation(id, authenticator, quietly = true)
     }
   }
 
@@ -4317,7 +4379,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
-  private fun leaveEditor(active: NotebookSession) {
+  /** [written]: what is in the editor is what is on the disk. In a conflict it can be thrown away, or go into another note. */
+  private fun leaveEditor(active: NotebookSession, written: Boolean = true) {
     editorDrafts.retireInput(active)
     separateInk = null
     chosenBefore = null
@@ -4329,6 +4392,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     bornFromShortcut = null
     flushSearchIndexNowAsync()
     reading.save(active.noteId, active.state.value.page.id, active.state.value.document.info.locked)
+    if (written) listeningPlaces.settle(active.state.value.document)
+    listeningPlaces.flush()
     pageObserver?.cancel()
     pageObserver = null
     saved.remove<String>("page")

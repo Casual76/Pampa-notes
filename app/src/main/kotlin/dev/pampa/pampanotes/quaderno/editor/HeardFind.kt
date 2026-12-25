@@ -81,3 +81,8 @@ internal fun NotebookDocument.heardTime(recording: Recording, at: AudioAnchor): 
   }
   return before
 }
+
+/** Nothing written, drawn or stuck on it: only what was recorded. */
+internal fun NotebookDocument.isOnlyAVoice(): Boolean = recordings.any { it.parts.isNotEmpty() } && pages.all { page ->
+  page.text.value.isBlank() && page.text.tables.isEmpty() && page.strokes.isEmpty() && page.images.isEmpty() && page.pdf == null
+}

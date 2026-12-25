@@ -87,6 +87,7 @@ import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
 import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
 import dev.pampa.pampanotes.quaderno.editor.folderPaths
 import dev.pampa.pampanotes.quaderno.editor.ReferenceNotePane
+import dev.pampa.pampanotes.quaderno.library.ResumeListening
 import dev.pampa.pampanotes.quaderno.library.DocumentTypes
 import dev.pampa.pampanotes.quaderno.library.LibraryExtras
 import dev.pampa.pampanotes.quaderno.library.LibraryToolbarTouches
@@ -193,7 +194,7 @@ class QuadernoActivity : ComponentActivity() {
         intent.clipData = null
         model.openSearchFromShortcut()
       }
-      Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, Intent.ACTION_VIEW -> {
+      Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, Intent.ACTION_VIEW, Intent.ACTION_PROCESS_TEXT -> {
         val shared = readShared(intent, packageName)
         intent.action = Intent.ACTION_MAIN
         // H1-a · replaceExtras(null) evita BaseBundle.unparcel() su extra malformati su API 26–32.
@@ -243,6 +244,8 @@ private fun sharedUris(intent: Intent, ownPackageName: String): Set<Uri> {
 
 /** Ogni extra si legge da solo: uno malformato non si porta via gli altri. */
 internal fun readShared(intent: Intent, ownPackageName: String = ""): SharedContent {
+  // Some words chosen in another app: only those, whatever else comes with them.
+  if (intent.action == Intent.ACTION_PROCESS_TEXT) return SharedContent(emptyList(), 0, runCatching { intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT) }.getOrNull())
   val uris = extractSharedUris(intent, ownPackageName)
   val refused = sharedUris(intent, ownPackageName).size - uris.size
   if (intent.action == Intent.ACTION_VIEW) return SharedContent(uris, refused)
@@ -442,6 +445,9 @@ private fun FingerNotice(notices: FluidNotificationHostState, draw: () -> Unit, 
 }
 
 private const val UNDO_SECONDS = 8
+/** A lesson left in the middle is offered again for two weeks. */
+private const val RESUME_DAYS = 14L
+private val BACKUP_TYPES = arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
 /** Fewer sheets than these are ready before one has read how many they are. */
 private const val LONG_PDF = 20
 
@@ -461,6 +467,13 @@ private fun NotebookPages(
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
   val resources = LocalResources.current
+  val openOldLibrary = {
+    try {
+      old.launch(BACKUP_TYPES)
+    } catch (_: ActivityNotFoundException) {
+      model.message = resources.getString(R.string.qn_import_failed)
+    }
+  }
   val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
   var allowed by rememberSaveable { mutableStateOf(false) }
   val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -606,7 +619,7 @@ private fun NotebookPages(
         onReducedMotion = model.device::chooseReducedMotion,
         lastBackupLabel = model.device.lastBackupVerified,
         onOpenBackupFolder = model::requestBackupFolderPicker,
-        onOpenOldLibrary = { old.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+        onOpenOldLibrary = openOldLibrary,
         wheelQuickAction = model.device.wheelQuickAction,
         onWheelQuickAction = model.device::chooseWheelQuickAction,
         computerStatus = { computerStatus(model.computerLink.linked, model.computerWork.state.collectAsState().value) },
@@ -661,6 +674,12 @@ private fun NotebookPages(
           toolbar = libraryToolbar,
           opened = model.device.opened.at,
           recordings = model.recordingsOnly,
+          resume = remember(catalog) { System.currentTimeMillis() - RESUME_DAYS * 86_400_000L }.let { since -> { shown ->
+            model.leftListening(since, shown)?.let { (note, place) ->
+              ResumeListening(note.title.ifBlank { resources.getString(R.string.note_untitled) }, place.heardMs) { model.resumeListening(place, authenticator) }
+            }
+          } },
+          onOldLibrary = openOldLibrary,
           types = DocumentTypes.available(model.device.previewTypes),
           onSettings = model::openSettings,
           onDeleteFolder = model::deleteFolder,
@@ -781,6 +800,7 @@ private fun NotebookPages(
                     media = model.media,
                     player = model.player,
                     voiceEdits = model.voiceEdits,
+                    listeningPlaces = model.listeningPlaces,
                     onRecord = {
                       model.requestRecordingPermission()
                       launchMicPermission()
