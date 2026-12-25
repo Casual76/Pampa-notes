@@ -13,7 +13,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
+import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import java.io.File
@@ -31,10 +33,17 @@ import org.robolectric.shadows.ShadowLooper
 
 /** A folder of the device, as the file manager gives it. */
 private class Drive(private val root: File) : ContentProvider() {
+  /** A folder whose permission was taken back, and another provider's own columns. */
+  var denied: String? = null
+  var columns: List<String>? = null
+  var flags = emptyMap<String, Int>()
+  /** It does not answer until this is open. */
+  var gate: java.util.concurrent.CountDownLatch? = null
   override fun onCreate() = true
   private fun file(id: String) = if (id == "radice") root else File(root, id.removePrefix("radice/"))
   override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor {
-    val columns = requireNotNull(projection)
+    gate?.await()
+    val columns = columns?.toTypedArray() ?: requireNotNull(projection)
     val rows = MatrixCursor(columns)
     fun row(id: String) = rows.addRow(columns.map { column ->
       when (column) {
@@ -42,10 +51,12 @@ private class Drive(private val root: File) : ContentProvider() {
         Document.COLUMN_MIME_TYPE -> if (file(id).isDirectory) Document.MIME_TYPE_DIR else "application/octet-stream"
         Document.COLUMN_SIZE -> file(id).length()
         Document.COLUMN_DISPLAY_NAME -> file(id).name
+        Document.COLUMN_FLAGS -> flags[file(id).name] ?: 0
         else -> null
       }
     })
     val id = DocumentsContract.getDocumentId(uri)
+    if (denied != null && id.endsWith(denied!!)) throw SecurityException("permission revoked")
     if (uri.lastPathSegment == "children") file(id).listFiles().orEmpty().forEach { row("$id/${it.name}") } else row(id)
     return rows
   }
@@ -63,13 +74,16 @@ class LottoCLTest {
   @get:Rule val folder = TemporaryFolder()
   private val app = ApplicationProvider.getApplicationContext<Application>()
   private val tree = DocumentsContract.buildTreeDocumentUri("prova.disco", "radice")
-  private val disk by lazy { folder.newFolder("Semestre").also { ShadowContentResolver.registerProviderInternal("prova.disco", Drive(it)) } }
+  private lateinit var drive: Drive
+  private val disk by lazy { folder.newFolder("Semestre").also { drive = Drive(it); ShadowContentResolver.registerProviderInternal("prova.disco", drive) } }
   private fun put(path: String, text: String = path) = File(disk, path).apply {
     parentFile!!.mkdirs()
     writeText(text)
     // Robolectric does not open the files of a provider by itself.
     org.robolectric.Shadows.shadowOf(app.contentResolver).registerInputStreamSupplier(DocumentsContract.buildDocumentUriUsingTree(tree, "radice/$path")) { inputStream() }
   }
+  /** The library of the test before is still in memory. */
+  @org.junit.Before fun empty() { runBlocking { app.libraryPreferences.updateData { LibraryPreferences() } } }
   private val model by lazy { QuadernoViewModel(app, SavedStateHandle()) }
   private fun ready() {
     val end = System.nanoTime() + 60_000_000_000L
@@ -136,7 +150,79 @@ class LottoCLTest {
     repeat(6) { put("n$it.txt") }
     assertThrows(FolderTooLarge::class.java) { app.contentResolver.filesIn(tree, most = 5) }
     assertEquals(6, app.contentResolver.filesIn(tree, most = 6).files.size)
-    for ((name, mime) in listOf("a.sdocx" to null, "B.PDF" to null, "voce.m4a" to "audio/mp4", "foto" to "image/png")) assertTrue(name, mayBeANote(name, mime))
-    for ((name, mime) in listOf("a.xlsx" to "text/plain", "desktop.ini" to null, "senza" to null, "film.mkv" to "video/x-matroska")) assertFalse(name, mayBeANote(name, mime))
+    for ((name, mime) in listOf("a.sdocx" to null, "B.PDF" to null, "voce.m4a" to "audio/mp4", "foto" to "image/png",
+      "Lezione 1.2" to "application/pdf", "Cap. 3" to "text/plain", "Fisica" to "application/sdocx", "Appunti" to "application/vnd.pampa.notes")) assertTrue(name, mayBeANote(name, mime))
+    for ((name, mime) in listOf("a.xlsx" to "text/plain", "desktop.ini" to null, "senza" to null, "film.mkv" to "video/x-matroska",
+      "lezione.mp4" to "video/mp4", "conti.csv" to "text/csv")) assertFalse(name, mayBeANote(name, mime))
+  }
+
+  /** From the review: a note in a folder which was thrown away in the meantime would not be seen anywhere. */
+  @Test fun aFolderThrownAwayInTheMeantimeStopsEverything() {
+    runBlocking { app.libraryPreferences.updateData { it.put("sem", LibraryFolder("Semestre")).put("fis", LibraryFolder("Fisica", "sem")) } }
+    put("Fisica/Onde.txt")
+    put("Chimica/Atomo.txt")
+    ready()
+    model.importFolder = NoteInfo.ROOT
+    model.chooseFolder(tree)
+    ready()
+    assertEquals(1, requireNotNull(model.batch).folders!!.created.size)
+    val binned = runBlocking { app.libraryPreferences.updateData { it.trashFolder("fis", 9L) } }
+    model.confirmBatch(false)
+    ready()
+    assertNotNull(model.message)
+    assertTrue(NotebookStore(File(app.filesDir, "quaderno")).list().isEmpty())
+    assertEquals("and no folder is left without its notes", binned.folders, library().folders)
+  }
+
+  @Test fun foldersOfAnImportWhichNeverEndedGoAway() {
+    ArrivingFolders(app).begin(setOf("fuori", "dentro", "piena"))
+    runBlocking {
+      app.libraryPreferences.updateData { it.put("fuori", LibraryFolder("Fuori")).put("dentro", LibraryFolder("Dentro", "fuori")).put("piena", LibraryFolder("Piena")).put("mia", LibraryFolder("Mia")) }
+    }
+    NotebookStore(File(app.filesDir, "quaderno")).save(NotebookDocument(info = NoteInfo(title = "Entrata", folderId = "piena")))
+    ready()
+    assertEquals(setOf("piena", "mia"), library().folders.keys)
+    runBlocking { ArrivingFolders(app).sweep { error("there is nothing to look at") } }
+  }
+
+  @Test fun aDiskWhichDoesNotAnswerCanBeLeft() {
+    put("Onde.txt")
+    ready()
+    drive.gate = java.util.concurrent.CountDownLatch(1)
+    model.chooseFolder(tree)
+    repeat(20) { ShadowLooper.idleMainLooper(); Thread.sleep(5) }
+    assertTrue(model.busy)
+    model.stopPreparing()
+    ready()
+    assertNull(model.batch)
+    drive.gate!!.countDown()
+  }
+
+  @Test fun otherProvidersAnswerInTheirOwnWay() {
+    put("Fisica/Onde.txt")
+    put("Fisica/Appunti.gdoc.txt")
+    put("Chiusa/Atomo.txt")
+    drive.denied = "Chiusa"
+    drive.flags = mapOf("Appunti.gdoc.txt" to Document.FLAG_VIRTUAL_DOCUMENT)
+    drive.columns = listOf(Document.COLUMN_MIME_TYPE, Document.COLUMN_FLAGS, Document.COLUMN_SIZE, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_DOCUMENT_ID)
+    val found = app.contentResolver.filesIn(tree)
+    assertEquals(listOf(listOf("Semestre", "Fisica") to "Onde.txt"), found.files.map { it.path to it.name })
+    assertEquals(1, found.others)
+    assertEquals(listOf(ImportFailure("Chiusa", R.string.qlottocl_folder_closed)), found.closed)
+    // Without a name there is still what is inside.
+    drive.denied = null
+    drive.columns = listOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE)
+    assertEquals("nothing here says what it is", 3, app.contentResolver.filesIn(tree).others)
+    drive.denied = "radice"
+    drive.columns = null
+    assertThrows(java.io.IOException::class.java) { app.contentResolver.filesIn(tree) }
+  }
+
+  @Test fun aFolderTooFarInIsSaid() {
+    put((1..22).joinToString("/") { "f$it" } + "/Onde.txt")
+    put("Luce.txt")
+    val found = app.contentResolver.filesIn(tree)
+    assertEquals(listOf("Luce.txt"), found.files.map { it.name })
+    assertEquals(listOf(R.string.qlottocl_folder_deep), found.closed.map { it.reason })
   }
 }

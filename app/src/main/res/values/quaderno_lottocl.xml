@@ -3,6 +3,10 @@
   <string name="qlottocl_import_folder">Importa una cartella</string>
   <string name="qlottocl_folder_large">In questa cartella ci sono più di %1$d file. Scegline una più interna.</string>
   <string name="qlottocl_folder_empty">In questa cartella non ci sono file che possano diventare note.</string>
+  <string name="qlottocl_folder_many">In questa cartella ci sono troppe sottocartelle. Scegline una più interna.</string>
+  <string name="qlottocl_folder_unread">Non riesco a leggere quello che c’è in questa cartella. Prova con una più interna.</string>
+  <string name="qlottocl_folder_closed">Questa cartella non si riesce a leggere. Il resto si può importare.</string>
+  <string name="qlottocl_folder_deep">Questa cartella è troppo interna. Importala da sola.</string>
   <string name="qlottocl_where">Dove vanno</string>
   <string name="qlottocl_only_to_check">Mostra solo le copie da controllare (%1$d)</string>
   <string name="qlottocl_join_detail">Le pagine si mettono in fila in quest’ordine. Le note di partenza restano, con le loro registrazioni.</string>

@@ -16,25 +16,28 @@ class FolderPlan internal constructor(val destinations: List<String>, val create
  * its capitals and its accents were written. One in the bin does not count.
  */
 fun LibraryPreferences.planFolders(into: String, paths: List<List<String>>, id: () -> String = ::newId): FolderPlan {
-  require(classified(into))
-  fun key(name: String) = Normalizer.normalize(name.trim(), Normalizer.Form.NFC).lowercase(Locale.ROOT)
+  require(classified(into) && !inTrash(into))
+  fun key(name: String) = Normalizer.normalize(name.trim().lowercase(Locale.ROOT), Normalizer.Form.NFC)
   val known = hashMapOf<Pair<String, String>, String>()
   for ((folderId, folder) in folders) {
-    if (folder.trashedAt == null && !folder.reconstructed && folder.name.isNotBlank()) known.putIfAbsent(folder.parentId to key(folder.name), folderId)
+    if (!folder.reconstructed && folder.name.isNotBlank() && !inTrash(folderId)) known.putIfAbsent(folder.parentId to key(folder.name), folderId)
   }
   val created = linkedMapOf<String, LibraryFolder>()
   val destinations = paths.map { path ->
-    path.map { it.trim() }.filter { it.isNotEmpty() }.fold(into) { parent, name ->
-      known.getOrPut(parent to key(name)) {
-        id().also { created[it] = LibraryFolder(name.take(MAX_NAME).trimEnd { c -> c.isHighSurrogate() }.trim().ifEmpty { "…" }, parent) }
-      }
+    // As it will be called here: a second time it is found by that name.
+    path.map { it.filterNot(Char::isISOControl).trim().take(MAX_NAME).trimEnd { c -> c.isHighSurrogate() }.trim() }.filter { it.isNotEmpty() }.fold(into) { parent, name ->
+      known.getOrPut(parent to key(name)) { id().also { created[it] = LibraryFolder(name, parent) } }
     }
   }
   return FolderPlan(destinations, created)
 }
 
-/** The folders of [plan] which have at least one of the notes in [used], and the ones around them: an empty one is not left behind. */
+/**
+ * The folders of [plan] which have at least one of the notes in [used], and the ones around them: an empty one is not left behind. If in
+ * the meantime one of them was thrown away nothing is made at all: a note in there would not be seen anywhere.
+ */
 fun LibraryPreferences.withFolders(plan: FolderPlan, used: Set<String>): LibraryPreferences {
+  require(used.all { it in plan.created && it !in folders || classified(it) && !inTrash(it) })
   val needed = hashSetOf<String>()
   for (start in used) {
     var cursor: String? = start
@@ -48,11 +51,16 @@ fun LibraryPreferences.withFolders(plan: FolderPlan, used: Set<String>): Library
 }
 
 /** The notes did not come in: what was made for them goes away, unless something else is there by now. */
-fun LibraryPreferences.withoutFolders(plan: FolderPlan, used: Set<String>): LibraryPreferences {
+fun LibraryPreferences.withoutFolders(plan: FolderPlan, used: Set<String>): LibraryPreferences =
+  withoutEmpty(plan.created.keys.filterTo(linkedSetOf()) { folders[it] == plan.created[it] }, used)
+
+/** Of the folders in [ids] the ones with nothing inside go away, from the inmost one. */
+fun LibraryPreferences.withoutEmpty(ids: Set<String>, used: Set<String>): LibraryPreferences {
   var left = folders
-  for (folderId in plan.created.keys.reversed()) {
-    if (folderId in left && folderId !in used && left[folderId] == plan.created[folderId] && left.values.none { it.parentId == folderId }) left = left - folderId
-  }
+  do {
+    val empty = ids.filter { id -> id in left && id !in used && left.values.none { it.parentId == id } }
+    left = left - empty.toSet()
+  } while (empty.isNotEmpty())
   return if (left.size == folders.size) this else copy(folders = left).visit(currentId.takeIf { it == LibraryPreferences().currentId || it in left } ?: LibraryPreferences().currentId)
 }
 

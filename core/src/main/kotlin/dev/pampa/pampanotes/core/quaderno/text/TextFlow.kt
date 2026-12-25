@@ -73,22 +73,19 @@ internal fun List<NotePage>.linkedAs(old: List<NotePage>, among: List<NotePage>)
 /** The text of the page before goes on here, on paper as wide as that: the lines of one page have room on the other. */
 internal fun NotePage.flowsFrom(previous: NotePage) = continuesText(previous) && width == previous.width
 
-/** Where the page which was the [number]th one in the file it comes from is now: the ones which were born for the text do not count. */
-fun NotebookDocument.placeOfOriginal(number: Int): Int {
-  var left = number
-  for ((i, page) in pages.withIndex()) if (page.textJoint?.own != true && left-- == 0) return i
-  return number.coerceAtMost(pages.lastIndex)
-}
-
 /** Which page of the file it comes from this one is. Only for the notes in which something was said about their pages. */
 private const val SOURCE_PAGE = "source.page"
 
 internal fun NotePage.withSourcePage(number: Int): NotePage =
   if (attributes.size >= NotebookDocument.MAX_PAGE_ATTRIBUTES) this else copy(attributes = attributes + (SOURCE_PAGE to number.toString()))
 
+/** A copy is not the page of the file any more: that one is where it was, or is not there. */
+internal fun NotePage.withoutSourcePage(): NotePage = if (SOURCE_PAGE in attributes) copy(attributes = attributes - SOURCE_PAGE) else this
+
 /** Where that page is now, wherever it has been moved and whatever is before it. Null when it is not there any more. */
 fun NotebookDocument.placeOfSourcePage(number: Int): Int? {
-  if (pages.none { SOURCE_PAGE in it.attributes }) return placeOfOriginal(number)
+  // In a note which came in before pages said it, they can only be counted: the ones which were born for the text are not of the file.
+  if (pages.none { SOURCE_PAGE in it.attributes }) return pages.indices.filter { pages[it].textJoint?.own != true }.getOrNull(number)
   return pages.indexOfFirst { it.attributes[SOURCE_PAGE] == number.toString() }.takeIf { it >= 0 }
 }
 

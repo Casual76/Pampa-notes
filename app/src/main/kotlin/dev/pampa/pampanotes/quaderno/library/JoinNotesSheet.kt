@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -17,6 +18,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassSheet
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffold
 import dev.antigravity.fluidengine.ui.fluid.icons.*
+import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
@@ -43,21 +45,25 @@ internal fun JoinNotesSheet(notes: List<NoteInfo>, folderName: (String) -> Strin
       },
     ) {
       FluidListGroup {
+        // The row goes with its note: who listens to the screen stays on the same one.
         shown.forEachIndexed { index, note ->
-          val name = note.title.ifBlank { stringResource(R.string.qn_untitled) }
-          fun move(by: Int) { order = shown.map { it.id }.toMutableList().apply { add(index + by, removeAt(index)) } }
-          FluidListRow(
-            title = "${index + 1}. $name",
-            subtitle = folderName(note.folderId),
-            disclosure = false,
-            modifier = Modifier.testTag("qjoin:${note.id}"),
-            badge = {
-              Row {
-                FluidBarAction(FluidIcons.ArrowUpward, stringResource(R.string.qlottocl_join_up, name), { move(-1) }, enabled = index > 0)
-                FluidBarAction(FluidIcons.ArrowDownward, stringResource(R.string.qlottocl_join_down, name), { move(1) }, enabled = index < shown.lastIndex)
-              }
-            },
-          )
+          key(note.id) {
+            if (index > 0) FluidListDivider()
+            val name = note.title.ifBlank { stringResource(R.string.qn_untitled) }
+            fun move(by: Int) { order = shown.map { it.id }.toMutableList().apply { add(index + by, removeAt(index)) } }
+            FluidListRow(
+              title = "${index + 1}. $name",
+              subtitle = folderName(note.folderId),
+              disclosure = false,
+              modifier = Modifier.testTag("qjoin:${note.id}"),
+              badge = {
+                Row {
+                  FluidBarAction(FluidIcons.ArrowUpward, stringResource(R.string.qlottocl_join_up, name), { move(-1) }, enabled = index > 0)
+                  FluidBarAction(FluidIcons.ArrowDownward, stringResource(R.string.qlottocl_join_down, name), { move(1) }, enabled = index < shown.lastIndex)
+                }
+              },
+            )
+          }
         }
       }
       shown.firstOrNull()?.let { Text(stringResource(R.string.qlottocl_join_where, folderName(it.folderId))) }

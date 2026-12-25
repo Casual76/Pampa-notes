@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.text
 
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.editing.duplicated
 import dev.pampa.pampanotes.core.quaderno.editing.findTyped
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
@@ -538,6 +539,11 @@ class TextFlowTest {
     assertEquals(listOf(0, 2, 3), note(a, page("bianca"), b, c).run { (0..2).map(::placeOfSourcePage) })
     assertEquals(listOf(2, null, 0), note(c, page("bianca"), a).run { (0..2).map(::placeOfSourcePage) })
     assertEquals("a note from before counts them", 1, note(page("a"), page("b")).placeOfSourcePage(1))
+    assertNull("and does not say another one for a page which is not there", note(page("a"), page("b")).placeOfSourcePage(4))
+    // A copy of a page, here or from another note, is not the one of the file.
+    val copy = listOf(b).duplicated().single()
+    assertEquals(listOf(1, 2), note(copy, a, b).run { listOf(0, 1).map(::placeOfSourcePage) })
+    assertNull(note(copy, a).placeOfSourcePage(1))
   }
 
   /** From the review: a list which begins above, goes on for three pages, changes place, or is between many tables. */
@@ -678,7 +684,7 @@ class TextFlowTest {
     assertEquals(listOf("uno", "1\n2\n3", "4"), session.texts)
     session.undo()
     assertEquals(listOf("uno"), session.texts)
-    assertEquals(1, NotebookDocument(paginated = true, pages = listOf(page("a"), page("n").withTextJoint(TextJoint("a", own = true))!!, page("b"))).run { placeOfOriginal(0) + placeOfOriginal(1) - 1 })
+    assertEquals(listOf(0, 2), NotebookDocument(paginated = true, pages = listOf(page("a"), page("n").withTextJoint(TextJoint("a", own = true))!!, page("b"))).run { listOf(0, 1).map(::placeOfSourcePage) })
   }
 
   /** A photo which had room on a high page does not go back, or on, to a lower one where it has not. */

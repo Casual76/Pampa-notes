@@ -36,8 +36,14 @@ class FolderPlanTest {
   @Test fun aFolderWhichHasGoneInTheMeantimeIsNotBroughtBack() {
     val plan = library.planFolders("fis", listOf(listOf("Laboratorio")), ::id)
     assertThrows(IllegalArgumentException::class.java) { library.trashFolder("uni", 9L).withFolders(plan, plan.destinations.toSet()) }
+    // Also one which was already there, and one in the bin is never where one begins.
+    assertThrows(IllegalArgumentException::class.java) { library.trashFolder("uni", 9L).withFolders(plan, setOf("fis")) }
+    assertThrows(IllegalArgumentException::class.java) { library.planFolders("old", listOf(listOf("x")), ::id) }
+    assertTrue("inside of the bin it does not count", "fis" !in library.trashFolder("uni", 9L).planFolders(root, listOf(listOf("Università", "Fisica")), ::id).destinations)
     val long = library.planFolders(root, listOf(listOf("x".repeat(500)), listOf("   "), listOf("a", "", "b")), ::id)
     assertEquals(200, long.created.values.first().name.length)
+    val entered = library.withFolders(long, long.destinations.toSet() - root)
+    assertTrue("a second time it is the same one", entered.planFolders(root, listOf(listOf("x".repeat(500)), listOf("A\n")), ::id).created.isEmpty())
     assertEquals(root, long.destinations[1])
     assertEquals(listOf("a", "b"), long.label(long.destinations[2], library, root))
   }
