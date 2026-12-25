@@ -921,7 +921,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     viewModelScope.launch {
       player.state.collect { playback ->
         // A cut which is being tried is not a lesson which is being heard.
-        if (playback.partId != null && player.previewing == null) session?.let { listeningPlaces.follow(it.state.value.document, playback) }
+        if (playback.partId == null || playback.preview) listeningPlaces.flush()
+        else session?.let { listeningPlaces.follow(it.state.value.document, playback) }
       }
     }
     // A note which has been closed, an import or a request which has just ended, another computer.
@@ -1182,6 +1183,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       withContext(Dispatchers.IO) {
         store.moveRecording(sourceId, targetNoteId, recordingId, allowedNote)
       }
+      listeningPlaces.moved(recordingId, targetNoteId, targetInspect.info.locked)
       message = context.getString(R.string.qlottoc_voice_moved)
     } finally {
       if (unlockedTarget && targetNoteId != sourceId) {
@@ -1295,6 +1297,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   override fun onCleared() {
     context.unregisterComponentCallbacks(memoryCallbacks)
+    listeningPlaces.flush()
     foregroundGeneration.value = null
     dropInkWindow()
     access.protectedId?.let(::revokeClipboard)
@@ -2158,6 +2161,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** D54 · What is still shown or kept of [id] outside of its file. Before it is protected. */
   private fun letGoOf(id: String) {
+    reading.protect(setOf(id), emptySet())
+    listeningPlaces.protect(setOf(id), emptySet())
     revokeClipboard(id)
     forgetOpenedTitle()
     aria.dismiss()
@@ -2249,7 +2254,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private fun forgetMissing() {
-    device.keepOnly(catalog.notes.mapTo(hashSetOf()) { it.id })
+    val here = catalog.notes.mapTo(hashSetOf()) { it.id }
+    device.keepOnly(here)
+    listeningPlaces.keepOnly(here)
   }
 
   private fun offerUndo(title: String, action: () -> Unit) {
@@ -2463,12 +2470,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     openWithinOperation(id, authenticator, restorePage, jump)
   }
 
-  /** The voice which was left in the middle, among the notes which can be shown. Not one of a long time ago. */
-  fun leftListening(since: Long): Pair<NoteInfo, ListeningPlace>? {
+  /** The voice which was left in the middle, among the notes which are [shown]. Not one of a long time ago. */
+  fun leftListening(since: Long, shown: Map<String, NoteInfo>): Pair<NoteInfo, ListeningPlace>? {
     listeningPlaces.version
-    val notes = catalog.notes.associateBy { it.id }
     return listeningPlaces.newest().firstNotNullOfOrNull { place ->
-      notes[place.noteId]?.takeIf { !it.locked && it.trashedAt == null && place.at >= since }?.let { it to place }
+      shown[place.noteId]?.takeIf { !it.locked && it.trashedAt == null && place.at >= since && it.id in catalog.durations && it.id !in catalog.unsupported && DocumentKind.isSupported(it.kind) }
+        ?.let { it to place }
     }
   }
 
@@ -2476,8 +2483,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun resumeListening(place: ListeningPlace, authenticator: NoteAuthenticator? = null) = fromLibrary(R.string.qn_open_failed) {
     openWithinOperation(place.noteId, authenticator, quietly = true)
     val note = session?.takeIf { it.noteId == place.noteId }?.state?.value?.document ?: return@fromLibrary
+    if (note.draft != null || isActiveRecording()) {
+      message = recordingBlock()
+      return@fromLibrary
+    }
     val left = note.recordings.firstOrNull { it.id == place.recordingId }?.let { listeningPlaces.of(note, it) }
-    if (left != null) player.play(note, left.partId, left.positionMs) else if (note.recordings.isNotEmpty()) voiceEdits.visible = true
+    if (left != null) player.play(note, left.partId, left.positionMs) else {
+      // It is not there any more: it is not offered again.
+      listeningPlaces.settle(note)
+      if (note.recordings.isNotEmpty()) voiceEdits.visible = true
+    }
   }
 
   /** [quietly]: what is opened together with the note is decided by who opens it. */
@@ -2543,7 +2558,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       activate(opening, restorePage = restorePage)
       pendingSearchJump = jump
       // A note which is only a voice: there is nothing to see on its page, and whoever opens it wants to hear it.
-      if (jump == null && restorePage == null && !quietly && doc.isOnlyAVoice()) voiceEdits.visible = true
+      if (jump == null && restorePage == null && !quietly && doc.draft == null && doc.isOnlyAVoice()) voiceEdits.visible = true
     } catch (error: Throwable) {
       QuadernoMetrics.cancelOpen(id)
       if (preUnlocked) access = access.revoke(id)
@@ -2884,6 +2899,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun onAppBackground() {
+    listeningPlaces.flush()
     // Of what was done in a note nothing is said over the cover of it, nor to who comes back later.
     passing = null
     keepTable()
@@ -4040,7 +4056,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       leaveEditor(active)
       if (stillUnlocked) access = access.grant(noteId)
       refresh()
-      openWithinOperation(noteId, authenticator)
+      openWithinOperation(noteId, authenticator, quietly = true)
     }
   }
 
@@ -4069,7 +4085,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       leaveEditor(active)
       if (stillUnlocked) access = access.grant(id)
       refresh()
-      openWithinOperation(id, authenticator)
+      openWithinOperation(id, authenticator, quietly = true)
     }
   }
 
@@ -4362,6 +4378,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     bornFromShortcut = null
     flushSearchIndexNowAsync()
     reading.save(active.noteId, active.state.value.page.id, active.state.value.document.info.locked)
+    listeningPlaces.settle(active.state.value.document)
+    listeningPlaces.flush()
     pageObserver?.cancel()
     pageObserver = null
     saved.remove<String>("page")

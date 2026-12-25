@@ -478,7 +478,9 @@ internal fun VoicePanel(
             if (left != null) {
               rowCount++
               FluidListRow(
-                title = stringResource(R.string.qlottocw_resume_from, elapsedLabel(left.heardMs)), subtitle = "",
+                title = stringResource(R.string.qlottocw_resume_from, elapsedLabel(left.heardMs)),
+                // With more than one of them, which one.
+                subtitle = if (note.recordings.size > 1) name else "", subtitleMaxLines = 1,
                 leading = { Icon(FluidIcons.PlayArrow, null) },
                 onClick = { onDismiss(); play(AudioAnchor(left.partId, left.positionMs, left.positionMs)) },
                 modifier = Modifier.testTag("qvoice:resume"),

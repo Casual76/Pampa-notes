@@ -244,11 +244,11 @@ private fun sharedUris(intent: Intent, ownPackageName: String): Set<Uri> {
 
 /** Ogni extra si legge da solo: uno malformato non si porta via gli altri. */
 internal fun readShared(intent: Intent, ownPackageName: String = ""): SharedContent {
+  // Some words chosen in another app: only those, whatever else comes with them.
+  if (intent.action == Intent.ACTION_PROCESS_TEXT) return SharedContent(emptyList(), 0, runCatching { intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT) }.getOrNull())
   val uris = extractSharedUris(intent, ownPackageName)
   val refused = sharedUris(intent, ownPackageName).size - uris.size
   if (intent.action == Intent.ACTION_VIEW) return SharedContent(uris, refused)
-  // Some words chosen in another app: only those, whatever else comes with them.
-  if (intent.action == Intent.ACTION_PROCESS_TEXT) return SharedContent(emptyList(), 0, runCatching { intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT) }.getOrNull())
   val text = runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT) }.getOrNull()
     ?: runCatching { intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.joinToString("\n") }.getOrNull()
     ?: runCatching { intent.clipData?.getItemAt(0)?.text }.getOrNull()
@@ -467,6 +467,13 @@ private fun NotebookPages(
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
   val resources = LocalResources.current
+  val openOldLibrary = {
+    try {
+      old.launch(BACKUP_TYPES)
+    } catch (_: ActivityNotFoundException) {
+      model.message = resources.getString(R.string.qn_import_failed)
+    }
+  }
   val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
   var allowed by rememberSaveable { mutableStateOf(false) }
   val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -612,7 +619,7 @@ private fun NotebookPages(
         onReducedMotion = model.device::chooseReducedMotion,
         lastBackupLabel = model.device.lastBackupVerified,
         onOpenBackupFolder = model::requestBackupFolderPicker,
-        onOpenOldLibrary = { old.launch(BACKUP_TYPES) },
+        onOpenOldLibrary = openOldLibrary,
         wheelQuickAction = model.device.wheelQuickAction,
         onWheelQuickAction = model.device::chooseWheelQuickAction,
         computerStatus = { computerStatus(model.computerLink.linked, model.computerWork.state.collectAsState().value) },
@@ -667,10 +674,12 @@ private fun NotebookPages(
           toolbar = libraryToolbar,
           opened = model.device.opened.at,
           recordings = model.recordingsOnly,
-          resume = model.leftListening(remember(catalog) { System.currentTimeMillis() - RESUME_DAYS * 86_400_000L })?.let { (note, place) ->
-            ResumeListening(note.title.ifBlank { stringResource(R.string.note_untitled) }, place.heardMs) { model.resumeListening(place, authenticator) }
-          },
-          onOldLibrary = { old.launch(BACKUP_TYPES) },
+          resume = remember(catalog) { System.currentTimeMillis() - RESUME_DAYS * 86_400_000L }.let { since -> { shown ->
+            model.leftListening(since, shown)?.let { (note, place) ->
+              ResumeListening(note.title.ifBlank { resources.getString(R.string.note_untitled) }, place.heardMs) { model.resumeListening(place, authenticator) }
+            }
+          } },
+          onOldLibrary = openOldLibrary,
           types = DocumentTypes.available(model.device.previewTypes),
           onSettings = model::openSettings,
           onDeleteFolder = model::deleteFolder,

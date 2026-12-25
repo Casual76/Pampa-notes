@@ -1510,16 +1510,20 @@ class NotebookPlayerTest {
     drain()
     assertEquals(0L, state.skippedMs)
     // Who tries a cut listens to what is there.
+    assertFalse(state.preview)
     player.play(note, "prima", preview = true)
     drain()
     track.sought()
     val before = track.seeks.size
     track.tick(3_100)
     assertEquals(before, track.seeks.size)
+    // Whoever hears of it later still knows that it was only a try.
+    assertTrue(state.preview)
     // «At the end of this part» was said of this one.
     player.restAfter(0)
     player.play(note, "seconda")
     drain()
+    assertFalse(state.preview)
     assertEquals(Rest.Never, state.rest)
   }
 

@@ -125,8 +125,8 @@ internal class ResumeListening(val title: String, val heardMs: Long, val go: () 
 internal class LibraryExtras(
   val opened: Map<String, Long> = emptyMap(),
   val recordings: Set<String> = emptySet(),
-  /** Lotto CW · The voice which was left in the middle: its note, the minute, and how to go on. */
-  val resume: ResumeListening? = null,
+  /** Lotto CW · The voice which was left in the middle, among the notes which are shown: its note, the minute, and how to go on. */
+  val resume: ((Map<String, NoteInfo>) -> ResumeListening?)? = null,
   /** The library of the app which came before, for whoever begins here. */
   val onOldLibrary: (() -> Unit)? = null,
   val types: List<DocumentType> = DocumentTypes.available(),
@@ -1032,11 +1032,11 @@ internal fun LibraryBrowser(
           }
         }
       } else {
-      val resume = extras.resume?.takeIf { !selecting && !filtered && (view == LibraryView.Recordings || view == LibraryView.All) }
+      val resume = extras.resume?.takeIf { writes && !selecting && !filtered && (view == LibraryView.Recordings || view == LibraryView.All) }?.invoke(noteById)
       if (resume != null) item("resume") {
         FluidListGroup {
           FluidListRow(
-            title = stringResource(R.string.qlottocw_resume), subtitle = "${resume.title} · ${elapsedLabel(resume.heardMs)}",
+            title = stringResource(R.string.qlottocw_resume_listening, elapsedLabel(resume.heardMs)), subtitle = resume.title, subtitleMaxLines = 1,
             leading = { Icon(FluidIcons.PlayArrow, null) }, onClick = resume.go, modifier = Modifier.testTag("qlib:resume"),
           )
         }

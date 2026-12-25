@@ -21,8 +21,11 @@ internal data class ListeningPlace(val noteId: String, val recordingId: String, 
 internal class ListeningPlaces(private val preferences: SharedPreferences, private val now: () -> Long = System::currentTimeMillis) {
   /** By recording: the last one is the one which was heard last. */
   private val places = LinkedHashMap<String, ListeningPlace>()
+  /** The ones of the protected notes: they do not take the place of the others, and nothing is written when they change. */
+  private val secret = LinkedHashMap<String, ListeningPlace>()
   private val hidden = hashSetOf<String>()
   private var written: ListeningPlace? = null
+  private var unwritten = false
   /** For whoever shows them: one has been born, or has gone. */
   var version by mutableIntStateOf(0)
     private set
@@ -31,71 +34,132 @@ internal class ListeningPlaces(private val preferences: SharedPreferences, priva
     // A damaged preference is a place which was forgotten, and nothing more.
     val rows = runCatching { preferences.getString(KEY, null)?.takeIf { it.length <= 64 * 1024 }?.let(::JSONArray) }.getOrNull()
     if (rows != null) for (i in maxOf(0, rows.length() - CAPACITY) until rows.length()) {
-      val row = rows.optJSONArray(i) ?: continue
-      val ids = List(3) { row.optString(it, "") }
-      if (ids.any { !NotebookDocument.validId(it) }) continue
-      places[ids[1]] = ListeningPlace(ids[0], ids[1], ids[2], row.optLong(3), row.optLong(4), row.optLong(5))
+      val row = rows.optJSONArray(i)?.takeIf { it.length() == 6 } ?: continue
+      val ids = List(3) { row.opt(it) as? String }.filterNotNull().filter(NotebookDocument::validId)
+      val times = List(3) { row.opt(3 + it) as? Number }.filterNotNull().map { it.toLong() }
+      if (ids.size != 3 || times.size != 3 || times[0] < 0 || times[1] < LEAST_MS || times[2] !in 1..now() + 86_400_000L) continue
+      places[ids[1]] = ListeningPlace(ids[0], ids[1], ids[2], times[0], times[1], times[2])
     }
   }
 
   /** What the player says, many times in a second. It is written now and then, and when the voice stops. */
   fun follow(note: NotebookDocument, playback: Playback) {
-    val partId = playback.partId ?: return
+    val partId = playback.partId ?: return flush()
     if (playback.loading || playback.failed) return
     val recording = note.recordings.firstOrNull { voice -> voice.parts.any { it.id == partId } } ?: return
+    val part = recording.parts.first { it.id == partId }
+    val locked = note.info.locked || note.info.id in hidden
+    val kept = if (locked) secret else places
     val heard = note.heardTime(recording, AudioAnchor(partId, playback.positionMs, playback.positionMs))
     val left = recording.parts.sumOf { it.effectiveDurationMs } - heard
-    // At the beginning there is nothing to go back to, and at the end nothing is left.
-    if (heard < LEAST_MS || left < LEAST_MS) {
-      if (left < LEAST_MS && places.remove(recording.id) != null) { version++; write() }
+    // At the beginning there is nothing to go back to.
+    if (heard < LEAST_MS) return
+    // At the end nothing is left. A file can be shorter than it says, and the part which follows can be missing.
+    if (left < LEAST_MS || !playback.followed && playback.trimEndMs > 0 && playback.trimEndMs - playback.positionMs < LEAST_MS) {
+      if (kept.remove(recording.id) != null) { version++; if (!locked) write() }
       return
     }
-    val fresh = recording.id !in places
+    // Between a part and the next one.
+    if (playback.positionMs !in part.effectiveStartMs until part.effectiveEndMs) return
     val place = ListeningPlace(note.info.id, recording.id, partId, playback.positionMs, heard, now())
-    val before = places.remove(recording.id)
-    places[recording.id] = place
-    while (places.size > CAPACITY) places.remove(places.keys.first())
-    if (note.info.locked) hidden += note.info.id
-    val last = written
-    if (fresh || last?.recordingId != recording.id || last.partId != partId || kotlin.math.abs(last.positionMs - place.positionMs) >= EVERY_MS ||
-      !playback.playing && before != null && last.positionMs != place.positionMs) {
-      written = place
-      version++
-      write()
+    val before = kept.remove(recording.id)
+    kept[recording.id] = place
+    while (kept.size > CAPACITY) kept.remove(kept.keys.first())
+    if (locked) {
+      if (before == null) version++
+      return
     }
+    unwritten = unwritten || before?.positionMs != place.positionMs || before.partId != partId
+    val last = written
+    if (before == null || last?.recordingId != recording.id || last.partId != partId || kotlin.math.abs(last.positionMs - place.positionMs) >= EVERY_MS || !playback.playing) flush()
+  }
+
+  /** The voice has stopped, or the app may be closed from here on. */
+  fun flush() {
+    if (!unwritten) return
+    written = places.values.lastOrNull()
+    version++
+    write()
   }
 
   /** Null when there is nothing to go back to: it was never begun, it is over, or that part is not there any more. */
   fun of(note: NotebookDocument, recording: Recording): ListeningPlace? {
-    val place = places[recording.id]?.takeIf { it.noteId == note.info.id } ?: return null
+    val place = (places[recording.id] ?: secret[recording.id])?.takeIf { it.noteId == note.info.id } ?: return null
     val part = recording.parts.firstOrNull { it.id == place.partId } ?: return null
     if (part.needsReview || part.asset.sha256 in note.missingMedia || place.positionMs !in part.effectiveStartMs until part.effectiveEndMs) return null
-    return place.copy(heardMs = note.heardTime(recording, AudioAnchor(part.id, place.positionMs, place.positionMs)))
+    val heard = note.heardTime(recording, AudioAnchor(part.id, place.positionMs, place.positionMs))
+    if (heard < LEAST_MS || recording.parts.sumOf { it.effectiveDurationMs } - heard < LEAST_MS) return null
+    return place.copy(heardMs = heard)
   }
 
-  /** From the last one which was heard. */
+  /** From the last one which was heard. None of a protected note. */
   fun newest(): List<ListeningPlace> = places.values.toList().asReversed()
 
-  /** What the catalogue says now: the places of a protected note leave the preferences. */
+  /** The note as it is left: since they were heard, its recordings can be cut or gone. */
+  fun settle(note: NotebookDocument) = change { kept ->
+    for (place in kept.values.filter { it.noteId == note.info.id }) {
+      val now = note.recordings.firstOrNull { it.id == place.recordingId }?.let { of(note, it) }
+      if (now == null) kept.remove(place.recordingId) else kept[place.recordingId] = now
+    }
+  }
+
+  /** A recording is in another note now. */
+  fun moved(recordingId: String, noteId: String, locked: Boolean) {
+    val place = (places[recordingId] ?: secret[recordingId])?.copy(noteId = noteId) ?: return
+    if (locked) hidden += noteId
+    change { kept ->
+      kept.remove(recordingId)
+      if ((kept === secret) == locked) kept.add(place)
+    }
+  }
+
+  /** The other notes are not in the library any more. */
+  fun keepOnly(notes: Set<String>) = change { kept -> kept.values.removeAll { it.noteId !in notes } }
+
+  /** What the catalogue says now: the places of a protected note leave the preferences, and come back when it is not. */
   fun protect(locked: Set<String>, open: Set<String>) {
-    val seen = places.values.any { it.noteId in locked && it.noteId !in hidden }
     hidden -= open
     hidden += locked
-    if (seen) write()
+    val leaving = places.values.filter { it.noteId in locked }
+    val back = secret.values.filter { it.noteId in open }
+    if (leaving.isEmpty() && back.isEmpty()) return
+    change { kept ->
+      val (gone, come) = if (kept === places) leaving to back else back to leaving
+      gone.forEach { kept.remove(it.recordingId) }
+      come.forEach { kept.add(it) }
+    }
   }
 
   fun clear() {
     places.clear()
+    secret.clear()
     written = null
+    unwritten = false
     version++
     preferences.edit { remove(KEY) }
   }
 
+  /** In its place by when it was heard. */
+  private fun LinkedHashMap<String, ListeningPlace>.add(place: ListeningPlace) {
+    val all = (values + place).sortedBy { it.at }.takeLast(CAPACITY)
+    clear()
+    all.forEach { put(it.recordingId, it) }
+  }
+
+  private fun change(action: (LinkedHashMap<String, ListeningPlace>) -> Unit) {
+    val before = places.values.toList()
+    val hiddenBefore = secret.values.toList()
+    action(places)
+    action(secret)
+    val changed = places.values.toList() != before
+    if (changed || secret.values.toList() != hiddenBefore) version++
+    if (changed) write()
+  }
+
   private fun write() {
+    unwritten = false
     val rows = JSONArray()
-    for (place in places.values) if (place.noteId !in hidden) {
-      rows.put(JSONArray().put(place.noteId).put(place.recordingId).put(place.partId).put(place.positionMs).put(place.heardMs).put(place.at))
-    }
+    for (place in places.values) rows.put(JSONArray().put(place.noteId).put(place.recordingId).put(place.partId).put(place.positionMs).put(place.heardMs).put(place.at))
     preferences.edit { putString(KEY, rows.toString()) }
   }
 

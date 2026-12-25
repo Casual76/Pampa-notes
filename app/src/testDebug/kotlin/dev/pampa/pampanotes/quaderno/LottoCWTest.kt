@@ -12,6 +12,7 @@ import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.quaderno.playback.ListeningPlaces
 import dev.pampa.pampanotes.quaderno.playback.Playback
@@ -97,12 +98,104 @@ class LottoCWTest {
     rule.onAllNodesWithText(app.getString(R.string.qnav_all)).onFirst().performClick()
     ready()
     rule.onNodeWithTag("qlib:resume").assertExists()
-    rule.onNodeWithText("Ottica · 11:00").assertExists()
+    rule.onNodeWithText(app.getString(R.string.qlottocw_resume_listening, "11:00")).assertExists()
     rule.onNodeWithTag("qlib:resume").performClick()
     ready()
     assertEquals("a", model.session?.noteId)
     assertFalse("the voice goes on by itself", model.voiceEdits.visible)
-    assertEquals("p2-a", rule.runOnIdle { ShadowLooper.idleMainLooper(); model.player.state.value.partId ?: "p2-a" })
+    rule.waitUntil(10_000L) { ShadowLooper.idleMainLooper(); model.player.state.value.partId == "p2-a" }
+    // The recording was thrown away: there is nothing to go back to, and it is not offered.
+    rule.runOnUiThread { model.player.stop(); model.session!!.removeRecording("r-a") }
+    ready()
+    rule.runOnUiThread { model.close() }
+    ready()
+    assertTrue(model.listeningPlaces.newest().isEmpty())
+    rule.onNodeWithTag("qlib:resume").assertDoesNotExist()
+  }
+
+  /** While something is still being recorded in it, nothing is heard. */
+  @Test fun aNoteWithAVoiceWhichIsNotOverDoesNotSpeak() {
+    val note = NotebookStore(directory).save(lesson(), mapOf(NotebookArchive.sha256(sound) to sound))
+    ListeningPlaces(preferences).follow(note, playing("p2-a", 60_000))
+    start()
+    model.store.save(note.copy(draft = CaptureDraft(title = "In corso")), emptyMap())
+    rule.runOnUiThread { model.resumeListening(model.listeningPlaces.newest().single()) }
+    ready()
+    assertEquals("a", model.session?.noteId)
+    assertNull(model.player.state.value.partId)
+    assertFalse(model.voiceEdits.visible)
+  }
+
+  @Test fun whatIsHeardInAProtectedNoteIsNotWritten() {
+    val places = ListeningPlaces(preferences)
+    for (i in 1..64) places.follow(lesson("u$i"), playing("p1-u$i", 60_000))
+    val before = preferences.getString("listening", null)
+    val secret = lesson("sec", locked = true)
+    for (at in listOf(60_000L, 75_000, 76_000)) places.follow(secret, playing("p1-sec", at, playing = at < 76_000))
+    assertEquals(before, preferences.getString("listening", null))
+    assertEquals(64, places.newest().size)
+    assertEquals(76_000L, places.of(secret, secret.recordings.single())!!.positionMs)
+    places.follow(secret, Playback())
+    assertEquals(before, preferences.getString("listening", null))
+    // When it is not protected any more it is one of the others.
+    places.protect(emptySet(), setOf("sec"))
+    assertEquals("sec", ListeningPlaces(preferences).newest().first().noteId)
+  }
+
+  @Test fun theLastSecondsAreNotLost() {
+    val note = lesson()
+    val places = ListeningPlaces(preferences)
+    places.follow(note, playing("p1-a", 60_000))
+    places.follow(note, playing("p1-a", 69_000))
+    assertEquals(60_000L, ListeningPlaces(preferences).newest().single().positionMs)
+    places.follow(note, Playback())
+    assertEquals(69_000L, ListeningPlaces(preferences).newest().single().positionMs)
+  }
+
+  @Test fun aLessonWhichIsOverIsNotOffered() {
+    val note = lesson()
+    val voice = note.recordings.single()
+    val places = ListeningPlaces(preferences)
+    // The file is shorter than what it says.
+    val single = note.copy(recordings = listOf(voice.copy(parts = voice.parts.take(1))))
+    places.follow(single, Playback("p1-a", 300_000, 580_000, playing = true, wanted = true, trimEndMs = 580_000))
+    places.follow(single, Playback("p1-a", 580_000, 580_000, trimEndMs = 580_000))
+    assertTrue(places.newest().isEmpty())
+    // The part which comes after is not here.
+    places.follow(note, playing("p1-a", 300_000))
+    places.follow(note, Playback("p1-a", 600_000, 600_000, trimEndMs = 600_000))
+    assertTrue(places.newest().isEmpty())
+    // It is, and the first one has just ended.
+    places.follow(note, playing("p1-a", 300_000).copy(followed = true))
+    places.follow(note, playing("p1-a", 600_000).copy(followed = true))
+    assertEquals(300_000L, places.newest().single().positionMs)
+  }
+
+  @Test fun aNoteWhichIsLeftSaysWhatIsStillThere() {
+    val note = lesson()
+    val voice = note.recordings.single()
+    val places = ListeningPlaces(preferences)
+    places.follow(note, playing("p2-a", 60_000))
+    // Five seconds from the end now.
+    assertNull(places.of(note, voice.copy(parts = listOf(voice.parts[0], voice.parts[1].copy(trimEndMs = 65_000)))))
+    places.settle(note.copy(recordings = listOf(voice.copy(parts = listOf(voice.parts[0].copy(trimEndMs = 300_000), voice.parts[1])))))
+    assertEquals(360_000L, ListeningPlaces(preferences).newest().single().heardMs)
+    places.moved("r-a", "b", locked = false)
+    assertEquals("b", ListeningPlaces(preferences).newest().single().noteId)
+    places.settle(note.copy(recordings = emptyList()))
+    assertEquals("it is of another note", 1, places.newest().size)
+    places.keepOnly(setOf("a"))
+    assertTrue(ListeningPlaces(preferences).newest().isEmpty())
+  }
+
+  @Test fun aDamagedPreferenceIsOnlyForgotten() {
+    for (row in listOf("""["a","r","p",60000,60000]""", """[null,"r","p",60000,60000,1]""", """["a","r","p","x",60000,1]""", """["a","r","p",-5,60000,1]""", """["a","r","p",60000,0,1]""",
+      """["a","r","p",60000,60000,9223372036854775807]""", """{"a":1}""")) {
+      preferences.edit().putString("listening", "[$row]").commit()
+      assertTrue(row, ListeningPlaces(preferences).newest().isEmpty())
+    }
+    preferences.edit().putString("listening", """[["a","r","p",60000,60000,1]]""").commit()
+    assertEquals(1, ListeningPlaces(preferences).newest().size)
   }
 
   @Test fun aNoteWhichIsOnlyAVoiceOpensOnIt() {
