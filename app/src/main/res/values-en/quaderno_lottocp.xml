@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocp_backup_space">This copy needs at least %1$s free on the device. Make room and try again: nothing has changed.</string>
+  <string name="qlottocp_backup_full">The device ran out of room halfway. Make some and try again: what has already come back stays, and is not doubled.</string>
+  <string name="qlottocp_backup_no_room">There is no more room, on the device or where you keep the copies. Make some and try again: your notes have not changed.</string>
+</resources>

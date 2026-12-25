@@ -152,7 +152,7 @@ class LottoBHReliabilityAppTest {
     assertEquals(listOf(gen1.id), catalog.versions.map { it.id })
 
     val captureRepo = temp.newFolder("pulled-capture")
-    LocalBackupManager.pullExistingBackupFromTree(app, tree, captureRepo)
+    assertEquals(gen1.id, LocalBackupManager.pullGenerationFromTree(app, tree, captureRepo, pass.copyOf()))
     assertFalse("Snapshot incompleta senza `size` non deve bloccare nuovi backup", File(captureRepo, orphanSnap.name).exists())
     for (snapshot in halfWritten) assertFalse(File(captureRepo, snapshot.name).exists())
     val gen2 = LocalBackupManager.captureToDirectory(captureRepo, staging, store, LibraryPreferences(), pass.copyOf())

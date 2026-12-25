@@ -4107,7 +4107,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     operation(R.string.qlottob_backup_failed) {
       try {
         val loaded = withContext(Dispatchers.IO) {
-          LocalBackupManager.listGenerationsTree(context, treeUri, passphrase)
+          LocalBackupManager.listGenerationsTree(context, treeUri, passphrase) { ensureActive() }
         }
         if (activeBackupTreeUri == treeUri) {
           backupCatalog = loaded
@@ -4134,6 +4134,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   ) {
     val treeUri = activeBackupTreeUri
     val chosenGenerationId = selectedBackupGenerationId
+    // When one was chosen the others are not looked at again.
+    val copies = if (chosenGenerationId == null) 0 else backupCatalog?.versions?.size ?: 0
     activeBackupTreeUri = null
     backupCatalog = null
     selectedBackupGenerationId = null
@@ -4166,7 +4168,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           LocalBackupAction.CREATE -> {
             val folders = context.notebookFolders()
             val version = withContext(Dispatchers.IO) {
-              LocalBackupManager.captureToTree(context, treeUri, store, folders, passphrase)
+              LocalBackupManager.captureToTree(context, treeUri, store, folders, passphrase) { ensureActive() }
             }
             device.recordBackupVerified(formatter.format(java.util.Date(version.createdAt)))
             val waiting = store.notesWithWaitingInk().let { ids -> catalog.notes.filter { it.id in ids } }
@@ -4176,14 +4178,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           }
           LocalBackupAction.VERIFY -> {
             val result = withContext(Dispatchers.IO) {
-              LocalBackupManager.verifyTree(context, treeUri, passphrase, generationId = chosenGenerationId)
+              LocalBackupManager.verifyTree(context, treeUri, passphrase, generationId = chosenGenerationId) { ensureActive() }
             }
             device.recordBackupVerified(formatter.format(java.util.Date(result.latest.createdAt)))
             message = context.getString(
               R.string.qlottob_backup_verified,
               result.latest.notes,
               result.latest.lockedNotes,
-              result.catalog.versions.size,
+              maxOf(copies, result.catalog.versions.size),
             )
           }
           LocalBackupAction.RESTORE -> {
@@ -4244,6 +4246,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val note = waiting.info
         message = if (note.locked) context.getString(R.string.qn_record_backup_locked)
           else context.getString(R.string.qn_record_backup, note.title.ifBlank { context.getString(R.string.note_untitled) })
+      } catch (full: BackupNeedsSpace) {
+        message = context.getString(R.string.qlottocp_backup_space, android.text.format.Formatter.formatShortFileSize(context, full.bytes))
+      } catch (error: Exception) {
+        if (error is CancellationException || !error.isNoSpace()) throw error
+        message = context.getString(if (action == LocalBackupAction.RESTORE) R.string.qlottocp_backup_full else R.string.qlottocp_backup_no_room)
       } finally {
         passphrase.fill('\u0000')
       }

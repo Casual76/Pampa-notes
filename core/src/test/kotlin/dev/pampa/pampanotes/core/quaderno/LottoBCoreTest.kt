@@ -326,7 +326,16 @@ class LottoBCoreTest {
     val version = backup.capture(store, previous = null, folders = folders)
     assertEquals(2, version.notes)
     assertEquals(1, version.lockedNotes)
-    assertEquals(setOf(version.id), backup.requiredGenerations(version.id))
+    assertEquals(setOf(version.id), backup.requiredObjects(version.id).objects.keys)
+    // The second copy says where what it did not write again is, and nothing more than it needs.
+    val changed = store.save(open.copy(pages = listOf(NotePage(text = PageText("Testo cambiato")))))
+    val second = backup.capture(store, previous = version.id, folders = folders)
+    val needs = backup.requiredObjects(second.id)
+    assertEquals(setOf(version.id, second.id), needs.objects.keys)
+    val first = backup.requiredObjects(version.id)
+    assertTrue("not what has changed since", needs.objects.getValue(version.id).size < first.objects.getValue(version.id).size)
+    assertTrue(needs.bytes > 0 && needs.largest in 1..needs.notes && needs.notes >= needs.bytes)
+    for ((generation, objects) in needs.objects) for (id in objects) assertTrue(File(backupDir, "$generation.snapshot/$id.obj").isFile)
 
     // Ripristino senza localProtectionReady() DEVE essere bloccato perché c'è una nota D54 `locked = true`!
     assertThrows(SecurityException::class.java) {
@@ -341,7 +350,7 @@ class LottoBCoreTest {
     assertFalse(restoredStore.load(open.info.id).info.locked)
 
     // Compattazione `purged.jsonl`: deduplica voci ripetute e scarta righe corrotte!
-    val trashed = store.save(open.copy(info = open.info.copy(trashedAt = 1_000L)))
+    val trashed = store.save(changed.copy(info = changed.info.copy(trashedAt = 1_000L)))
     store.purge(trashed.info.id, trashed.revision, purgedAt = 2_000L)
     File(storeDir, "purged.jsonl").appendText(
       """{"id":"${trashed.info.id}","revision":${trashed.revision},"purgedAt":2500}""" + "\n" +
