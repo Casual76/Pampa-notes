@@ -8,6 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -16,6 +17,7 @@ import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.*
+import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
@@ -26,6 +28,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+
+private enum class FindIn { Typed, Pdf, Heard }
 
 @Composable
 internal fun NotebookFindPanel(
@@ -40,6 +44,8 @@ internal fun NotebookFindPanel(
   initialPdf: Boolean? = null,
   onSearchAllNotes: ((String) -> Unit)? = null,
   drafts: EditorDrafts? = null,
+  /** From which moment of a recording. Without it nobody looks for what was said. */
+  listen: ((AudioAnchor) -> Unit)? = null,
   jump: (TextMatch) -> Unit,
 ) {
   val title = stringResource(R.string.qn_find)
@@ -78,6 +84,10 @@ internal fun NotebookFindPanel(
           ?: (hasPdf && note.pages.none { it.text.value.isNotBlank() }),
       )
     }
+    val hasWords = remember(note.recordings, listen == null) { listen != null && note.recordings.any { it.currentVersion != null } }
+    var heard by remember(note.info.id, hasWords) {
+      mutableStateOf(hasWords && !hasPdf && (matchingDraft && drafts!!.findHeard || note.pages.none { it.text.value.isNotBlank() || it.text.tables.isNotEmpty() }))
+    }
     LaunchedEffect(initialQuery, initialPdf, hasPdf) {
       if (initialQuery.length <= SearchText.MAX_QUERY_LENGTH && initialQuery.isNotBlank() && (drafts == null || drafts.lastAppliedInitialQuery != initialQuery)) {
         query = initialQuery
@@ -89,19 +99,20 @@ internal fun NotebookFindPanel(
       }
     }
     var replacement by remember(note.info.id) { mutableStateOf(if (matchingDraft) drafts!!.findReplacement else "") }
-    LaunchedEffect(note.info.id, query, replacement, pdf) {
+    LaunchedEffect(note.info.id, query, replacement, pdf, heard) {
       if (drafts != null) {
         drafts.findNoteId = note.info.id
         drafts.findQuery = query
         drafts.findReplacement = replacement
         drafts.findPdf = pdf
+        drafts.findHeard = heard
       }
     }
     var selected by remember(query) { mutableIntStateOf(0) }
     var outcome by remember(query, replacement) { mutableStateOf(NotebookSession.Replacement.APPLIED) }
     val scope = rememberCoroutineScope()
     fun replace(targets: List<TextMatch>) {
-      if (pending != null || !visible || readingOnly || pdf) return
+      if (pending != null || !visible || readingOnly || pdf || heard) return
       val job = scope.launch(start = CoroutineStart.LAZY) {
         outcome = session.replaceTypedResult(targets, replacement)
         pending = null
@@ -130,19 +141,20 @@ internal fun NotebookFindPanel(
     val focus = remember { FocusRequester() }
     LaunchedEffect(visible) { if (visible) focus.requestFocus() }
     FluidSheetScaffold(title = title, modifier = Modifier.dismissPageSheetOnEscape(dismiss)) {
-      if (hasPdf) {
-        val notesLabel = stringResource(R.string.qn_pdf_typed)
-        val pdfLabel = stringResource(R.string.qn_pdf_label)
-        FluidSegmentedControl(listOf(false, true), pdf, { withdraw(); pdf = it }, Modifier.fillMaxWidth()) {
-          if (it) pdfLabel else notesLabel
-        }
+      if (hasPdf || hasWords) {
+        val labels = mapOf(FindIn.Typed to stringResource(R.string.qn_pdf_typed), FindIn.Pdf to stringResource(R.string.qn_pdf_label),
+          FindIn.Heard to stringResource(R.string.qlottocs_find_in))
+        FluidSegmentedControl(FindIn.entries.filter { it == FindIn.Typed || (if (it == FindIn.Pdf) hasPdf else hasWords) },
+          if (heard) FindIn.Heard else if (pdf) FindIn.Pdf else FindIn.Typed, { withdraw(); pdf = it == FindIn.Pdf; heard = it == FindIn.Heard },
+          Modifier.fillMaxWidth()) { labels.getValue(it) }
       }
       FluidTextField(
         value = query, onValueChange = { if (it.length <= SearchText.MAX_QUERY_LENGTH && it != query) { withdraw(); query = it } },
         label = stringResource(R.string.qn_find_term), modifier = Modifier.fillMaxWidth().focusRequester(focus),
       )
-      if (pdf) {
-        if (visible) PdfResults(note, query, pdfReader, visitPdf)
+      if (pdf || heard) {
+        if (visible && heard) HeardResults(note, query) { withdraw(); listen?.invoke(it) }
+        else if (visible) PdfResults(note, query, pdfReader, visitPdf)
         if (onSearchAllNotes != null) {
           FluidButton(
             text = stringResource(R.string.qsearch_all_notes),
@@ -166,6 +178,8 @@ internal fun NotebookFindPanel(
       if (pending != null || query.isNotEmpty() && result == null) Text(stringResource(R.string.qn_working))
       if (result != null && found.isEmpty()) Text(stringResource(R.string.qn_find_empty),
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+      if (result != null && found.isEmpty() && hasWords) FluidButton(stringResource(R.string.qlottocs_find_there), { heard = true },
+        style = FluidButtonStyle.Tinted, fillWidth = true, modifier = Modifier.testTag("qfind:heard"))
       if (hit != null) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
           Text(stringResource(R.string.qn_find_count, index + 1, found.size, hit.index + 1),

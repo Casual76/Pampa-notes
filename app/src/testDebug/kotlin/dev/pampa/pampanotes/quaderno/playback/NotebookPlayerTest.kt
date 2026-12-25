@@ -1385,6 +1385,100 @@ class NotebookPlayerTest {
     assertEquals(2, track.starts)
   }
 
+  // ---------- Lotto CS ----------
+
+  /** Somebody speaks for two seconds, is silent for twenty, and speaks again. */
+  private fun withSilence(): NotebookDocument {
+    val voice = note.recordings.first()
+    val part = voice.parts.first().copy(durationMs = 60_000)
+    val anchors = listOf(AudioAnchor(part.id, 0, 2_000), AudioAnchor(part.id, 22_000, 60_000)).mapIndexed { i, it -> TextAnchor(i, i + 1, it) }
+    val version = dev.pampa.pampanotes.core.quaderno.model.RecordingVersion("v", "ab", "m", anchors)
+    return note.copy(recordings = listOf(voice.copy(parts = listOf(part, voice.parts[1]), versions = listOf(version), currentVersion = "v")))
+  }
+
+  private fun FakeTrack.tick(at: Long) { positionMs = at; clock.advanceTimeBy(151); clock.runCurrent() }
+
+  @Test fun aLongSilenceIsPassedOverAndSaid() {
+    player.passSilences = true
+    player.play(withSilence(), "prima")
+    drain()
+    val track = tracks.single()
+    track.ready(60_000)
+    assertTrue(state.silences)
+    track.tick(2_500)
+    assertTrue("a second of it is heard", track.seeks.isEmpty())
+    track.tick(3_100)
+    assertEquals(listOf(21_000L), track.seeks)
+    assertEquals(17_900L, state.skippedMs)
+    track.sought()
+    assertTrue(state.playing)
+    track.tick(21_200)
+    assertTrue(state.skippedMs > 0)
+    track.tick(24_100)
+    assertEquals(0L, state.skippedMs)
+    // Whoever goes there wants to hear it.
+    player.seek(10_000)
+    drain()
+    track.sought()
+    track.tick(10_200)
+    assertEquals(listOf(21_000L, 10_000L), track.seeks)
+    track.tick(23_000)
+    player.passSilences = false
+    player.play(withSilence(), "prima")
+    drain()
+    track.sought()
+    track.tick(3_100)
+    assertEquals("it is a choice", 3_100L, state.positionMs)
+  }
+
+  @Test fun theVoiceStopsByItself() {
+    player.play(note, "prima")
+    drain()
+    val track = tracks.single()
+    track.ready(1000)
+    player.restAfter(15)
+    drain()
+    assertEquals(15, (state.rest as Rest.Later).minutes)
+    player.restAfter(30)
+    drain()
+    clock.advanceTimeBy(16 * 60_000L)
+    assertTrue("the last choice counts", state.playing)
+    clock.advanceTimeBy(15 * 60_000L)
+    drain()
+    assertFalse(state.playing)
+    assertEquals(Rest.Never, state.rest)
+    assertEquals(0, track.releases)
+    player.resume()
+    drain()
+    assertTrue("and can go on", state.playing)
+    player.restAfter(15)
+    player.restAfter(null)
+    drain()
+    clock.advanceTimeBy(20 * 60_000L)
+    assertTrue(state.playing)
+  }
+
+  @Test fun theVoiceStopsAtTheEndOfAPart() {
+    player.play(note, "prima")
+    drain()
+    tracks.single().ready(1000)
+    player.restAfter(0)
+    drain()
+    tracks.single().listener.completed()
+    drain()
+    assertEquals("the next one is ready", "seconda", state.partId)
+    tracks.last().ready(1000)
+    drain()
+    assertFalse(state.playing || state.wanted)
+    assertEquals(Rest.Never, state.rest)
+    assertNull("the sound is given back", route.listener)
+    player.resume()
+    drain()
+    assertTrue(state.playing)
+    tracks.last().listener.completed()
+    drain()
+  }
+
   private class FakeTrack : LocalTrack {
     lateinit var listener: LocalTrack.Listener
     lateinit var content: String

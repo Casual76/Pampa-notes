@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocs_options">Listening options</string>
+  <string name="qlottocs_silences">Skip silences</string>
+  <string name="qlottocs_silences_detail">The ones longer than 12 seconds. If you go to one yourself, you hear it.</string>
+  <string name="qlottocs_silences_none">This recording has no long ones, or has not become text yet.</string>
+  <string name="qlottocs_rest">Stop by itself</string>
+  <string name="qlottocs_rest_never">Never</string>
+  <string name="qlottocs_rest_after">In %1$d minutes</string>
+  <string name="qlottocs_rest_part">At the end of this part</string>
+  <string name="qlottocs_rest_in">%1$d min left</string>
+  <string name="qlottocs_rest_here">until the part ends</string>
+  <string name="qlottocs_skipped">Skipped %1$s</string>
+  <string name="qlottocs_find_in">Recordings</string>
+  <string name="qlottocs_find_there">Look in the recordings</string>
+  <string name="qlottocs_find_hint">Type a word which was said in a recording of this note.</string>
+  <string name="qlottocs_find_none">Nobody says it in the recordings of this note.</string>
+  <string name="qlottocs_find_count">%1$d of %2$d</string>
+  <string name="qlottocs_find_no_minute">The minute of these words is not known.</string>
+  <string name="qlottocs_listen_from">Listen from %1$s</string>
+  <string name="qlottocs_chapters">In the recording</string>
+  <string name="qlottocs_spoken">%1$s of speech</string>
+</resources>

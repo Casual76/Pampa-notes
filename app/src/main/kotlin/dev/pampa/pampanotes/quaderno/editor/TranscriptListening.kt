@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -25,6 +26,7 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.timeline.TranscriptLinks
+import dev.pampa.pampanotes.core.quaderno.timeline.momentAt
 import dev.pampa.pampanotes.quaderno.noteTextCopy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -133,6 +135,13 @@ internal fun TranscriptText(
       SideEffect { section = destination }
       destination
     } else section.coerceIn(sections.pages.indices)
+    // Whoever looked for this word in the library wants to hear it, and not only to read it.
+    val moment = remember(mark, version) { mark?.let { version.momentAt(it.start) } }
+    val heard = moment?.let { at -> recording.parts.firstOrNull { it.id == at.partId } }
+    if (moment != null && heard != null && heard.playbackIssue(note) == null) {
+      FluidButton(stringResource(R.string.qlottocs_listen_from, elapsedLabel(note.heardTime(recording, moment))), { if (target?.current() == true) play(moment) },
+        style = FluidButtonStyle.Tinted, fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("qvoice:listen-here"))
+    }
     if (sections.pages.size > 1) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.qn_transcript_section, page + 1, sections.pages.size), Modifier.weight(1f))

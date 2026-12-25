@@ -1,10 +1,14 @@
 package dev.pampa.pampanotes.core.quaderno.editing
 
+import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.model.Recording
+import dev.pampa.pampanotes.core.quaderno.model.RecordingVersion
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.text.continuesText
+import dev.pampa.pampanotes.core.quaderno.timeline.momentAt
 
 class TextMatch internal constructor(
   val pageId: String,
@@ -87,6 +91,35 @@ fun NotebookDocument.findTyped(query: String, limit: Int = 500, checkCancelled: 
   if (found.matches.isNotEmpty() || loose || term.length < 2) return found
   // M9 · Ripiego senza accenti e con gli spazi raccolti, come nella ricerca N5.
   return collectTyped(query, term, limit, checkCancelled)
+}
+
+/** Something which was said: where it is written in the transcript which is in use, and when it is heard. */
+class HeardMatch(
+  val recording: Recording, val version: RecordingVersion, val start: Int, val end: Int,
+) {
+  /** Null when nobody knows when it was said. */
+  val at: AudioAnchor? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    version.momentAt(start)?.takeIf { moment -> recording.parts.any { it.id == moment.partId && !it.needsReview && moment.startMs in it.effectiveStartMs..it.effectiveEndMs } }
+  }
+  val snippet: String by lazy(LazyThreadSafetyMode.PUBLICATION) { SearchText.buildSnippet(version.text, start, end, radiusBefore = 40, radiusAfter = 60).text }
+}
+
+class HeardMatches(val matches: List<HeardMatch>, val truncated: Boolean)
+
+/** What was said in the recordings of the note, in the order in which they are, with the same rules as [findTyped]. */
+fun NotebookDocument.findHeard(query: String, limit: Int = 300, checkCancelled: () -> Unit = {}): HeardMatches {
+  if (query.isBlank() || query.length > SearchText.MAX_QUERY_LENGTH) return HeardMatches(emptyList(), query.isNotBlank())
+  val term = SearchText.normalizeQuery(query).takeIf { it.length >= 2 }
+  val found = ArrayList<HeardMatch>()
+  for (recording in recordings) {
+    checkCancelled()
+    val version = recording.versions.firstOrNull { it.id == recording.currentVersion } ?: continue
+    version.text.occurrences(query, term, limit - found.size + 1, checkCancelled).mapTo(found) { (range, _) ->
+      HeardMatch(recording, version, range.first, range.last + 1)
+    }
+    if (found.size > limit) return HeardMatches(found.take(limit), truncated = true)
+  }
+  return HeardMatches(found, truncated = false)
 }
 
 private fun NotebookDocument.collectTyped(

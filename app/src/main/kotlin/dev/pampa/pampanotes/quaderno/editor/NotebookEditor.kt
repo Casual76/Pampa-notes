@@ -1092,6 +1092,7 @@ internal fun NotebookEditor(
       bookmarks = allBookmarks,
       onJumpBookmark = { anchor -> playAt(anchor) },
       compact = low && playbackFitsOneRow(effectiveWidth, density.fontScale),
+      recordings = note.recordings,
     )
     val keepStepperInFullScreen = note.pages.size > 1 && pageScrollMode == PageScrollMode.HORIZONTAL
     if (note.paginated && !typingLow && (!fullScreen || keepStepperInFullScreen)) {
@@ -1652,6 +1653,13 @@ internal fun NotebookEditor(
     initialPdf = prefillFindPdf,
     onSearchAllNotes = onSearchAllNotes?.let { visit -> { term -> visit(term, readingOnly) } },
     drafts = editorDrafts,
+    listen = { moment ->
+      if (find) {
+        find = false
+        finish()
+        playLinked(moment)
+      }
+    },
   ) { hit ->
     if (!find) return@NotebookFindPanel
     find = false
@@ -2301,11 +2309,20 @@ private fun EditorPlaybackBarHost(
   bookmarks: List<Bookmark> = emptyList(),
   onJumpBookmark: ((AudioAnchor) -> Unit)? = null,
   compact: Boolean = false,
+  recordings: List<Recording> = emptyList(),
 ) {
   val playback by player.state.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  val habit = remember(context) { ListeningLead(context) }
+  var pass by remember(habit) { mutableStateOf(habit.passSilences) }
+  SideEffect { player.passSilences = pass }
+  var options by remember { mutableStateOf(false) }
   if (playback.partId != null) {
-    PlaybackBar(player, playback, follow, onToggleFollow, onAddBookmark, bookmarks, onJumpBookmark, compact)
+    PlaybackBar(player, playback, follow, onToggleFollow, onAddBookmark, bookmarks, onJumpBookmark, compact, onOptions = { options = true })
   }
+  ListeningOptions(options && playback.partId != null, playback,
+    severalParts = recordings.firstOrNull { voice -> voice.parts.any { it.id == playback.partId } }?.let { it.parts.last().id != playback.partId } == true,
+    passSilences = pass, onPassSilences = { pass = it; habit.passSilences = it }, onRest = player::restAfter, onDismiss = { options = false })
 }
 
 @Composable
