@@ -1379,7 +1379,7 @@ internal open class NotebookSheet(
   fun visibleArea(): RectF? = transform?.viewport?.let { view ->
     val from = screenToPage(ScreenPoint(view.leftPx, view.topPx))
     val to = screenToPage(ScreenPoint(view.leftPx + view.widthPx, view.topPx + view.heightPx))
-    RectF(from.x.toFloat(), from.y.toFloat(), to.x.toFloat(), to.y.toFloat()).takeIf { it.intersect(0f, 0f, page.width, shownHeight().toFloat()) }
+    RectF(from.x.toFloat(), from.y.toFloat(), to.x.toFloat(), to.y.toFloat()).takeIf { it.intersect(0f, 0f, page.width, if (paginated) page.height else shownHeight().toFloat()) }
   }
 
   /** Also when it is long because of its words, before the paper has grown under them. */
