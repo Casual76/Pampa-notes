@@ -18,6 +18,8 @@
   <string name="qlottocu_changed_detail">They replace the ones you brought over before</string>
   <string name="qlottocu_beside">Next to yours</string>
   <string name="qlottocu_beside_detail">You also changed them here, or this backup is missing their files: nothing is lost</string>
+  <string name="qlottocu_voices">Waiting for their audio</string>
+  <string name="qlottocu_voices_detail">The recordings are added, nothing else changes</string>
   <string name="qlottocu_here">Already here</string>
   <string name="qlottocu_gone">Also bring back the ones deleted here</string>
   <plurals name="qlottocu_gone_detail">
@@ -45,7 +47,7 @@
     <item quantity="one">Bring over %1$d note</item>
     <item quantity="other">Bring over %1$d notes</item>
   </plurals>
-  <string name="qlottocu_nothing">Everything is already here.</string>
+  <string name="qlottocu_nothing">There is nothing new to bring over.</string>
   <string name="qlottocu_bringing">Bringing your notes over</string>
   <string name="qlottocu_progress">Note %1$d of %2$d. If you stop, next time it picks up from here.</string>
   <plurals name="qlottocu_done">

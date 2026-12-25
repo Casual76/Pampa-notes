@@ -18,6 +18,8 @@
   <string name="qlottocu_changed_detail">Prendono il posto di quelle arrivate prima</string>
   <string name="qlottocu_beside">Accanto alle tue</string>
   <string name="qlottocu_beside_detail">Sono cambiate anche qui, o a questo backup mancano i loro file: niente va perso</string>
+  <string name="qlottocu_voices">Aspettavano la voce</string>
+  <string name="qlottocu_voices_detail">Le registrazioni si aggiungono, il resto non cambia</string>
   <string name="qlottocu_here">Già qui</string>
   <string name="qlottocu_gone">Riporta anche quelle eliminate qui</string>
   <plurals name="qlottocu_gone_detail">
@@ -45,7 +47,7 @@
     <item quantity="one">Porta qui %1$d nota</item>
     <item quantity="other">Porta qui %1$d note</item>
   </plurals>
-  <string name="qlottocu_nothing">È già tutto qui.</string>
+  <string name="qlottocu_nothing">Non c’è niente di nuovo da portare qui.</string>
   <string name="qlottocu_bringing">Le note stanno arrivando</string>
   <string name="qlottocu_progress">Nota %1$d di %2$d. Se la fermi, la prossima volta si riparte da qui.</string>
   <plurals name="qlottocu_done">

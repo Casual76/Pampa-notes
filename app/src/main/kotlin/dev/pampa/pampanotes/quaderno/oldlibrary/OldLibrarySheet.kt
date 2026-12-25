@@ -55,7 +55,8 @@ internal fun OldLibrarySheet(review: OldLibraryReview, onBring: (audio: Boolean,
       if (counts.coming == 0) Text(stringResource(R.string.qlottocu_nothing), style = MaterialTheme.typography.titleMedium)
       val rows = listOf(
         Triple(R.string.qlottocu_new, null, counts.fresh), Triple(R.string.qlottocu_changed, R.string.qlottocu_changed_detail, counts.changed),
-        Triple(R.string.qlottocu_beside, R.string.qlottocu_beside_detail, counts.beside), Triple(R.string.qlottocu_here, null, counts.here),
+        Triple(R.string.qlottocu_beside, R.string.qlottocu_beside_detail, counts.beside), Triple(R.string.qlottocu_voices, R.string.qlottocu_voices_detail, counts.voices),
+        Triple(R.string.qlottocu_here, null, counts.here),
       ).filter { it.third > 0 }
       if (rows.isNotEmpty()) FluidListGroup {
         rows.forEachIndexed { index, (name, detail, count) ->

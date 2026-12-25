@@ -56,6 +56,8 @@ class OldNote internal constructor(
   val missingSounds: Map<String, String>,
   /** It changes when something of the note does. */
   val print: String,
+  /** The last time something of it did: a backup made before, or of another phone, can be older than what came in with another one. */
+  val changedAt: Long,
 ) {
   fun bytes(withAudio: Boolean): Long = otherBytes + if (withAudio) audioBytes else 0
   /** Always the same one for the same note, however many times it comes. */
@@ -85,7 +87,7 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
     notes = rows.values.sortedWith(compareBy({ folderOrder[it.folderId] }, { it.createdAt }, { it.id })).map { note ->
       val voices = sessions[note.id].orEmpty()
       val sounds = voices.flatMap { parts[it.id].orEmpty() }
-      val (recorded, files) = sources[note.id].orEmpty().filter { it.storedFileName != null }.partition { it.kind == SourceKind.AUDIO }
+      val files = sources[note.id].orEmpty().filter { it.storedFileName != null }
       val seen = buildString {
         append(note.updatedAt).append('|').append(note.folderId).append('|').append(note.title)
         for (it in voices) append("|s").append(it.id).append(it.position).append(it.updatedAt).append(it.activeTranscriptId)
@@ -95,8 +97,9 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
       }
       val (here, away) = sounds.partition { entry(it) != null }
       val (shown, left) = files.partition { entry(it) != null }
-      OldNote(note.id, note.folderId, note.title, voices.size, sounds.sumOf { it.durationMs.coerceAtLeast(0) }, here.sumOf { entry(it)!!.size } + recorded.sumOf { entry(it)?.size ?: 0L },
-        shown.sumOf { entry(it)!!.size }, shown.mapTo(hashSetOf()) { it.id }, left.mapTo(hashSetOf()) { it.id }, here.mapTo(hashSetOf()) { it.id }, away.associate { it.id to it.sha256.lowercase() }, digest(seen))
+      OldNote(note.id, note.folderId, note.title, voices.size, sounds.sumOf { it.durationMs.coerceAtLeast(0) }, here.sumOf { entry(it)!!.size },
+        shown.sumOf { entry(it)!!.size }, shown.mapTo(hashSetOf()) { it.id }, left.mapTo(hashSetOf()) { it.id }, here.mapTo(hashSetOf()) { it.id }, away.associate { it.id to it.sha256.lowercase() }, digest(seen),
+        (voices.flatMap { voice -> transcripts[voice.id].orEmpty().map { it.createdAt } + voice.updatedAt } + sounds.map { it.createdAt } + sources[note.id].orEmpty().map { it.importedAt } + note.updatedAt).max())
     }
   }
 
@@ -158,7 +161,7 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
     val files = graph.sources.sortedWith(compareBy({ it.derivedFromId != null }, { it.importedAt }, { it.id }))
     for (source in files) {
       // A page drawn out of a Samsung note is only a picture of the one which is already here.
-      if (source.kind == SourceKind.IMAGE && source.derivedFromId in drawn || source.kind == SourceKind.AUDIO && !audio) continue
+      if (source.kind == SourceKind.IMAGE && source.derivedFromId in drawn) continue
       val entry = entry(source) ?: continue
       check()
       val bytes = take(entry, source.mime.takeIf { it.length in 1..160 } ?: "application/octet-stream")
@@ -177,7 +180,7 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
           notice = read.document.info.conversion?.let { (notice ?: ConversionNotice()).and(it, first) } ?: notice
           drawn += source.id
           // The text of the file is on its pages, unless somebody has corrected it since.
-          body = body.without(body.placeOf(source), here.pages.joinToString("\n") { it.text.value })
+          body = body.without(body.placeOf(source, spaces = 0), here.pages.joinToString("\n") { it.text.value })
         }
         SourceKind.PDF -> {
           val asset = bytes.copy(mime = "application/pdf")
@@ -185,7 +188,7 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
           if (read == null) { unreadable++; originals[asset.sha256] = asset } else {
             pages += read
             // It always came under the name of the file.
-            body.placeOf(source, named = true)?.let { place -> surfaces.words(file)?.let { body = body.without(place, it) } }
+            body.placeOf(source, named = true)?.let { place -> surfaces.words(file)?.let { body = body.without(place, it, all = true) } }
           }
         }
         SourceKind.IMAGE -> {
@@ -213,7 +216,8 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
       val mime = part.mime.takeIf { it.startsWith("audio/") && it.length in 7..160 } ?: "audio/mp4"
       val known = part.sha256.lowercase().takeIf { it.matches(HASH) }
       val entry = entry(part)?.takeIf { audio }
-      val asset = known?.let { taken[it] ?: have[it] } ?: when {
+      // Here it can be kept as an attachment, and not as a voice.
+      val asset = known?.let { taken[it] ?: have[it] }?.let { if (it.mime.startsWith("audio/")) it else it.copy(mime = mime) } ?: when {
         entry != null -> take(entry, mime)
         // The file of Samsung Notes has it inside.
         known != null && known in assets -> Asset(known, assets.getValue(known).length(), mime)
@@ -420,26 +424,32 @@ private fun digest(text: String): String = hex(MessageDigest.getInstance("SHA-25
 private fun cut(text: String, most: Int): String = text.take(most).trimEnd { it.isHighSurrogate() }
 
 /** Only its words, one after the other: a line which ends somewhere else says the same. */
-private fun squash(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC).filterNot { it.isWhitespace() || it.isISOControl() || it in "\uFFFC\u00A0\u00AD\uFEFF\uFFFE" }
+private fun squash(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFC).filterNot { it.isWhitespace() || it.isISOControl() || it in "\uFFFC\u00A0\u00AD\uFEFF\uFFFE" }
 
-/** Whether everything which is in [text] is in [page] too, also in another order: what somebody has written since is not. */
-private fun says(page: String, text: String): Boolean {
+/**
+ * Whether [text] is what the file says, and nobody has touched it: not only a part of it, or «non fare» could have become «fare». The lines can be in
+ * another order. [all]: the file does not say anything more; otherwise [text] is as long as it was when it came, and more can be on the pages.
+ */
+private fun says(page: String, text: String, all: Boolean): Boolean {
   val whole = squash(page)
-  if (squash(text) in whole) return true
-  val lines = page.lineSequence().mapTo(hashSetOf(), ::squash)
-  return text.lineSequence().map(::squash).all { it.isEmpty() || it in lines || it.length >= 12 && it in whole }
+  val words = squash(text)
+  if (if (all) words == whole else words in whole) return true
+  fun lines(of: String) = of.lineSequence().map(::squash).filter { it.isNotEmpty() }.toHashSet()
+  val here = lines(page)
+  val there = lines(text)
+  return here.containsAll(there) && (!all || here.size == there.size)
 }
 
 /**
  * Where the words are which a file brought into the note. The old app put them there under the title of the file, and wrote down how many they were:
- * when they are not as many any more somebody has changed them, and they stay. [named]: only under the name of the file.
+ * when they are not as many any more somebody has changed them, and they stay. [named]: only under the name of the file. [spaces]: how many of the ones
+ * around the text of a PDF were counted, and not written.
  */
-internal fun String.placeOf(source: SourceEntity, named: Boolean = false): IntRange? {
+internal fun String.placeOf(source: SourceEntity, named: Boolean = false, spaces: Int = 4): IntRange? {
   if (source.extractedChars <= 0) return null
   val headings = Regex("(?m)^## .*\n\n").findAll(this).map { it.range.first to it.range.last + 1 }
   val found = (sequenceOf(0 to 0) + headings).mapNotNull { (from, start) ->
-    // The spaces around the text of a PDF were counted, and not written.
-    (0..4).firstNotNullOfOrNull { less ->
+    (0..spaces).firstNotNullOfOrNull { less ->
       val end = start + source.extractedChars - less
       (from until end).takeIf { end > start && (end == length || end < length && startsWith("\n\n", end)) }
     }
@@ -448,9 +458,9 @@ internal fun String.placeOf(source: SourceEntity, named: Boolean = false): IntRa
 }
 
 /** They are taken away only when the file, which is shown, says all of them: as many as before can be others. */
-internal fun String.without(place: IntRange?, page: String): String {
+internal fun String.without(place: IntRange?, page: String, all: Boolean = false): String {
   val text = substring(place ?: return this).let { if (it.startsWith("## ")) it.substringAfter("\n\n") else it }
-  if (!says(page, text)) return this
+  if (!says(page, text, all)) return this
   return (substring(0, place.first).trimEnd() + "\n\n" + substring(place.last + 1).trimStart()).trim()
 }
 
