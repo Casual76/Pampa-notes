@@ -17,6 +17,7 @@ import dev.pampa.pampanotes.quaderno.requireFolder
 import dev.pampa.pampanotes.quaderno.text.withFlowingText
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -29,8 +30,7 @@ internal class AssistantExport(
   suspend fun write(ids: List<String>, target: File) {
     val task = currentCoroutineContext()
     val writer = context.assistantPackage()
-    // It is cleaned as what is lent to the other apps, also when Android stops the app in the middle.
-    val sheets = Files.createTempDirectory(NotebookShare.shareDir(context).apply { mkdirs() }.toPath(), "assistant-").toFile()
+    val sheets = Files.createTempDirectory(context.cacheDir.toPath(), TEMPORARY).toFile()
     try {
       // One at a time: what is drawn on hundreds of pages does not stay in memory together.
       val notes = read(writer, ids) { note ->
@@ -69,6 +69,16 @@ internal class AssistantExport(
       // On the pages where they are seen, as they are printed.
       val note = stored.withFlowingText(context)
       writer.entry(note, folders.pathTo(note.info.folderId).filter { it != NoteInfo.ROOT }.map { folders.folders.getValue(it).name }, sheet(note))
+    }
+  }
+
+  companion object {
+    private const val TEMPORARY = "quaderno-assistant-"
+    private val swept = AtomicBoolean()
+
+    /** What was left by an app which was stopped in the middle, once for each time it begins. */
+    fun sweepOnce(context: Context) {
+      if (swept.compareAndSet(false, true)) context.cacheDir.listFiles { file -> file.name.startsWith(TEMPORARY) }?.forEach { it.deleteRecursively() }
     }
   }
 

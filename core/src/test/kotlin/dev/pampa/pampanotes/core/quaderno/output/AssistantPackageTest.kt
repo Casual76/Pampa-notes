@@ -89,7 +89,7 @@ class AssistantPackageTest {
     val version = voice.versions.single()
     val passages = version.passages(voice)
     assertEquals(version.text, passages.joinToString(" ") { it.text })
-    assertTrue(passages.all { it.partEndMs >= it.partStartMs })
+    assertTrue("or the whole lesson goes out without its minutes", passages.all { it.partEndMs > it.partStartMs })
     assertEquals(passages.map { it.sessionStartMs }, passages.map { it.sessionStartMs }.sorted())
     assertTrue(version(Said("senza tempi")).passages(voice).isEmpty())
     // A word inside of a sentence which has a time too is not said twice.
@@ -122,6 +122,11 @@ class AssistantPackageTest {
     val middle = of("Uno.\n\nDue corretto.\n\nTre.", Triple("Uno.", 0, "a"), Triple("Tre.", 60_000, "a"), voices = listOf(VoiceSpan(0, 4, "a", "Marco"), VoiceSpan(6, 19, "a", "Elena"), VoiceSpan(21, 25, "a", "Marco")))
     assertEquals(listOf("Marco: Uno.", "Elena: Due corretto.", "Marco: Tre."), middle.passages(voice).map { "${it.speaker}: ${it.text}" })
     assertEquals(listOf(0L, 1_000L, 60_000L), middle.passages(voice).map { it.sessionStartMs })
+    assertTrue(middle.passages(voice).all { it.partEndMs > it.partStartMs })
+    // A paragraph which is not next to anybody stays by itself, before the silence.
+    val alone = of("Uno.\n\nTutto corretto.\n\nTre.", Triple("Uno.", 0, "a"), Triple("Tre.", 60_000, "a"), voices = emptyList())
+    assertEquals(listOf("Uno.", "Tutto corretto.", "Tre."), alone.passages(voice).map { it.text })
+    assertEquals(listOf(0L, 1_000L, 60_000L), alone.passages(voice).map { it.sessionStartMs })
   }
 
   @Test fun aNameIsOneLineAndTheInnerVoiceIsTheOneWhichSpeaks() {
@@ -146,6 +151,35 @@ class AssistantPackageTest {
     val text = List(30) { "parola" }.joinToString(" ")
     val close = RecordingVersion("v", text, "m", List(30) { TextAnchor(it * 7, it * 7 + 6, AudioAnchor("a", it * 500L, it * 500L + 550)) })
     assertEquals(listOf(text), close.passages(voice).map { it.text })
+    // One which is half of the one before it, and one which begins with a space of somebody else.
+    val half = RecordingVersion("v", "Uno due tre.", "m", listOf(TextAnchor(0, 7, AudioAnchor("a", 0, 1_000)), TextAnchor(4, 12, AudioAnchor("a", 500, 2_000))))
+    assertEquals(listOf("Uno due tre."), half.passages(voice).map { it.text })
+    // Two files which begin at the same moment of the lesson, because the first one has no length.
+    val two = Recording("r", parts = listOf(part("a", 0), part("b", 60)))
+    val turned = RecordingVersion("v", "Seconda. Prima.", "m", listOf(TextAnchor(0, 8, AudioAnchor("b", 0, 1_000)), TextAnchor(9, 15, AudioAnchor("a", 0, 0))))
+    assertEquals(1, turned.passages(two).map { it.partId }.distinct().size)
+    assertEquals("Seconda. Prima.", turned.passages(two).joinToString(" ") { it.text })
+  }
+
+  /** Twenty hours, a minute for each word: what is around a word is all it looks at. */
+  @Test(timeout = 20_000) fun aVeryLongLessonIsQuick() {
+    val words = 150_000
+    val text = List(words) { "parola" }.joinToString(" ")
+    val long = RecordingVersion("v", text, "m", List(words) { TextAnchor(it * 7, it * 7 + 6, AudioAnchor("a", it * 480L, it * 480L + 400)) }, List(1_500) { VoiceSpan(it * 700, it * 700 + 699, "a", "Voce ${it % 3}") })
+    val passages = long.passages(Recording("r", parts = listOf(part("a", 72_000))))
+    assertEquals(words, passages.sumOf { it.text.split(' ').size })
+    assertTrue(passages.all { it.partEndMs > it.partStartMs })
+  }
+
+  /** What the reader sees in the end: the minutes, who speaks, and the silence. */
+  @Test fun aCorrectedLessonKeepsItsMinutes() {
+    val said = RecordingVersion("v", "Uno.\n\nDue corretto.\n\nTre.", "m", listOf(TextAnchor(0, 4, AudioAnchor("a", 0, 1_000)), TextAnchor(21, 25, AudioAnchor("a", 90_000, 91_000))),
+      listOf(VoiceSpan(0, 4, "a", "Marco"), VoiceSpan(6, 19, "a", "Elena"), VoiceSpan(21, 25, "a", "Marco")))
+    val note = NotebookDocument(NoteInfo("n1", "Lezione"), recordings = listOf(Recording("r", "Lezione", listOf(part("a", 100)), listOf(said), "v")))
+    val out = ByteArrayOutputStream()
+    writer.write(listOf(writer.entry(note, emptyList())), folder.root, "Lezione", 1, out) {}
+    val spoken = entries(out.toByteArray()).values.single { "Due corretto." in it && "Tre." in it }
+    assertTrue(spoken, "[00:00] **Marco:** Uno." in spoken && "**Elena:** Due corretto." in spoken && "1 min di silenzio" in spoken && "[01:30] **Marco:** Tre." in spoken)
   }
 
   @Test fun aNameOnTwoLinesDoesNotEndTheHeading() {

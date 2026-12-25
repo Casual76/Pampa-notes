@@ -242,7 +242,7 @@ internal class NotebookShare(
     /** H1 · Rimuove tutti i file temporanei condivisi in chiaro da `cacheDir/quaderno-share/`. */
     fun clearAll(context: Context) {
       val dir = shareDir(context.applicationContext ?: context)
-      dir.listFiles()?.forEach { it.deleteRecursively() }
+      dir.listFiles()?.forEach { it.delete() }
     }
 
     fun clearAllAsync(context: Context) {
@@ -268,7 +268,7 @@ internal class NotebookShare(
     }
 
     private fun pruneOldFiles(dir: File) {
-      val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }.orEmpty()
+      val files = dir.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
       if (files.size >= MAX_KEPT_FILES) {
         files.drop(MAX_KEPT_FILES - 1).forEach { it.delete() }
       }

@@ -109,6 +109,7 @@ import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import dev.pampa.pampanotes.quaderno.media.QuadernoScanFormat
 import dev.pampa.pampanotes.quaderno.output.AriaGraphic
+import dev.pampa.pampanotes.quaderno.output.AssistantExport
 import dev.pampa.pampanotes.quaderno.output.ExportPreflight
 import dev.pampa.pampanotes.quaderno.output.ExportPreflightAnalyzer
 import dev.pampa.pampanotes.quaderno.output.NotebookShare
@@ -869,6 +870,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         deleteShareTree(File(context.cacheDir, SCAN_STAGING_DIR))
         deleteShareTree(File(context.cacheDir, FLUID_SCAN_DIR))
         NotebookShare.sweepOnce(context)
+        AssistantExport.sweepOnce(context)
         LocalBackupManager.cleanAbandonedStaging(context)
         QuadernoSelfCheck.sweepAbandoned(context)
         if (!runCatching { AudioWaveform.sweepAbandoned(context.cacheDir) }.getOrDefault(false)) {

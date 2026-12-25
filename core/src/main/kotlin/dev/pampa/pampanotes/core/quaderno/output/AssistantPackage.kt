@@ -94,36 +94,35 @@ fun NotebookDocument.onlyWhatIsSeen(): NotebookDocument? =
  */
 internal fun RecordingVersion.passages(voice: Recording): List<SegmentEntity> {
   val parts = voice.parts.associateBy { it.id }
+  val order = voice.parts.withIndex().associate { it.value.id to it.index }
   val begins = HashMap<String, Long>()
   var before = 0L
   for (part in voice.parts) { begins[part.id] = before - part.effectiveStartMs; before += part.effectiveDurationMs }
-  fun at(part: String, ms: Long) = ms.coerceIn(parts.getValue(part).effectiveStartMs, parts.getValue(part).effectiveEndMs) + begins.getValue(part)
+  /** In the time of the lesson. Whoever reads it wants a moment to last something, also the last one. */
+  fun at(part: RecordingPart, ms: Long) = ms.coerceIn(part.effectiveStartMs, maxOf(part.effectiveStartMs, part.effectiveEndMs - 1)) + begins.getValue(part.id)
+  fun first(from: Int, to: Int) = (from until to).firstOrNull { !text[it].isWhitespace() }
+  fun emptyLine(from: Int, to: Int) = (from until to - 1).any { text[it] == '\n' && text[it + 1] == '\n' }
   var said = 0
-  val timed = anchors.filter { it.audio.partId in parts && it.start in 0 until it.end && it.end <= text.length && !text.subSequence(it.start, it.end).isBlank() }
+  val timed = anchors.filter { it.audio.partId in parts && it.start in 0 until it.end && it.end <= text.length && first(it.start, it.end) != null }
     .sortedWith(compareBy({ it.start }, { -it.end }))
-    // A word inside of a sentence which has its own time says nothing more.
-    .filter { anchor -> (anchor.end > said).also { if (it) said = anchor.end } }
-    .goingOn { at(it.audio.partId, it.audio.startMs) }
+    // A word inside of a sentence which has its own time says nothing more, and one which is half of it neither.
+    .filter { anchor -> (anchor.start >= said).also { if (it) said = anchor.end } }
+    .goingOn { at(parts.getValue(it.audio.partId), it.audio.startMs) to order.getValue(it.audio.partId) }
   if (timed.isEmpty()) return emptyList()
   val speakers = Speakers(voices)
 
-  class Piece(var from: Int, var to: Int, val who: String?, val part: String, val start: Long, var stop: Long)
-  /** [apart]: after an empty line. */
-  class Chunk(val from: Int, val to: Int, val who: String?, val apart: Boolean)
+  class Piece(var from: Int, var to: Int, val who: String?, val part: RecordingPart, val start: Long, var stop: Long)
+  /** [from] and [to]: its first letter, and after its last one. */
+  class Chunk(val from: Int, val to: Int, val who: String?)
   /** The words between two points, one for each voice and each paragraph. */
   fun chunks(from: Int, to: Int): List<Chunk> {
-    if ((from until to).all { text[it].isWhitespace() }) return emptyList()
-    val cuts = sortedMapOf(from to false)
-    for (edge in speakers.changes(from, to)) cuts[edge] = false
-    var line = text.indexOf("\n\n", from)
-    while (line in from until to) { cuts[minOf(line + 2, to)] = true; line = text.indexOf("\n\n", line + 2) }
-    val points = cuts.keys.toList()
-    var apart = false
-    return points.mapIndexedNotNull { i, start ->
-      apart = apart || cuts.getValue(start)
-      val end = points.getOrElse(i + 1) { to }
-      val first = (start until end).firstOrNull { !text[it].isWhitespace() } ?: return@mapIndexedNotNull null
-      Chunk(first, end, speakers.at(first), apart).also { apart = false }
+    if (first(from, to) == null) return emptyList()
+    val cuts = sortedSetOf(from, to)
+    cuts += speakers.changes(from, to)
+    for (i in from until to - 1) if (text[i] == '\n' && text[i + 1] == '\n') cuts += i + 1
+    return cuts.zipWithNext().mapNotNull { (start, end) ->
+      val begin = first(start, end) ?: return@mapNotNull null
+      Chunk(begin, (end - 1 downTo begin).first { !text[it].isWhitespace() } + 1, speakers.at(begin))
     }
   }
 
@@ -131,17 +130,18 @@ internal fun RecordingVersion.passages(voice: Recording): List<SegmentEntity> {
   var count = 0
   for (anchor in timed) {
     val last = pieces.lastOrNull()
-    val start = at(anchor.audio.partId, anchor.audio.startMs)
-    val stop = maxOf(start, at(anchor.audio.partId, anchor.audio.endMs))
-    val who = speakers.at(anchor.start)
-    if (last != null && anchor.audio.partId == last.part && start - last.stop < PAUSE_MS && count < WORDS && text[last.to - 1] !in ENDS && who == last.who &&
-      chunks(last.to, anchor.start).all { !it.apart && (it.who == null || it.who == who) } && "\n\n" !in text.subSequence(last.to, anchor.start)) {
+    val part = parts.getValue(anchor.audio.partId)
+    val start = at(part, anchor.audio.startMs)
+    val stop = maxOf(start + 1, at(part, anchor.audio.endMs))
+    val who = speakers.at(first(anchor.start, anchor.end)!!)
+    if (last != null && part.id == last.part.id && start - last.stop < PAUSE_MS && count < WORDS && text[last.to - 1] !in ENDS && who == last.who &&
+      !emptyLine(last.to, anchor.start) && chunks(last.to, anchor.start).all { it.who == null || it.who == who }) {
       last.to = anchor.end
       last.stop = maxOf(last.stop, stop)
       count++
       continue
     }
-    pieces += Piece(anchor.start, anchor.end, who, anchor.audio.partId, start, stop)
+    pieces += Piece(anchor.start, anchor.end, who, part, start, stop)
     count = 1
   }
   val all = ArrayList<Piece>()
@@ -149,28 +149,29 @@ internal fun RecordingVersion.passages(voice: Recording): List<SegmentEntity> {
     val above = pieces.getOrNull(i - 1)
     val below = pieces.getOrNull(i)
     // Two words can be said one over the other: what is heard next begins where it begins.
-    if (above != null && below != null) above.stop = above.stop.coerceIn(above.start, maxOf(above.start, below.start))
+    if (above != null && below != null && above.stop > below.start) above.stop = maxOf(above.start + 1, below.start)
     val left = ArrayDeque(chunks(above?.to ?: 0, below?.from ?: text.length))
     fun Chunk.isOf(piece: Piece) = who == null || who == piece.who
-    while (above != null && left.isNotEmpty() && !left.first().apart && left.first().isOf(above)) above.to = left.removeFirst().to
-    while (below != null && left.isNotEmpty() && left.last().isOf(below)) below.from = left.removeLast().from
+    while (above != null && left.isNotEmpty() && left.first().isOf(above) && !emptyLine(above.to, left.first().from)) above.to = left.removeFirst().to
+    while (below != null && left.isNotEmpty() && left.last().isOf(below) && !emptyLine(left.last().to, below.from)) below.from = left.removeLast().from
     if (above != null) all += above
     // Somebody else, or another paragraph, without a time: when it was said is known only by what is around.
     val near = above ?: below!!
-    val moment = above?.stop ?: near.start
-    for (chunk in left) all += Piece(chunk.from, chunk.to, chunk.who, near.part, moment, moment)
+    val moment = if (above == null) near.start else minOf(above.stop, below?.start ?: above.stop)
+    for (chunk in left) all += Piece(chunk.from, chunk.to, chunk.who, near.part, moment, moment + 1)
   }
   return all.mapIndexed { index, piece ->
-    val shift = begins.getValue(piece.part)
-    SegmentEntity(transcriptId = id, partId = piece.part, indexInPart = index, partStartMs = piece.start - shift, partEndMs = piece.stop - shift, sessionStartMs = piece.start, sessionEndMs = piece.stop,
+    val shift = begins.getValue(piece.part.id)
+    SegmentEntity(transcriptId = id, partId = piece.part.id, indexInPart = index, partStartMs = piece.start - shift, partEndMs = piece.stop - shift, sessionStartMs = piece.start, sessionEndMs = piece.stop,
       text = text.substring(piece.from, piece.to).trim(), speaker = piece.who)
   }
 }
 
 /** The most of them which go on in time as they do in the text. A sentence which was moved somewhere else does not say when that place was said. */
-private fun List<TextAnchor>.goingOn(at: (TextAnchor) -> Long): List<TextAnchor> {
-  val times = LongArray(size) { at(this[it]) }
-  if ((1 until size).all { times[it] >= times[it - 1] }) return this
+private fun List<TextAnchor>.goingOn(at: (TextAnchor) -> Pair<Long, Int>): List<TextAnchor> {
+  val times = map(at)
+  fun after(a: Int, b: Int) = compareValuesBy(times[a], times[b], { it.first }, { it.second }) >= 0
+  if ((1 until size).all { after(it, it - 1) }) return this
   // The last one of the best series of each length, and which one comes before each.
   val ends = IntArray(size)
   val previous = IntArray(size)
@@ -178,7 +179,7 @@ private fun List<TextAnchor>.goingOn(at: (TextAnchor) -> Long): List<TextAnchor>
   for (i in indices) {
     var low = 0
     var high = length
-    while (low < high) { val middle = (low + high) / 2; if (times[ends[middle]] <= times[i]) low = middle + 1 else high = middle }
+    while (low < high) { val middle = (low + high) / 2; if (after(i, ends[middle])) low = middle + 1 else high = middle }
     previous[i] = if (low > 0) ends[low - 1] else -1
     ends[low] = i
     if (low == length) length++

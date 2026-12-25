@@ -146,7 +146,7 @@ internal object ExportPreflightAnalyzer {
     } else if (format == NotebookFormat.ASSISTANT) {
       // Only what is not in the words is printed: and there it has the same limits.
       val seen = docs.mapNotNull { it.withFlowingText(context).onlyWhatIsSeen() }
-      estimatedOutputPages = if (seen.isEmpty()) 0 else NotebookPrint(context, media).dryRunPdf(seen, separate = true).outputPages
+      estimatedOutputPages = if (seen.isEmpty()) 0 else NotebookPrint(context, media).dryRunPdf(seen, separate = true, asTheyAre = true).outputPages
     } else if (format == NotebookFormat.WORD) {
       val outsideSet = figureOutside.toHashSet()
       estimatedOutputPages = docs.sumOf { doc ->
