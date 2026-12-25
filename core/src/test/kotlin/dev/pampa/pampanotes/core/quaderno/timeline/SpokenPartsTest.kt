@@ -29,13 +29,13 @@ class SpokenPartsTest {
     val one = part("a", 100)
     val full = version("v1", Said("a", 20, 30, "prima"), Said("a", 35, 60, "poi"))
     val voice = recording(listOf(one, part("b", 50)), full)
-    assertEquals(listOf(0L to 20_000L, 60_000L to 100_000L), voice.silences(one).map { it.startMs to it.endMs })
-    assertTrue("nobody has listened to it yet", voice.silences(voice.parts[1]).isEmpty())
+    assertEquals(listOf(0L to 20_000L, 60_000L to 100_000L), voice.silences().getValue(one.id).map { it.startMs to it.endMs })
+    assertTrue("nobody has listened to it yet", voice.silences().getValue(voice.parts[1].id).isEmpty())
     // A corrected passage has lost its times: it was said all the same.
     val corrected = version("v2", Said("a", 20, 30, "prima"))
-    assertEquals(2, recording(listOf(one), full, corrected).silences(one).size)
+    assertEquals(2, recording(listOf(one), full, corrected).silences().getValue(one.id).size)
     val cut = part("a", 100, from = 10, to = 65)
-    assertTrue("what was cut away is not a silence", recording(listOf(cut), full).silences(cut).isEmpty())
+    assertTrue("what was cut away is not a silence", recording(listOf(cut), full).silences().getValue(cut.id).isEmpty())
   }
 
   @Test fun aLongRecordingHasItsStretches() {
@@ -54,6 +54,26 @@ class SpokenPartsTest {
     // A sentence which begins before a cut is still there.
     val cut = listOf(parts[0].copy(trimStartMs = 100_000), parts[1])
     assertEquals(listOf("a" to 100_000L, "a" to 1_500_000L, "b" to 1_000_000L), voice.copy(parts = cut).chapters().map { it.at.partId to it.at.startMs })
+  }
+
+  @Test fun aSentenceAndItsWordsAreOneThing() {
+    // The word first, then the sentence which holds it: they begin together.
+    val together = SpokenMoments(RecordingVersion("s", "uno due tre", "m", listOf(
+      TextAnchor(0, 3, AudioAnchor("a", 3_000, 4_000)), TextAnchor(0, 11, AudioAnchor("a", 0, 9_000)))))
+    assertEquals(3_000L, together.at(1)!!.startMs)
+    assertEquals(0L, together.at(5)!!.startMs)
+    // A long sentence, the end of which was corrected by hand.
+    val words = List(20) { TextAnchor(it * 5, it * 5 + 4, AudioAnchor("a", it * 500L + 1_000, it * 500L + 1_400)) }
+    val long = SpokenMoments(RecordingVersion("m", "x".repeat(150), "m", words + TextAnchor(0, 150, AudioAnchor("a", 0, 15_000))))
+    assertEquals(0L, long.at(130)!!.startMs)
+    assertEquals(1_500L, long.at(6)!!.startMs)
+    // Its words are not said twice in the list of the stretches.
+    val said = listOf("Buongiorno a tutti.", "Dopo la pausa parliamo.", "E adesso gli esercizi.")
+    val one = version("v", Said("a", 0, 300, said[0]), Said("a", 1_500, 1_900, said[1]), Said("a", 2_600, 2_900, said[2]))
+    val inside = one.anchors.map { TextAnchor(it.start, it.start + 2, it.audio.copy(endMs = it.audio.startMs + 400)) }
+    val voice = recording(listOf(part("a", 3_000)), one.copy(anchors = one.anchors + inside))
+    assertEquals(said, voice.chapters().map { it.quote })
+    assertEquals(300_000L, voice.chapters().first().speechMs)
   }
 
   @Test fun aWordHasItsMinute() {

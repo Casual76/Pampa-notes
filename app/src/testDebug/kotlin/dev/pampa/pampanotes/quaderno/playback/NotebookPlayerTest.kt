@@ -394,7 +394,7 @@ class NotebookPlayerTest {
     player.setSpeed(0.75f)
     drain()
     track.sought()
-    assertEquals(Playback("prima", 600, 1000, speed = 0.75f), state)
+    assertEquals(Playback("prima", 600, 1000, speed = 0.75f, followed = true), state)
     assertEquals(0, track.starts)
     assertTrue(track.speedWrites.isEmpty())
     assertNull(route.lost)
@@ -428,7 +428,7 @@ class NotebookPlayerTest {
     drain()
     assertEquals(1, track.starts)
     assertTrue(track.speedWrites.isEmpty())
-    assertEquals(Playback("prima", 350, 1000, speed = 1.5f), state)
+    assertEquals(Playback("prima", 350, 1000, speed = 1.5f, followed = true), state)
     player.resume()
     drain()
     assertEquals(listOf(1.5f), track.speedWrites)
@@ -455,7 +455,7 @@ class NotebookPlayerTest {
     assertEquals(listOf(1.5f), track.speedWrites)
     track.sought()
     assertEquals(listOf(1.5f, 1.5f), track.speedWrites)
-    assertEquals(Playback("prima", 350, 1000, playing = true, wanted = true, speed = 1.5f), state)
+    assertEquals(Playback("prima", 350, 1000, playing = true, wanted = true, speed = 1.5f, followed = true), state)
   }
 
   @Test fun theChoiceSurvivesPartChangesAndReopeningInTheSamePlayer() {
@@ -496,7 +496,7 @@ class NotebookPlayerTest {
     track.canReadSpeed = false
     player.setSpeed(2f)
     drain()
-    assertEquals(Playback("prima", 450, 1000, playing = true, wanted = true, speed = 1.5f, speedUnavailable = true), state)
+    assertEquals(Playback("prima", 450, 1000, playing = true, wanted = true, speed = 1.5f, speedUnavailable = true, followed = true), state)
     track.canReadSpeed = true
     track.acceptSpeed = { 1.25f }
     player.setSpeed(2f)
@@ -506,7 +506,7 @@ class NotebookPlayerTest {
     track.acceptSpeed = { it }
     player.setSpeed(1f)
     drain()
-    assertEquals(Playback("prima", 450, 1000, playing = true, wanted = true), state)
+    assertEquals(Playback("prima", 450, 1000, playing = true, wanted = true, followed = true), state)
     assertEquals(listOf(450L), track.seeks)
     assertEquals(1, track.starts)
     assertEquals(0, track.pauses)
@@ -541,7 +541,7 @@ class NotebookPlayerTest {
     for (invalid in listOf(0f, -1f, 20f, Float.NaN, Float.POSITIVE_INFINITY)) player.setSpeed(invalid)
     drain()
     assertTrue(track.speedWrites.isEmpty())
-    assertEquals(Playback("prima", 0, 1000, playing = true, wanted = true), state)
+    assertEquals(Playback("prima", 0, 1000, playing = true, wanted = true, followed = true), state)
   }
 
   @Test fun copiaSoloLaPartePrivataEAttendeUltimoSaltoEPausaPrimaDiSuonare() {
@@ -558,7 +558,7 @@ class NotebookPlayerTest {
     assertEquals(listOf(1200L), track.seeks)
     assertEquals(0, track.starts)
     track.sought()
-    assertEquals(Playback("prima", 1200, 1500), state)
+    assertEquals(Playback("prima", 1200, 1500, followed = true), state)
     player.resume()
     drain()
     assertTrue(state.playing)
@@ -588,7 +588,7 @@ class NotebookPlayerTest {
     drain()
     assertEquals(0L, track.seeks.last())
     track.sought()
-    assertEquals(Playback("prima", 0, 900), state)
+    assertEquals(Playback("prima", 0, 900, followed = true), state)
     assertEquals(1, track.starts)
   }
 
@@ -605,13 +605,13 @@ class NotebookPlayerTest {
     assertEquals(listOf(80L, 250L), track.seeks)
     assertEquals(1, track.starts)
     assertEquals(1, tracks.size)
-    assertEquals(Playback("prima", 250, 1000, playing = true, wanted = true), state)
+    assertEquals(Playback("prima", 250, 1000, playing = true, wanted = true, followed = true), state)
     player.play(note, "prima", 550)
     drain()
     assertEquals(1, track.pauses)
     track.sought()
     assertEquals(2, track.starts)
-    assertEquals(Playback("prima", 550, 1000, playing = true, wanted = true), state)
+    assertEquals(Playback("prima", 550, 1000, playing = true, wanted = true, followed = true), state)
   }
 
   @Test fun leggeIlTempoDellaParteAncheSenzaDurataEPausaFermaLAggiornamento() {
@@ -642,7 +642,7 @@ class NotebookPlayerTest {
     drain()
     val first = tracks.single()
     first.ready(-1)
-    assertEquals(Playback("prima", 0, 1000, playing = true, wanted = true), state)
+    assertEquals(Playback("prima", 0, 1000, playing = true, wanted = true, followed = true), state)
     assertTrue(first.seeks.isEmpty())
     first.listener.completed()
     drain()
@@ -740,7 +740,7 @@ class NotebookPlayerTest {
     player.play(note, "prima")
     drain()
     tracks.last().ready(1000)
-    assertEquals(Playback("prima", 0, 1000, playing = true, wanted = true), state)
+    assertEquals(Playback("prima", 0, 1000, playing = true, wanted = true, followed = true), state)
   }
 
   @Test fun adottaLaDurataEffettivaQuandoDiventaDisponibileDopoLaPreparazione() {
@@ -752,7 +752,7 @@ class NotebookPlayerTest {
     track.durationMs = 1800
     track.positionMs = 1210
     clock.advanceTimeBy(500)
-    assertEquals(Playback("prima", 1210, 1800, playing = true, wanted = true), state)
+    assertEquals(Playback("prima", 1210, 1800, playing = true, wanted = true, followed = true), state)
     player.seek(5000)
     drain()
     assertEquals(listOf(1800L), track.seeks)
@@ -1429,6 +1429,60 @@ class NotebookPlayerTest {
     track.sought()
     track.tick(3_100)
     assertEquals("it is a choice", 3_100L, state.positionMs)
+  }
+
+  @Test fun fromTheBeginningTheSilencesArePassedOverAgain() {
+    player.passSilences = true
+    val voice = note.recordings.first()
+    val part = voice.parts.first().copy(durationMs = 60_000, trimEndMs = 50_000)
+    val anchors = listOf(TextAnchor(0, 1, AudioAnchor(part.id, 20_000, 50_000)))
+    val version = dev.pampa.pampanotes.core.quaderno.model.RecordingVersion("v", "a", "m", anchors)
+    val cut = note.copy(recordings = listOf(voice.copy(parts = listOf(part), versions = listOf(version), currentVersion = "v")))
+    player.play(cut, "prima", 5_000)
+    drain()
+    val track = tracks.single()
+    track.ready(60_000)
+    track.sought()
+    track.tick(5_150)
+    assertEquals("this silence was chosen", listOf(5_000L), track.seeks)
+    player.play(cut, "prima")
+    drain()
+    track.sought()
+    track.tick(1_150)
+    assertEquals("the beginning was not", 19_000L, track.seeks.last())
+    track.sought()
+    // Paused at the end of the cut, and then heard again.
+    player.pause()
+    player.seek(50_000)
+    drain()
+    track.sought()
+    player.resume()
+    drain()
+    track.sought()
+    track.tick(1_150)
+    assertEquals(19_000L, track.seeks.last())
+    // Paused while the voice after the silence is being looked for.
+    player.pause()
+    drain()
+    track.sought()
+    assertEquals(0L, state.skippedMs)
+    assertFalse(state.playing)
+  }
+
+  @Test fun theLastPartHasNoEndToWaitFor() {
+    player.play(withSilence(), "prima")
+    drain()
+    assertTrue(state.followed)
+    player.restAfter(0)
+    drain()
+    assertEquals(Rest.AfterThisPart, state.rest)
+    player.play(withSilence(), withSilence().recordings.first().parts[1].id)
+    drain()
+    assertFalse(state.followed)
+    assertEquals(Rest.Never, state.rest)
+    player.restAfter(0)
+    drain()
+    assertEquals(Rest.Never, state.rest)
   }
 
   @Test fun theLeadBeforeAWordIsNotASilenceToPass() {

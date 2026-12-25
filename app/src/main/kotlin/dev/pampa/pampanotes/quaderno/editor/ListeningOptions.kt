@@ -23,7 +23,7 @@ private val REST_MINUTES = listOf(15, 30, 45, 60)
 /** What is chosen once for a whole lesson: whether its long silences are heard, and when the voice stops by itself. */
 @Composable
 internal fun ListeningOptions(
-  visible: Boolean, status: Playback, severalParts: Boolean, passSilences: Boolean, onPassSilences: (Boolean) -> Unit,
+  visible: Boolean, status: Playback, passSilences: Boolean, onPassSilences: (Boolean) -> Unit,
   onRest: (Int?) -> Unit, onDismiss: () -> Unit,
 ) {
   val title = stringResource(R.string.qlottocs_options)
@@ -37,8 +37,7 @@ internal fun ListeningOptions(
       FluidSectionHeader(stringResource(R.string.qlottocs_rest))
       FluidListGroup(Modifier.selectableGroup()) {
         val rest = status.rest
-        // The minutes go by while this is open, also when the voice is paused.
-        val left by produceState(0, rest) { while (rest is Rest.Later) { value = rest.minutesLeft(); delay(5_000) } }
+        val left = minutesLeft(rest)
         @Composable fun row(text: String, chosen: Boolean, tag: String, minutes: Int?) = FluidChoiceRow(
           text, chosen, { onRest(minutes); onDismiss() }, Modifier.testTag("qlisten:rest:$tag"),
           subtitle = if (chosen && left > 0) stringResource(R.string.qlottocs_rest_in, left) else "",
@@ -48,13 +47,26 @@ internal fun ListeningOptions(
           FluidListDivider()
           row(stringResource(R.string.qlottocs_rest_after, minutes), (rest as? Rest.Later)?.minutes == minutes, "$minutes", minutes)
         }
-        if (severalParts) {
+        if (status.followed) {
           FluidListDivider()
           row(stringResource(R.string.qlottocs_rest_part), rest == Rest.AfterThisPart, "part", 0)
         }
       }
     }
   }
+}
+
+/** The minutes go by also when the voice is paused. */
+@Composable
+internal fun minutesLeft(rest: Rest): Int {
+  var left by remember(rest) { mutableIntStateOf((rest as? Rest.Later)?.minutesLeft() ?: 0) }
+  LaunchedEffect(rest) {
+    while (rest is Rest.Later) {
+      delay(5_000)
+      left = rest.minutesLeft()
+    }
+  }
+  return left
 }
 
 /** «16 min», and «25 s» when it is less than one. */

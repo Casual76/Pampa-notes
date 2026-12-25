@@ -114,6 +114,7 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
   var findHeard: Boolean? = null
   var prefillFindQuery by mutableStateOf("")
   var prefillFindPdf by mutableStateOf<Boolean?>(null)
+  var prefillFindHeard by mutableStateOf(false)
   var lastAppliedInitialQuery: String? = null
   var lastAppliedInitialPdf: Boolean? = null
 
@@ -136,6 +137,7 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
     findHeard = null
     prefillFindQuery = ""
     prefillFindPdf = null
+    prefillFindHeard = false
     lastAppliedInitialQuery = null
     lastAppliedInitialPdf = null
   }

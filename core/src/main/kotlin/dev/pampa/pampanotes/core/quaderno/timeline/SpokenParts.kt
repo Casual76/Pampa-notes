@@ -4,20 +4,22 @@ import dev.pampa.pampanotes.core.db.SegmentEntity
 import dev.pampa.pampanotes.core.playback.SilenceSkipper
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.Recording
-import dev.pampa.pampanotes.core.quaderno.model.RecordingPart
 import dev.pampa.pampanotes.core.quaderno.model.RecordingVersion
+import dev.pampa.pampanotes.core.quaderno.model.TextAnchor
 import dev.pampa.pampanotes.core.transcription.Chapters
 
 /**
- * The long silences of a part, in the time of its file. They are known from its words: where nobody has said anything in any version of the
- * transcript, because one which was corrected has lost some of its times. A part without words is not silent, it is unknown.
+ * The long silences of each part, in the time of its file. They are known from its words: where nobody has said anything in any version of
+ * the transcript, because one which was corrected has lost some of its times. A part without words is not silent, it is unknown.
  */
-fun Recording.silences(part: RecordingPart): List<SilenceSkipper.Gap> {
-  val speech = versions.flatMap { version ->
-    version.anchors.mapNotNull { anchor -> anchor.audio.takeIf { it.partId == part.id }?.let { SilenceSkipper.Gap(it.startMs, maxOf(it.startMs + 1, it.endMs)) } }
+fun Recording.silences(): Map<String, List<SilenceSkipper.Gap>> {
+  val speech = HashMap<String, MutableList<SilenceSkipper.Gap>>()
+  for (version in versions) for (anchor in version.anchors) with(anchor.audio) {
+    speech.getOrPut(partId, ::ArrayList) += SilenceSkipper.Gap(startMs, maxOf(startMs + 1, endMs))
   }
-  if (speech.isEmpty() || part.effectiveDurationMs <= 0) return emptyList()
-  return SilenceSkipper.gaps(speech, listOf(SilenceSkipper.Gap(part.effectiveStartMs, part.effectiveEndMs)))
+  return parts.filter { it.effectiveDurationMs > 0 }.associate { part ->
+    part.id to speech[part.id]?.let { SilenceSkipper.gaps(it, listOf(SilenceSkipper.Gap(part.effectiveStartMs, part.effectiveEndMs))) }.orEmpty()
+  }
 }
 
 /** A stretch of a long recording in which somebody speaks, between two long silences. [quote] is how it begins, as it was said. */
@@ -42,7 +44,10 @@ private fun RecordingVersion.sentences(recording: Recording): List<SegmentEntity
   for (part in recording.parts) { begins[part.id] = before - part.effectiveStartMs; before += part.effectiveDurationMs }
   val order = recording.parts.withIndex().associate { it.value.id to it.index }
   val parts = recording.parts.associateBy { it.id }
-  val timed = anchors.mapNotNull { anchor ->
+  // A word inside of a sentence which has its own time says nothing more: the sentence is already there.
+  var said = 0
+  val whole = anchors.sortedWith(outermostFirst).filter { anchor -> (anchor.end > said).also { if (it) said = anchor.end } }
+  val timed = whole.mapNotNull { anchor ->
     val part = parts[anchor.audio.partId] ?: return@mapNotNull null
     // A sentence can begin before a cut, and end after it.
     val from = maxOf(anchor.audio.startMs, part.effectiveStartMs)
@@ -70,7 +75,9 @@ private fun RecordingVersion.sentences(recording: Recording): List<SegmentEntity
 
 /** When each word was said. Whoever asks for many words of the same transcript keeps it. */
 class SpokenMoments(version: RecordingVersion) {
-  private val anchors = version.anchors.sortedBy { it.start }
+  private val anchors = version.anchors.sortedWith(outermostFirst)
+  /** How far the words up to each one go: before a place where none of them goes there is no need to look. */
+  private val reach = IntArray(anchors.size).also { reach -> anchors.forEachIndexed { i, anchor -> reach[i] = maxOf(anchor.end, if (i > 0) reach[i - 1] else 0) } }
 
   /** The words which were corrected have no time of their own: then it is the one of what comes just before. */
   fun at(offset: Int): AudioAnchor? {
@@ -79,11 +86,12 @@ class SpokenMoments(version: RecordingVersion) {
     while (last >= 0 && anchors[last].start > offset) last--
     if (last < 0) return null
     // A sentence can have a word inside of it which has a time too: the nearest one which holds the place counts.
-    for (i in last downTo maxOf(0, last - NEAR)) if (offset < anchors[i].end) return anchors[i].audio
+    var i = last
+    while (i >= 0 && reach[i] > offset) if (offset < anchors[i].end) return anchors[i].audio else i--
     return anchors[last].audio
   }
 }
 
-private const val NEAR = 16
+private val outermostFirst = compareBy<TextAnchor>({ it.start }, { -it.end })
 private const val PAUSE_MS = 2_000L
 private const val WORDS = 40

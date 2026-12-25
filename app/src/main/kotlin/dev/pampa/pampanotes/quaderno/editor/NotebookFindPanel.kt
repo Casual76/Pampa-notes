@@ -42,6 +42,8 @@ internal fun NotebookFindPanel(
   readingOnly: Boolean = false,
   initialQuery: String = "",
   initialPdf: Boolean? = null,
+  /** The words come from a recording: they are looked for there. */
+  initialHeard: Boolean = false,
   onSearchAllNotes: ((String) -> Unit)? = null,
   drafts: EditorDrafts? = null,
   /** From which moment of a recording. Without it nobody looks for what was said. */
@@ -88,12 +90,13 @@ internal fun NotebookFindPanel(
     var heard by remember(note.info.id, hasWords) {
       // What was looked at the last time, or what was asked for. Without either, where there is something to look for.
       mutableStateOf(hasWords && ((if (matchingDraft) drafts!!.findHeard else null)
-        ?: (initialPdf == null && !hasPdf && note.pages.none { it.text.value.isNotBlank() || it.text.tables.isNotEmpty() })))
+        ?: (initialHeard || initialPdf == null && !hasPdf && note.pages.none { it.text.value.isNotBlank() || it.text.tables.isNotEmpty() })))
     }
     LaunchedEffect(initialQuery, initialPdf, hasPdf) {
       if (initialQuery.length <= SearchText.MAX_QUERY_LENGTH && initialQuery.isNotBlank() && (drafts == null || drafts.lastAppliedInitialQuery != initialQuery)) {
         query = initialQuery
         drafts?.lastAppliedInitialQuery = initialQuery
+        if (initialHeard && hasWords) heard = true
       }
       if (initialPdf != null && (!initialPdf || hasPdf) && (drafts == null || drafts.lastAppliedInitialPdf != initialPdf)) {
         pdf = initialPdf
