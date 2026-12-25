@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto CU · La biblioteca della vecchia Pampa Notes, da un suo backup. -->
+<resources>
+  <string name="qlottocu_title">La vecchia Pampa Notes</string>
+  <string name="qlottocu_open">Porta qui la vecchia Pampa Notes</string>
+  <string name="qlottocu_open_detail">Da un suo backup: nella vecchia app, Altro, Backup</string>
+  <string name="qlottocu_made">Backup del %1$s</string>
+  <plurals name="qlottocu_folders">
+    <item quantity="one">%1$d cartella</item>
+    <item quantity="other">%1$d cartelle</item>
+  </plurals>
+  <plurals name="qlottocu_recordings">
+    <item quantity="one">%1$d registrazione, %2$s</item>
+    <item quantity="other">%1$d registrazioni, %2$s</item>
+  </plurals>
+  <string name="qlottocu_new">Da portare qui</string>
+  <string name="qlottocu_changed">Cambiate nella vecchia app</string>
+  <string name="qlottocu_changed_detail">Prendono il posto di quelle arrivate prima</string>
+  <string name="qlottocu_beside">Cambiate anche qui</string>
+  <string name="qlottocu_beside_detail">Entrano accanto alle tue, niente va perso</string>
+  <string name="qlottocu_here">Già qui</string>
+  <string name="qlottocu_audio">Porta anche le registrazioni</string>
+  <string name="qlottocu_audio_size">%1$s. Senza, le parole arrivano lo stesso</string>
+  <string name="qlottocu_audio_none">In questo backup non ci sono: arrivano le parole</string>
+  <plurals name="qlottocu_missing_audio">
+    <item quantity="one">La voce di %1$d file non è in questo backup. Le parole ci sono; quando avrai un backup con la voce, sceglilo e si aggiunge.</item>
+    <item quantity="other">La voce di %1$d file non è in questo backup. Le parole ci sono; quando avrai un backup con la voce, sceglilo e si aggiunge.</item>
+  </plurals>
+  <plurals name="qlottocu_missing_files">
+    <item quantity="one">Di %1$d documento c’è solo il testo: il file non è nel backup.</item>
+    <item quantity="other">Di %1$d documenti c’è solo il testo: i file non sono nel backup.</item>
+  </plurals>
+  <plurals name="qlottocu_unreadable">
+    <item quantity="one">%1$d file non si riesce ad aprire, o ha una password: resta nella sua nota com’era, senza le pagine.</item>
+    <item quantity="other">%1$d file non si riescono ad aprire, o hanno una password: restano nelle loro note com’erano, senza le pagine.</item>
+  </plurals>
+  <string name="qlottocu_left">Statistiche, preferenze e link condivisi restano nella vecchia app. La vecchia app e il suo backup non cambiano.</string>
+  <string name="qlottocu_no_room">Serve ancora %1$s di spazio libero.</string>
+  <plurals name="qlottocu_bring">
+    <item quantity="one">Porta qui %1$d nota</item>
+    <item quantity="other">Porta qui %1$d note</item>
+  </plurals>
+  <string name="qlottocu_nothing">È già tutto qui.</string>
+  <string name="qlottocu_bringing">Le note stanno arrivando</string>
+  <string name="qlottocu_progress">Nota %1$d di %2$d. Se la fermi, la prossima volta si riparte da qui.</string>
+  <plurals name="qlottocu_done">
+    <item quantity="one">È arrivata %1$d nota.</item>
+    <item quantity="other">Sono arrivate %1$d note.</item>
+  </plurals>
+  <string name="qlottocu_not_come">Non sono arrivate</string>
+  <string name="qlottocu_note_failed">Questa nota non si riesce a leggere. Resta nella vecchia app.</string>
+  <string name="qlottocu_personal">Registrazioni personali</string>
+  <string name="qlottocu_newer">Questo backup viene da una versione più nuova di Pampa Notes.</string>
+  <string name="qlottocu_damaged">Il backup è incompleto o danneggiato. Fanne un altro dalla vecchia app.</string>
+  <string name="qlottocu_alone">È il backup di tutta la vecchia Pampa Notes: sceglilo da solo.</string>
+  <string name="qlottocu_failed">Le note della vecchia app non sono arrivate tutte. Riprova: quelle già qui non si ripetono.</string>
+  <string name="qlottocu_share_missing">Una voce di questa nota non è su questo dispositivo: il file Pampa Notes non sarebbe completo. Puoi salvarla in PDF, Word o Markdown.</string>
+  <plurals name="qlottocu_backup_waiting">
+    <item quantity="one">%1$d file che una nota aspetta non era su questo dispositivo, e non è nella copia.</item>
+    <item quantity="other">%1$d file che le note aspettano non erano su questo dispositivo, e non sono nella copia.</item>
+  </plurals>
+</resources>

@@ -118,15 +118,25 @@ class NotebookBackupTest {
     assertEquals(edited, notes.load(edited.info.id))
   }
 
+  /** A voice which is on the computer and not here: without a copy of the rest, one of them would leave the whole library without any. */
+  @Test fun aNoteWhichWaitsForAFileIsKeptAndTheCopySaysIt() {
+    val asset = Asset("a".repeat(64), 100, "audio/wav")
+    val voice = Recording(parts = listOf(RecordingPart(asset = asset, durationMs = 123)))
+    val waiting = store.save(NotebookDocument(recordings = listOf(voice), missingMedia = setOf(asset.sha256)))
+    val pc = capture()
+    val version = pc.capture(store, folders = BackupFolders(openLayout))
+    assertEquals(1, version.waiting)
+    assertEquals(version, pc.verify(version.id))
+    val target = destination()
+    pc.restore(version.id, target) { true }
+    assertEquals(waiting, opened(target, "ordinary").load(waiting.info.id))
+  }
+
   @Test fun missingOrUnconfirmedStateIsNeverCertifiedAsACompleteBackup() {
     val first = store.save(NotebookDocument())
     val pc = capture()
     val approved = pc.capture(store, folders = BackupFolders(openLayout))
-    val asset = Asset("a".repeat(64), 100, "audio/wav")
-    val voice = Recording(parts = listOf(RecordingPart(asset = asset, durationMs = 123)))
-    val waiting = store.save(first.copy(recordings = listOf(voice), missingMedia = setOf(asset.sha256)))
-    assertThrows(Exception::class.java) { pc.capture(store, folders = BackupFolders(openLayout)) }
-    val draft = store.save(waiting.copy(recordings = emptyList(), missingMedia = emptySet(), draft = CaptureDraft()))
+    val draft = store.save(first.copy(draft = CaptureDraft()))
     assertThrows(Exception::class.java) { pc.capture(store, folders = BackupFolders(openLayout)) }
     store.save(draft.copy(draft = null))
     File(android, "broken.pn").writeText("incomplete")

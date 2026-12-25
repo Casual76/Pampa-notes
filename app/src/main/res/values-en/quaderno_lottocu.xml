@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto CU · The library of the old Pampa Notes, out of one of its backups. -->
+<resources>
+  <string name="qlottocu_title">The old Pampa Notes</string>
+  <string name="qlottocu_open">Bring the old Pampa Notes here</string>
+  <string name="qlottocu_open_detail">From one of its backups: in the old app, More, Backup</string>
+  <string name="qlottocu_made">Backup of %1$s</string>
+  <plurals name="qlottocu_folders">
+    <item quantity="one">%1$d folder</item>
+    <item quantity="other">%1$d folders</item>
+  </plurals>
+  <plurals name="qlottocu_recordings">
+    <item quantity="one">%1$d recording, %2$s</item>
+    <item quantity="other">%1$d recordings, %2$s</item>
+  </plurals>
+  <string name="qlottocu_new">To bring here</string>
+  <string name="qlottocu_changed">Changed in the old app</string>
+  <string name="qlottocu_changed_detail">They take the place of the ones which came before</string>
+  <string name="qlottocu_beside">Changed here too</string>
+  <string name="qlottocu_beside_detail">They come in next to yours, nothing is lost</string>
+  <string name="qlottocu_here">Already here</string>
+  <string name="qlottocu_audio">Bring the recordings too</string>
+  <string name="qlottocu_audio_size">%1$s. Without them, the words come all the same</string>
+  <string name="qlottocu_audio_none">There are none in this backup: the words come</string>
+  <plurals name="qlottocu_missing_audio">
+    <item quantity="one">The voice of %1$d file is not in this backup. The words are there; when you have a backup with the voice, choose it and it is added.</item>
+    <item quantity="other">The voice of %1$d files is not in this backup. The words are there; when you have a backup with the voice, choose it and it is added.</item>
+  </plurals>
+  <plurals name="qlottocu_missing_files">
+    <item quantity="one">Only the text of %1$d document is there: its file is not in the backup.</item>
+    <item quantity="other">Only the text of %1$d documents is there: their files are not in the backup.</item>
+  </plurals>
+  <plurals name="qlottocu_unreadable">
+    <item quantity="one">%1$d file cannot be opened, or has a password: it stays in its note as it was, without its pages.</item>
+    <item quantity="other">%1$d files cannot be opened, or have a password: they stay in their notes as they were, without their pages.</item>
+  </plurals>
+  <string name="qlottocu_left">Statistics, preferences and shared links stay in the old app. The old app and its backup do not change.</string>
+  <string name="qlottocu_no_room">%1$s more of free space is needed.</string>
+  <plurals name="qlottocu_bring">
+    <item quantity="one">Bring %1$d note here</item>
+    <item quantity="other">Bring %1$d notes here</item>
+  </plurals>
+  <string name="qlottocu_nothing">Everything is already here.</string>
+  <string name="qlottocu_bringing">The notes are coming</string>
+  <string name="qlottocu_progress">Note %1$d of %2$d. If you stop it, the next time it goes on from here.</string>
+  <plurals name="qlottocu_done">
+    <item quantity="one">%1$d note has come.</item>
+    <item quantity="other">%1$d notes have come.</item>
+  </plurals>
+  <string name="qlottocu_not_come">They have not come</string>
+  <string name="qlottocu_note_failed">This note cannot be read. It stays in the old app.</string>
+  <string name="qlottocu_personal">Personal recordings</string>
+  <string name="qlottocu_newer">This backup is of a newer version of Pampa Notes.</string>
+  <string name="qlottocu_damaged">The backup is incomplete or damaged. Make another one from the old app.</string>
+  <string name="qlottocu_alone">It is the backup of the whole old Pampa Notes: choose it by itself.</string>
+  <string name="qlottocu_failed">Not all the notes of the old app have come. Try again: the ones which are here are not repeated.</string>
+  <string name="qlottocu_share_missing">A voice of this note is not on this device: the Pampa Notes file would not be complete. You can save it as PDF, Word or Markdown.</string>
+  <plurals name="qlottocu_backup_waiting">
+    <item quantity="one">%1$d file a note is waiting for was not on this device, and is not in the copy.</item>
+    <item quantity="other">%1$d files the notes are waiting for were not on this device, and are not in the copy.</item>
+  </plurals>
+</resources>

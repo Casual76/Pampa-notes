@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.booleanResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -65,6 +66,8 @@ import dev.antigravity.fluidengine.security.FluidLockedContent
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
 import dev.antigravity.fluidengine.ui.page.FluidPageHost
+import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryResultSheet
+import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibrarySheet
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
@@ -454,6 +457,7 @@ private fun NotebookPages(
   val selectTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree(), model::chooseFolder)
   val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::insertImage)
   val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::addPdf)
+  val old = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::chooseOldLibrary)
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
   val resources = LocalResources.current
@@ -602,6 +606,7 @@ private fun NotebookPages(
         onReducedMotion = model.device::chooseReducedMotion,
         lastBackupLabel = model.device.lastBackupVerified,
         onOpenBackupFolder = model::requestBackupFolderPicker,
+        onOpenOldLibrary = { old.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
         wheelQuickAction = model.device.wheelQuickAction,
         onWheelQuickAction = model.device::chooseWheelQuickAction,
         computerStatus = { computerStatus(model.computerLink.linked, model.computerWork.state.collectAsState().value) },
@@ -1050,6 +1055,14 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
       loadingDiff = model.conflictDiffLoading,
     )
   }
+  if (model.bringing) {
+    // It can take many minutes, and a phone which falls asleep would stop it.
+    val view = LocalView.current
+    DisposableEffect(view) {
+      view.keepScreenOn = true
+      onDispose { view.keepScreenOn = false }
+    }
+  }
   val message = model.message
   val group = model.batch
   val orders = model.transcriptionReview
@@ -1086,10 +1099,12 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
       { model.reviewTranscription(orders.noteIds) }, { model.confirmTranscription(orders, it) })
     progress != null -> FluidAlert(
       onDismissRequest = model::stopPreparing,
-      title = stringResource(R.string.qn_batch_check),
-      message = stringResource(R.string.qn_batch_progress, progress.first, progress.second),
+      title = stringResource(if (model.bringing) R.string.qlottocu_bringing else R.string.qn_batch_check),
+      message = stringResource(if (model.bringing) R.string.qlottocu_progress else R.string.qn_batch_progress, progress.first, progress.second),
       actions = listOf(FluidAlertAction(cancel, model::stopPreparing)),
     )
+    model.oldLibraryResult != null -> model.oldLibraryResult?.let { OldLibraryResultSheet(it, model::closeOldLibraryResult) }
+    model.oldLibrary != null && !model.busy -> model.oldLibrary?.let { OldLibrarySheet(it.second, model::bringOldLibrary, model::closeOldLibrary) }
     group != null && !model.busy ->
       BatchReviewPanel(group, route != null, model::cancelBatch, { model.confirmBatch(it, route) }, route)
     model.comparing -> FluidAlert(

@@ -17,6 +17,9 @@ fun interface PdfProjection {
   fun writePages(source: File, indices: List<Int>, writer: RasterPdf)
 }
 
+/** Something of the note is not on this device: a copy for somebody else would not be all of it. */
+class MissingMedia : IllegalArgumentException("Current media unavailable")
+
 internal class CurrentCopy(
   private val scratch: File,
   private val audio: AudioProjection?,
@@ -33,7 +36,7 @@ internal class CurrentCopy(
     require(note.info.trashedAt == null)
     require(note.draft == null) { "Finish the recording before exporting this note" }
     require(note.recordings.none { it.parts.any { part -> part.needsReview } }) { "Unverified recording" }
-    require(note.copy(originals = emptyList()).assets().none { it.sha256 in note.missingMedia }) { "Current media unavailable" }
+    if (note.copy(originals = emptyList()).assets().any { it.sha256 in note.missingMedia }) throw MissingMedia()
     val id = note.info.id
     val backgrounds = note.pages.mapNotNull { it.pdf }.distinct().groupBy { it.asset }
     val pages = mutableMapOf<PdfBackground, PdfBackground>()

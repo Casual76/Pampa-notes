@@ -293,7 +293,7 @@ object NotebookArchive {
     }
 
     internal fun backupPayloads(send: (String, ByteArray) -> Unit) {
-      require(!replica && profile == Profile.PRIVATE && publication == null && received == null && absent.isEmpty())
+      require(!replica && profile == Profile.PRIVATE && publication == null && received == null)
       send(PampaNoteContainer.chunk(0), records.single())
       for ((key, payload) in payloads) {
         val raw = payload.second().use { it.readBytes() }
@@ -930,7 +930,7 @@ object NotebookArchive {
       expected += name
       small(name, limit).also { require(hash(it) == digest) }
     }
-    for (asset in document.assets()) {
+    for (asset in document.assets()) if (asset.sha256 !in document.missingMedia) {
       val name = blob(asset.sha256)
       require(entries[name] == asset.bytes)
       expected += name

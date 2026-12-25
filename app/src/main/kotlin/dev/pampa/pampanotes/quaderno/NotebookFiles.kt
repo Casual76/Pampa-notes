@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.backup.BackupFailure
 import dev.pampa.pampanotes.core.export.PampaNoteFormat
 import dev.pampa.pampanotes.core.importing.MimeSniffer
 import dev.pampa.pampanotes.core.importing.PlainTextExtractor
@@ -30,11 +31,14 @@ import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
 import dev.pampa.pampanotes.core.quaderno.conversion.PreparedSamsung
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyNotebookImport
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
+import dev.pampa.pampanotes.core.quaderno.legacy.OldLibrary
+import dev.pampa.pampanotes.core.quaderno.legacy.OldLibraryDamaged
 import dev.pampa.pampanotes.core.quaderno.legacy.MarkdownImportWarning
 import dev.pampa.pampanotes.core.quaderno.legacy.NotebookMarkdownImport
 import dev.pampa.pampanotes.core.quaderno.legacy.WordHtml
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.AudioProjection
+import dev.pampa.pampanotes.core.quaderno.storage.MissingMedia
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.PreparedCurrent
@@ -123,6 +127,9 @@ internal fun importProblem(error: Throwable): Int? = when (error) {
   is ImportTextTooLong -> R.string.qlottobl_text_too_long
   is ImportTooMany -> R.string.qlottobt_batch_full
   is LockedPdf -> R.string.qlottobq_pdf_password
+  is OldLibraryAlone -> R.string.qlottocu_alone
+  is OldLibraryDamaged -> R.string.qlottocu_damaged
+  is BackupFailure -> if (error.reason == BackupFailure.Reason.NEWER) R.string.qlottocu_newer else R.string.qlottocu_damaged
   is IncompleteLegacyAudio -> R.string.qn_import_incomplete
   is IncompleteLegacyTranscript -> R.string.qn_legacy_missing_transcript
   is SdocxReadException -> when (error.reason) {
@@ -134,6 +141,8 @@ internal fun importProblem(error: Throwable): Int? = when (error) {
   }
   else -> null
 }
+/** The whole library of the app which came before, among other files. */
+internal class OldLibraryAlone : IOException()
 /** More text than a note takes. It is refused as a whole: a note which stops in the middle would look like all of it. */
 internal class ImportTextTooLong : IOException()
 private const val MAX_TEXT_BYTES = 8L shl 20
@@ -324,6 +333,7 @@ internal class NotebookFiles(
           return ImportPreview(temp, folder, listOf(converted.document.withFlowingText(context, imported = true)), converted.assets, IncomingKind.SAMSUNG,
             samsungCheckFailed = uncertain, samsung = if (knownSamsung == null) converted else null)
         }
+        if (source.inputStream().use(OldLibrary::recognizes)) throw OldLibraryAlone()
         if (NotebookArchive.isNativeVersionTwoOrNewer(source)) {
           val prepared = PreparedCurrent.read(source).reviewAudio(scratch, { task.ensureActive() }) { asset, file ->
             VoiceImport.acceptableTimes(asset, file, scratch) { task.ensureActive() }
@@ -540,6 +550,7 @@ internal class NotebookFiles(
           is UnsupportedDocument -> R.string.qmulti_unsupported_action
           is StaleRevision -> R.string.qn_export_changed
           is UnavailableAudio -> R.string.qn_export_voice
+          is MissingMedia -> R.string.qlottocu_share_missing
           else -> R.string.qn_export_destination
         }
       } finally {
