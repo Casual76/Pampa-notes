@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocm_more_paper">Aggiungi spazio in fondo</string>
+  <string name="qlottocm_zoom_keep">Blocca lo zoom</string>
+  <string name="qlottocm_zoom_free">Sblocca lo zoom</string>
+  <string name="qlottocm_share_seen">Immagine della parte che si vede</string>
+  <string name="qlottocm_handout">Indice della dispensa</string>
+  <string name="qlottocm_handout_pages">Pagine %1$d–%2$d</string>
+  <string name="qlottocm_handouts">Dispense</string>
+  <string name="qlottocm_no_outline">Questa dispensa non ha un indice.</string>
+  <string name="qlottocm_no_outline_text">Qui sotto c’è il testo della sua pagina più vicina.</string>
+  <string name="qlottocm_voice_gone">Registrazione che non è più nella nota</string>
+  <string name="qlottocm_voice_number">%1$s (%2$d)</string>
+  <string name="qlottocm_voice_part">%1$s · parte %2$d</string>
+  <plurals name="qlottocm_by_hand">
+    <item quantity="one">Scritto a mano, %1$d tratto</item>
+    <item quantity="many">Scritto a mano, %1$d tratti</item>
+    <item quantity="other">Scritto a mano, %1$d tratti</item>
+  </plurals>
+</resources>

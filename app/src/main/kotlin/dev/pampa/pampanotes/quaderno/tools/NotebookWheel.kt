@@ -109,6 +109,8 @@ internal fun NotebookWheel(
   recents: FluidRecentColors = rememberFluidRecentColors(),
   onEyedropper: (() -> Unit)? = null,
   quickAction: WheelQuickAction = WheelQuickAction.RULER,
+  /** A sheet without pages, which only gets longer. */
+  roll: Boolean = false,
   onQuickAction: ((WheelQuickAction) -> Unit)? = null,
   onCover: ((androidx.compose.ui.geometry.Rect, Boolean) -> Unit)? = null,
   onHover: ((android.view.MotionEvent) -> Boolean)? = null,
@@ -162,7 +164,7 @@ internal fun NotebookWheel(
         }
         WheelAction(FluidIcons.Palette, R.string.qtools_color) { page = WheelPage.Colors }
         if (onQuickAction != null) {
-          val (quickIcon, quickLabel) = quickAction.iconAndLabel()
+          val (quickIcon, quickLabel) = quickAction.iconAndLabel(roll)
           WheelAction(quickIcon, quickLabel) {
             onDismiss()
             onQuickAction(quickAction)
@@ -523,7 +525,7 @@ private fun FavoriteActions(tools: NotebookTools, dark: Boolean, onSelect: (PenP
   }
 }
 
-internal fun WheelQuickAction.iconAndLabel(): Pair<ImageVector, Int> = when (this) {
+internal fun WheelQuickAction.iconAndLabel(roll: Boolean = false): Pair<ImageVector, Int> = when (this) {
   WheelQuickAction.RULER -> InkSymbols.ruler to R.string.qlottoe_wheel_action_ruler
   WheelQuickAction.EYEDROPPER -> InkSymbols.eyedropper to R.string.qlottoe_wheel_action_eyedropper
   WheelQuickAction.LASSO -> InkSymbols.lasso to R.string.qlottoe_wheel_action_lasso
@@ -531,5 +533,5 @@ internal fun WheelQuickAction.iconAndLabel(): Pair<ImageVector, Int> = when (thi
   WheelQuickAction.ERASER -> InkSymbols.eraser to R.string.qlottoe_wheel_action_eraser
   WheelQuickAction.KEYBOARD -> FluidIcons.Keyboard to R.string.qlottoe_wheel_action_keyboard
   WheelQuickAction.INSERT_SPACE -> FluidIcons.UnfoldMore to R.string.qlottoe_wheel_action_insert_space
-  WheelQuickAction.NEW_PAGE -> FluidIcons.Add to R.string.qlottoe_wheel_action_new_page
+  WheelQuickAction.NEW_PAGE -> FluidIcons.Add to if (roll) R.string.qlottocm_more_paper else R.string.qlottoe_wheel_action_new_page
 }

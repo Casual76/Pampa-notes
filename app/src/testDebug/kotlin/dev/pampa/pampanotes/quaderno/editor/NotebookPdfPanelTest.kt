@@ -155,6 +155,24 @@ class NotebookPdfPanelTest {
     } finally { runBlocking { reader.dispose() } }
   }
 
+  /** Lotto CM · From a page of exercises between two slides, the outline of the handout is one touch away. */
+  @Test fun theOutlineOfAHandoutOpensOnItsNames() {
+    val asked = mutableListOf<String>()
+    show { OutlineSheet(visible = true, note = remember { note.copy(pages = listOf(NotePage(id = "bianca")) + note.pages) }, onJump = {}, onDismiss = {}, from = 0, onHandout = { asked += it }) }
+    try {
+      rule.onNodeWithText(app.getString(R.string.qlottocm_handout)).assertIsDisplayed().performClick()
+      rule.runOnIdle { assertEquals(listOf(note.pages.first().id), asked) }
+    } finally { runBlocking { reader.dispose() } }
+  }
+
+  @Test fun askedForTheOutlineItIsThereAtOnce() {
+    show { PdfPagePanel(note, note.pages.first(), reader, true, {}, { jump = it }, outline = true) }
+    try {
+      await("Lenti")
+      rule.onNodeWithText(app.getString(R.string.qlottocm_no_outline)).assertDoesNotExist()
+    } finally { runBlocking { reader.dispose() } }
+  }
+
   @Test fun theNextPageStartsFromItsOwnFirstSection() {
     var text by mutableStateOf("Prima pagina. " + "riga\n".repeat(700))
     show { SelectablePdfText("nota", text, false) }

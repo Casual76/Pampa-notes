@@ -380,7 +380,7 @@ class HardeningAppAndVisualAuditTest {
     )
     // 1. Viewport non finiti (NaN / Inf) non devono mai lanciare eccezioni.
     val pngNan = ByteArrayOutputStream()
-    printer.writePageImage(tallContinuous, 0, pngNan, viewportTop = Float.NaN, viewportHeight = Float.POSITIVE_INFINITY)
+    printer.writePageImage(tallContinuous, 0, pngNan, android.graphics.RectF(0f, Float.NaN, 1080f, Float.POSITIVE_INFINITY))
     val decodedNan = requireNotNull(BitmapFactory.decodeByteArray(pngNan.toByteArray(), 0, pngNan.size()))
     try {
       assertTrue("La larghezza PNG deve restare leggibile (>= 800 px), invece è ${decodedNan.width}", decodedNan.width >= 800)
@@ -391,7 +391,7 @@ class HardeningAppAndVisualAuditTest {
 
     // 2. Viewport scorso a y=10_000 deve esportare il tratto rosso a y=10_400!
     val pngScrolled = ByteArrayOutputStream()
-    printer.writePageImage(tallContinuous, 0, pngScrolled, viewportTop = 10_000f, viewportHeight = 1_500f)
+    printer.writePageImage(tallContinuous, 0, pngScrolled, android.graphics.RectF(0f, 10_000f, 1080f, 11_500f))
     val decodedScrolled = requireNotNull(BitmapFactory.decodeByteArray(pngScrolled.toByteArray(), 0, pngScrolled.size()))
     try {
       var redPixels = 0
@@ -399,10 +399,31 @@ class HardeningAppAndVisualAuditTest {
         val c = decodedScrolled.getPixel(x, y)
         if (Color.red(c) > 200 && Color.green(c) < 60 && Color.blue(c) < 60) redPixels++
       }
-      assertTrue("L'export PNG con viewportTop=10000 deve includere il tratto rosso a y=10400 ($redPixels px)", redPixels > 100)
+      assertTrue("L'export PNG con la vista a y=10000 deve includere il tratto rosso a y=10400 ($redPixels px)", redPixels > 100)
     } finally {
       decodedScrolled.recycle()
     }
+
+    // 3. Of what is seen, nothing more: zoomed on the right half, the mark is cut where the screen cuts it.
+    val part = ByteArrayOutputStream()
+    printer.writePageImage(tallContinuous, 0, part, android.graphics.RectF(540f, 10_300f, 1080f, 10_600f))
+    val seen = requireNotNull(BitmapFactory.decodeByteArray(part.toByteArray(), 0, part.size()))
+    try {
+      assertEquals(1080 to 600, seen.width to seen.height)
+      fun red(x: Int) = (0 until seen.height).any { y -> seen.getPixel(x, y).let { Color.red(it) > 200 && Color.green(it) < 60 } }
+      assertTrue("the mark goes on from the left edge", red(2) && red(700))
+      assertFalse("and ends at 900", red(760))
+    } finally { seen.recycle() }
+
+    // 4. Nothing was seen: the beginning, and not an empty image.
+    val none = ByteArrayOutputStream()
+    printer.writePageImage(tallContinuous, 0, none, android.graphics.RectF(500f, 9_000f, 400f, 8_000f))
+    requireNotNull(BitmapFactory.decodeByteArray(none.toByteArray(), 0, none.size())).run { assertTrue(width >= 800 && height > 1_500); recycle() }
+
+    // 5. The words are longer than the paper, which has not grown yet: still one part, and it can be read.
+    val words = ByteArrayOutputStream()
+    printer.writePageImage(NotebookDocument(pages = listOf(NotePage(height = 1_440f, text = PageText("riga\n".repeat(900))))), 0, words)
+    requireNotNull(BitmapFactory.decodeByteArray(words.toByteArray(), 0, words.size())).run { assertTrue("$width × $height", width >= 800); recycle() }
   }
 
   @Test fun blocker1AndHigh1LiveInkRendererHandlesShrinkingPredictionDuplicatePointsAndTwoPiOrientation() {

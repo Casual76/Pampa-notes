@@ -108,6 +108,17 @@ internal fun NotebookSheet.displayState(state: EditingState, reading: ReadingPos
   bind(state.document.pages, state.index, tools, dark, state.document.paginated, horizontalPaging)
 }
 
+/** The sheet has just become longer: its end is where one goes on writing. */
+internal fun NotebookSheet.showBottom(session: NotebookSession, reading: ReadingPositions?) {
+  if (noteId != session.noteId) return
+  displayState(session.state.value, reading)
+  scroll.stop()
+  // Before the next layout the view still ends where the sheet did.
+  transform?.withSheetHeight(page.height.toDouble())?.let { display(it.panBy(0.0, -it.sheetHeight * it.scale)) }
+}
+
+internal const val MORE_PAPER = 480f
+
 internal fun NotebookSheet.selectPage(session: NotebookSession, reading: ReadingPositions?, index: Int) {
   val target = pages.getOrNull(index)?.id ?: return
   val pagesNow = session.state.value.document.pages

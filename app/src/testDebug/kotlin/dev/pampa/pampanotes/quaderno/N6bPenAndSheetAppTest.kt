@@ -203,6 +203,34 @@ class N6bPenAndSheetAppTest {
     assertEquals(1.0, sheet.transform!!.zoom, 0.02)
   }
 
+  /** Lotto CM · The size which was chosen to write stays: two fingers, and two taps, only move the sheet. */
+  @Test fun theZoomCanBeKept() {
+    val tools = NotebookTools(selected = EditorTool.PEN, writingGuide = false)
+    mount(listOf(NotePage(height = 6_000f)), tools = tools.copy(keepZoom = true))
+    sheet.zoomStep(1.75)
+    val second = MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+    val lifted = MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+    fun spread(at: Long) = listOf(
+      fingerEvent(MotionEvent.ACTION_DOWN, at, at, listOf(300f to 400f)),
+      fingerEvent(second, at, at + 10, listOf(300f to 400f, 500f to 400f)),
+      fingerEvent(MotionEvent.ACTION_MOVE, at, at + 40, listOf(250f to 300f, 550f to 300f)),
+      fingerEvent(MotionEvent.ACTION_MOVE, at, at + 400, listOf(200f to 250f, 600f to 250f)),
+      fingerEvent(lifted, at, at + 440, listOf(200f to 250f, 600f to 250f)),
+      fingerEvent(MotionEvent.ACTION_UP, at, at + 460, listOf(200f to 250f)),
+    ).forEach { sheet.dispatchTouchEvent(it); it.recycle() }
+    val before = sheet.visibleArea()!!
+    spread(time)
+    assertEquals(1.75, sheet.transform!!.zoom, .001)
+    assertTrue("the sheet follows the fingers", sheet.visibleArea()!!.top > before.top + 20f)
+    for (at in listOf(time + 1_000, time + 1_120)) for ((action, delay) in listOf(MotionEvent.ACTION_DOWN to 0L, MotionEvent.ACTION_UP to 40L)) {
+      fingerEvent(action, at, at + delay, listOf(400f to 300f)).let { sheet.dispatchTouchEvent(it); it.recycle() }
+    }
+    assertEquals(1.75, sheet.transform!!.zoom, .001)
+    sheet.bind(sheet.pages, 0, tools, false, false)
+    spread(time + 2_000)
+    assertTrue(sheet.transform!!.zoom > 2.5)
+  }
+
   // --- Straighten shape callback for "Ripristina tratto" ---
 
   @Test fun straightenedStrokeNotifiesOriginalAndSnappedStroke() {

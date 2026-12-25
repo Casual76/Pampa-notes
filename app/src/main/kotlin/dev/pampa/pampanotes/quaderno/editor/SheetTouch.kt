@@ -1083,7 +1083,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (prior != null && span > 0.1 && distance > 0.1) {
       sheet.transform?.let { view ->
         // Keep the writer's page active while the second contact is provisional.
-        movePaper(view) { sheet.display(view.zoomBy(span / distance, prior, center), fromScroll = pair == null) }
+        movePaper(view) { sheet.display(view.zoomBy(if (sheet.tools.keepZoom) 1.0 else span / distance, prior, center), fromScroll = pair == null) }
       }
     }
     focus = center
@@ -1476,7 +1476,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       travelled <= slop && event.eventTime - downTime <= TAP_MS && !sheet.listening.hitsAnchorAt(down)) {
       // N6b · Doppio tocco col dito alterna fra zoom 100% (adattato alla larghezza) e 175% centrato sul tocco.
       val dt = downTime - lastTapTime
-      if (lastTapTime > 0L && dt in 0L..doubleTapTimeout &&
+      if (!sheet.tools.keepZoom && lastTapTime > 0L && dt in 0L..doubleTapTimeout &&
         hypot(down.x - lastTapPoint.x, down.y - lastTapPoint.y) <= doubleTapSlop) {
         lastTapTime = 0L
         sheet.transform?.let { view ->

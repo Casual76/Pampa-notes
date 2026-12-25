@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
+import dev.antigravity.fluidengine.ui.fluid.icons.Crop
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.*
 import dev.pampa.pampanotes.core.quaderno.ink.PrintedHighlight
@@ -73,6 +74,7 @@ import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.diagnostics.QuadernoMetrics
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
+import dev.pampa.pampanotes.quaderno.output.isTallerThanAnImage
 import dev.pampa.pampanotes.quaderno.playback.KeepListening
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookListeningService
@@ -174,7 +176,7 @@ internal fun NotebookEditor(
   /** N6 · Condivisione verso altre app (PDF della nota, pagina PNG o selezione PNG, sempre in chiaro). */
   onSharePdf: (() -> Unit)? = null,
   onSharePage: (() -> Unit)? = null,
-  onSharePageRegion: ((Float, Float) -> Unit)? = null,
+  onSharePageRegion: ((android.graphics.RectF) -> Unit)? = null,
   onShareSelection: ((() -> android.graphics.Bitmap?) -> Boolean)? = null,
   /** N6 · Intercettazione opzionale dell'apertura URL (per prove); di serie apre `ACTION_VIEW` sicuro. */
   onOpenLink: ((String) -> Unit)? = null,
@@ -455,7 +457,9 @@ internal fun NotebookEditor(
   var tagsOpen by remember(info.id) { mutableStateOf(false) }
   var pageList by rememberSaveable { mutableStateOf(false) }
   var find by rememberSaveable { mutableStateOf(false) }
-  var readPdf by rememberSaveable { mutableStateOf(false) }
+  var readPdf by rememberSaveable(info.id) { mutableStateOf(false) }
+  /** The page of a handout whose outline is being read, from whatever page one is on. */
+  var handout by rememberSaveable(info.id) { mutableStateOf<String?>(null) }
   var pdfDestination by remember { mutableStateOf<PdfJump?>(null) }
   var destination by remember { mutableStateOf<TextMatch?>(null) }
   var prefillFindQuery by remember(info.id) { mutableStateOf(editorDrafts?.prefillFindQuery.orEmpty()) }
@@ -1501,6 +1505,7 @@ internal fun NotebookEditor(
                   recents = recentColors,
                   onEyedropper = ::startEyedropper,
                   quickAction = wheelQuickAction,
+                  roll = !note.paginated,
                   onQuickAction = { action ->
                     when (action) {
                       WheelQuickAction.RULER -> {
@@ -1529,7 +1534,9 @@ internal fun NotebookEditor(
                           session.insertPage()
                           canvas.displayPageChange(session, reading)
                         } else {
-                          session.insertVerticalSpace(state.index, page.height, 480f)
+                          // The new space is below: it is shown, wherever one was.
+                          if (session.insertVerticalSpace(state.index, page.height, MORE_PAPER)) canvas?.showBottom(session, reading)
+                          else onNotice(R.string.qlottoe_insert_space_unavailable)
                         }
                       }
                     }
@@ -1661,7 +1668,11 @@ internal fun NotebookEditor(
     onSend = onSendPages, onShare = onSharePages.takeUnless { info.locked }) {
     pageList = false
   }
-  if (page.pdf != null) PdfPagePanel(note, page, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf, sensitive = info.locked)
+  val printedPage = handout.let { id -> if (id == null) page else note.pages.firstOrNull { it.id == id } }?.takeIf { it.pdf != null }
+  // The page has gone away under its panel: nothing is open any more, and the keys are for the sheet again.
+  LaunchedEffect(readPdf, printedPage == null) { if (readPdf && printedPage == null) readPdf = false }
+  if (printedPage != null) PdfPagePanel(note, printedPage, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf, sensitive = info.locked,
+    outline = handout != null)
   MissingMediaSheet(
     note = note,
     visible = showMissingMedia && foreground,
@@ -1772,6 +1783,7 @@ internal fun NotebookEditor(
         if (page.pdf != null) add(NoteCommand(R.string.qn_pdf_page_action, FluidIcons.PictureAsPdf) {
           focus.clearFocus()
           follow = false
+          handout = null
           readPdf = true
         })
         // A page scanned on its side: it is put right with what is written on it.
@@ -1854,6 +1866,9 @@ internal fun NotebookEditor(
           })
         }
         add(NoteCommand(if (dark) R.string.qn_light else R.string.qn_dark, FluidIcons.Nightlight) { chosenDark = !dark })
+        add(NoteCommand(if (tools.keepZoom) R.string.qlottocm_zoom_free else R.string.qlottocm_zoom_keep, FluidIcons.Crop) {
+          setTools(tools.copy(keepZoom = !tools.keepZoom))
+        })
         if (!readingOnly) add(NoteCommand(
           if (tools.drawWithFinger) R.string.qn_finger_off else R.string.qn_finger_on, FluidIcons.Fingerprint) {
           setTools(tools.copy(drawWithFinger = !tools.drawWithFinger))
@@ -1901,6 +1916,15 @@ internal fun NotebookEditor(
   OutlineSheet(
     visible = outlineOpen,
     note = note,
+    from = state.index,
+    onHandout = { id ->
+      outlineOpen = false
+      finish()
+      focus.clearFocus()
+      follow = false
+      handout = id
+      readPdf = true
+    },
     onJump = { item ->
       outlineOpen = false
       finish()
@@ -2192,16 +2216,14 @@ internal fun NotebookEditor(
         }))
       }
       if (onSharePage != null || onSharePageRegion != null) {
-        add(FluidAlertAction(stringResource(R.string.qn6_share_page), onClick = {
+        // The name says what is sent: of a sheet which is too long for an image, only what is seen now.
+        val part = !note.paginated && (page.isTallerThanAnImage || canvas?.isTallerThanAnImage == true) && onSharePageRegion != null
+        add(FluidAlertAction(stringResource(if (part) R.string.qlottocm_share_seen else R.string.qn6_share_page), onClick = {
           shareSheet = false
-          val band = if (!note.paginated) canvas?.visibleVerticalBand() else null
-          if (band != null && onSharePageRegion != null) {
-            onSharePageRegion(band.first, band.second)
-          } else if (onSharePage != null) {
-            onSharePage()
-          } else {
-            onSharePageRegion?.invoke(0f, page.height)
-          }
+          val seen = if (part) canvas?.visibleArea() else null
+          if (seen != null) onSharePageRegion?.invoke(seen)
+          else if (onSharePage != null) onSharePage()
+          else onSharePageRegion?.invoke(android.graphics.RectF(0f, 0f, page.width, page.height))
         }))
       }
     },

@@ -4,7 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -38,6 +39,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
+import dev.pampa.pampanotes.core.quaderno.timeline.listeningVoices
 import dev.pampa.pampanotes.quaderno.voiceexport.WaveformDraft
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
@@ -1211,45 +1214,42 @@ private fun TranscriptVersionDiffView(currentText: String, candidateText: String
   }
 }
 
-private data class LinkedMark(val page: Int, val anchor: AudioAnchor, val text: String?, val stroke: Int)
-
 @Composable
 private fun ListeningPoints(note: NotebookDocument, close: () -> Unit, play: (AudioAnchor) -> Unit) {
-  val parts = remember(note.recordings) { note.recordings.flatMap { it.parts }.associateBy { it.id } }
-  val marks = remember(note.pages, note.recordings) {
-    val sequence = note.recordings.flatMap { it.parts }.mapIndexed { index, part -> part.id to index }.toMap()
-    buildList {
-      for ((pageNumber, page) in note.pages.withIndex()) {
-        for ((index, stroke) in page.strokes.withIndex()) {
-          val audio = stroke.audio ?: continue
-          add(LinkedMark(pageNumber + 1, audio, null, index + 1))
-        }
-        for (range in page.text.anchors) {
-          val text = page.text.value.substring(range.start, minOf(range.start + 72, range.end)).trimEnd { it.isHighSurrogate() }
-          add(LinkedMark(pageNumber + 1, range.audio, text, 0))
-        }
-      }
-    }.sortedWith(compareBy({ sequence[it.anchor.partId] }, { it.anchor.startMs }, { it.page }))
-  }
+  val voices = remember(note.pages, note.recordings) { note.listeningVoices() }
   FluidSheetScaffold(
     title = stringResource(R.string.qn_listen_links), scrollable = false,
     actions = { FluidButton(stringResource(R.string.qn_voice), close, fillWidth = true) },
   ) {
     LazyColumn(Modifier.fillMaxWidth()) {
-      itemsIndexed(marks) { _, mark ->
-        val label = mark.text?.ifBlank { stringResource(R.string.qn_listen_text) }
-          ?: stringResource(R.string.qn_listen_stroke, mark.stroke)
-        val part = parts[mark.anchor.partId]
-        val issue = if (part == null) R.string.qn_media_waiting else part.playbackIssue(note)
-        FluidListRow(
-          title = label, titleMaxLines = 2,
-          subtitle = if (issue != null) stringResource(issue) else
-            stringResource(R.string.qn_listen_location, mark.page,
-              elapsedLabel(part?.heardAt(mark.anchor.startMs) ?: mark.anchor.startMs)),
-          leading = { if (issue == null) Icon(FluidIcons.PlayArrow, stringResource(R.string.qn_listen_here))
-            else Icon(FluidIcons.Info, null) },
-          onClick = if (issue == null) ({ play(mark.anchor) }) else null,
-        )
+      for (voice in voices) {
+        val part = voice.part
+        val recording = voice.recording
+        // The same word at the same minute of two recordings is not the same moment.
+        if (voices.size > 1) item {
+          val named = when {
+            recording == null -> stringResource(R.string.qlottocm_voice_gone)
+            recording.title.isBlank() -> stringResource(R.string.qn_record_name, voice.order)
+            voice.sameName > 0 -> stringResource(R.string.qlottocm_voice_number, recording.title.trim(), voice.sameName)
+            else -> recording.title
+          }
+          FluidSectionHeader(if (recording != null && recording.parts.size > 1) stringResource(R.string.qlottocm_voice_part, named, voice.number) else named,
+            modifier = Modifier.semantics { heading() })
+        }
+        items(voice.points) { point ->
+          val issue = if (part == null) R.string.qn_media_waiting else part.playbackIssue(note)
+          FluidListRow(
+            title = point.text?.ifBlank { stringResource(R.string.qn_listen_text) }
+              ?: pluralStringResource(R.plurals.qlottocm_by_hand, point.strokes, point.strokes),
+            titleMaxLines = 2,
+            subtitle = if (issue != null) stringResource(issue) else
+              stringResource(R.string.qn_listen_location, point.page + 1,
+                elapsedLabel(part?.heardAt(point.anchor.startMs) ?: point.anchor.startMs)),
+            leading = { if (issue == null) Icon(FluidIcons.PlayArrow, stringResource(R.string.qn_listen_here))
+              else Icon(FluidIcons.Info, null) },
+            onClick = if (issue == null) ({ play(point.anchor) }) else null,
+          )
+        }
       }
     }
   }
