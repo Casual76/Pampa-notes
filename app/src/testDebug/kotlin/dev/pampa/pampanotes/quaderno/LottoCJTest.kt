@@ -124,9 +124,21 @@ class LottoCJTest {
     assertEquals(before, text)
     assertEquals(app.getString(R.string.qlottocj_words_back), model.message)
     rule.runOnUiThread { model.dismissMessage() }
+    // The keys are for the words again as soon as the note can be seen.
+    var seen = ""
+    try {
+      rule.waitUntil(20_000) {
+        ShadowLooper.idleMainLooper()
+        rule.runOnIdle {
+          val words = sheet().editor
+          seen = "attached=${words.isAttachedToWindow} window=${words.hasWindowFocus()} shown=${words.isShown} enabled=${words.isEnabled} focusable=${words.isFocusable} focused=${sheet().rootView.findFocus()}"
+          words.hasFocus() || words.requestFocus()
+        }
+      }
+    } catch (late: Throwable) { throw AssertionError(seen, late) }
     select(6, 24)
     press(KeyEvent.KEYCODE_X)
-    assertEquals("primo\nterzo", text.value)
+    assertEquals(rule.runOnIdle { "${model.message} focus=${sheet().editor.hasFocus()} from=${sheet().editor.selectionStart} to=${sheet().editor.selectionEnd}" }, "primo\nterzo", text.value)
     rule.runOnUiThread { model.toggleActiveNoteLock(yes) }
     ready()
     assertFalse(requireNotNull(model.session).state.value.document.info.locked)

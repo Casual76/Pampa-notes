@@ -163,7 +163,7 @@ internal fun QuadernoExportSheet(
           FluidInlineMessage(message = stringResource(R.string.qn_delivery_incomplete), tone = FluidTone.Warning)
         }
         if (preflight.willRasterizePdf) {
-          FluidInlineMessage(message = stringResource(R.string.qlottob_export_raster_pdf), tone = FluidTone.Info)
+          FluidInlineMessage(message = stringResource(if (format == NotebookFormat.PDF) R.string.qlottocq_pdf_words else R.string.qlottob_export_raster_pdf), tone = FluidTone.Info)
         }
         if (preflight.willRasterizeDenseInk) {
           FluidInlineMessage(message = stringResource(R.string.qlottob_export_raster_ink), tone = FluidTone.Info)

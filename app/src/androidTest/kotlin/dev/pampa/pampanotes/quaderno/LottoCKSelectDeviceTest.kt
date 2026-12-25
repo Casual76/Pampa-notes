@@ -65,6 +65,9 @@ class LottoCKSelectDeviceTest : LongNoteDeviceBench() {
       repeat(4) { if (written() != whole) session.undo() }
       sheet.bind(session.state.value.document.pages, 0, sheet.tools, false, true)
       assertEquals("Undo gives them all back", whole, written())
+      // As the window does before anybody can press a key: until then the new words have no lines.
+      sheet.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(780, MeasureSpec.EXACTLY))
+      sheet.layout(0, 0, 1080, 780)
 
       // Shift held down: line after line, over the end of the first page.
       val meta = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
