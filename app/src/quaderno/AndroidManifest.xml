@@ -95,7 +95,6 @@
         <data android:mimeType="text/x-markdown" />
         <data android:mimeType="audio/*" />
         <data android:mimeType="application/ogg" />
-        <data android:mimeType="video/mp4" />
         <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
         <data android:mimeType="application/sdoc" />
         <data android:mimeType="application/sdocx" />

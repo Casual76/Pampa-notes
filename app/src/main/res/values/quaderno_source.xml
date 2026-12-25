@@ -3,5 +3,5 @@
   <string name="qn_import_portable">Importa da Pampa Notes</string>
   <string name="qn_import_voice">Importa registrazione</string>
   <string name="qn_voice_intro">Aggiungo «%1$s» a una nuova nota. Il file di partenza rimane dov’è.</string>
-  <string name="qn_voice_unsupported">Questo dispositivo non riesce ad ascoltare il file, o dentro non c’è nessun suono.</string>
+  <string name="qn_voice_unsupported">Questo dispositivo non riesce a riprodurre il file, o dentro non c’è nessun suono.</string>
 </resources>

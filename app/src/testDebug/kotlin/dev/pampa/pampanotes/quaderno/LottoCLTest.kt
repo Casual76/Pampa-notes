@@ -152,9 +152,10 @@ class LottoCLTest {
     assertEquals(6, app.contentResolver.filesIn(tree, most = 6).files.size)
     for ((name, mime) in listOf("a.sdocx" to null, "B.PDF" to null, "voce.m4a" to "audio/mp4", "foto" to "image/png",
       "Lezione 1.2" to "application/pdf", "Cap. 3" to "text/plain", "Fisica" to "application/sdocx", "Appunti" to "application/vnd.pampa.notes",
-      "Note" to "Text/Plain; charset=utf-8", "scritto.a.mano" to "IMAGE/JPEG", "voce 3" to "audio/mp4")) assertTrue(name, mayBeANote(name, mime))
+      "Note" to "Text/Plain; charset=utf-8", "scritto.a.mano" to "IMAGE/JPEG", "voce 3" to "audio/mp4",
+      "Ottica.docx" to "application/octet-stream", "vocale.oga" to "audio/ogg", "voce.webm" to "audio/webm", "voce.3gp" to "video/3gpp")) assertTrue(name, mayBeANote(name, mime))
     for ((name, mime) in listOf("a.xlsx" to "text/plain", "desktop.ini" to null, "senza" to null, "film.mkv" to "video/x-matroska",
-      "lezione.mp4" to "video/mp4", "conti.csv" to "text/csv",
+      "lezione.mp4" to "video/mp4", "film.webm" to "video/webm", "conti.csv" to "text/csv",
       "disegno.svg" to "image/svg+xml", "scansione" to "image/tiff", "giro.mid" to "audio/midi", "elenco" to "audio/x-mpegurl")) assertFalse(name, mayBeANote(name, mime))
   }
 
