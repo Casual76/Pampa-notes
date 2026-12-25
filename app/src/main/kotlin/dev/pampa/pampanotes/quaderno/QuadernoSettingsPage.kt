@@ -88,6 +88,8 @@ internal fun QuadernoSettingsPage(
   onTranscribeLocalMode: ((LocalMode) -> Unit)? = null,
   transcribeOnPc: Boolean = true,
   onTranscribeOnPc: ((Boolean) -> Unit)? = null,
+  computerStatus: @Composable () -> String = { "" },
+  onComputer: (() -> Unit)? = null,
   readPurgedCount: (suspend () -> Int)? = null,
   onCompactPurged: (suspend () -> Pair<Int, Int>)? = null,
   onRebuildSearchIndex: (suspend () -> SearchIndexRebuildResult)? = null,
@@ -304,6 +306,11 @@ internal fun QuadernoSettingsPage(
             item("playback") {
               FluidListGroup {
                 FluidListRow(title = leadTitle, subtitle = leadSubtitle, onClick = { picker = SettingsPicker.Lead })
+                if (onComputer != null) {
+                  FluidListDivider()
+                  FluidListRow(title = stringResource(R.string.qlottocr_title), subtitle = computerStatus(), onClick = onComputer,
+                    modifier = Modifier.testTag("qsettings:computer"))
+                }
                 if (onTranscribeLocalMode != null) {
                   FluidListDivider()
                   FluidListRow(

@@ -706,6 +706,26 @@ class NotebookSession private constructor(
     return true
   }
 
+  /**
+   * The words of a recording which arrive from outside while its note is open. Nobody has done it on the page: Undo does not take them
+   * away, and going back to a step before them keeps them. False when they cannot be taken now, or [parts] is not what is heard any more.
+   */
+  @Synchronized fun receiveTranscript(id: String, parts: List<RecordingPart>, version: RecordingVersion): Boolean {
+    val state = current.value
+    if (finished || state.document.draft != null || state.save == SaveState.CONFLICT) return false
+    val recording = state.document.recordings.firstOrNull { it.id == id } ?: return false
+    if (recording.parts != parts) return false
+    if (recording.versions.any { it.id == version.id }) return true
+    fun Snapshot.heard() = copy(document = document.copy(recordings = document.recordings.map {
+      if (it.id != id || it.parts != parts) it else it.copy(versions = it.versions + version, currentVersion = it.currentVersion ?: version.id)
+    }))
+    for (i in undo.indices) undo[i] = undo[i].heard()
+    for (i in redo.indices) redo[i] = redo[i].heard()
+    lastGroup = null
+    apply(Snapshot(state.document, state.index).heard(), aboutVoice = true)
+    return true
+  }
+
   @Synchronized fun renameRecording(id: String, title: String) {
     val name = title.trim()
     if (name.length !in 1..512) return

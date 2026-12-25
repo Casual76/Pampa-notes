@@ -77,6 +77,8 @@ import dev.pampa.pampanotes.quaderno.editor.FullScreenBars
 import dev.pampa.pampanotes.quaderno.editor.LOW_WINDOW
 import dev.pampa.pampanotes.quaderno.editor.NoteThumbnail
 import dev.pampa.pampanotes.quaderno.aria.NotebookAriaPanel
+import dev.pampa.pampanotes.quaderno.computer.ComputerPanel
+import dev.pampa.pampanotes.quaderno.computer.computerStatus
 import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
 import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
 import dev.pampa.pampanotes.quaderno.editor.folderPaths
@@ -601,6 +603,8 @@ private fun NotebookPages(
         onOpenBackupFolder = model::requestBackupFolderPicker,
         wheelQuickAction = model.device.wheelQuickAction,
         onWheelQuickAction = model.device::chooseWheelQuickAction,
+        computerStatus = { computerStatus(model.computerLink.linked, model.computerWork.state.collectAsState().value) },
+        onComputer = if (model.computerLink.possible) ({ model.showComputer(true) }) else null,
         transcribeLocalMode = model.device.transcribeLocalMode,
         onTranscribeLocalMode = model.device::chooseTranscribeLocalMode,
         transcribeOnPc = model.device.transcribeOnPc,
@@ -866,6 +870,7 @@ private fun NotebookPages(
                     loadWaveform = model::loadRecordingWaveform,
                     loadQueueStatuses = model::recordingQueueStatuses,
                     queueVersion = model.transcriptionQueueVersion,
+                    computer = model.computerWork.state.takeIf { model.computerLink.linked != null },
                     windowFullScreen = wholeScreen[0],
                     onFullScreen = { model.showFullScreen(session, it) },
                   )
@@ -1013,6 +1018,15 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
     onListGenerations = model::loadBackupGenerations,
     onChangeFolder = model::changeBackupFolder,
     onForgetFolder = model::forgetBackupFolder,
+  )
+  ComputerPanel(
+    visible = model.computerShown,
+    link = model.computerLink,
+    doing = model.computerWork.state,
+    automatic = model.device.transcribeOnPc,
+    onAutomatic = model.device::chooseTranscribeOnPc,
+    onChanged = model.computerWork::look,
+    onDismiss = { model.showComputer(false) },
   )
   val details = model.visibleNoteDetails
   NoteDetailsSheet(

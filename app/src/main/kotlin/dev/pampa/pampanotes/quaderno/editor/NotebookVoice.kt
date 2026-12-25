@@ -53,6 +53,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.transcription.ComputerState
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptDiff
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptDiffKind
@@ -62,12 +63,14 @@ import dev.pampa.pampanotes.core.quaderno.voice.TranscriptFormatter
 import dev.pampa.pampanotes.quaderno.noteTextCopy
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
+import dev.pampa.pampanotes.quaderno.computer.said
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.quaderno.terminal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -381,6 +384,8 @@ internal fun VoicePanel(
   onShareTranscript: ((recordingId: String, versionId: String?, format: TranscriptExportFormat) -> Unit)? = null,
   loadWaveform: WaveformLoader? = null,
   queueStatuses: Map<String, LocalQueueBadge> = emptyMap(),
+  /** What the computer at home is doing, when there is one. */
+  computer: StateFlow<ComputerState>? = null,
 ) {
   val title = stringResource(R.string.qn_voice)
   var showLinks by remember(visible) { mutableStateOf(false) }
@@ -470,7 +475,12 @@ internal fun VoicePanel(
                     LocalQueueBadge.WAITING_MEDIA -> R.string.qlottof_q7_badge_media to FluidTone.Warning
                     LocalQueueBadge.FAILED -> R.string.qlottof_q7_badge_failed to FluidTone.Danger
                   }
-                  FluidStatusBadge(label = stringResource(res), tone = tone)
+                  val hearing = computer?.collectAsState()?.value
+                  FluidStatusBadge(tone = tone, label = when {
+                    hearing is ComputerState.Working && hearing.hearing.recordingId == recording.id -> said(LocalContext.current, hearing)
+                    hearing != null && queueBadge == LocalQueueBadge.QUEUED -> stringResource(R.string.qlottocr_waits)
+                    else -> stringResource(res)
+                  })
                 }) else null,
                 onClick = if (issue != null) null else ({ onDismiss(); play(AudioAnchor(part.id, part.effectiveStartMs)) }),
               )

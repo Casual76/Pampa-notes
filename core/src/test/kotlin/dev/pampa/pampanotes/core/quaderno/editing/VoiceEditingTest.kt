@@ -67,6 +67,28 @@ class VoiceEditingTest {
     assertEquals(version.id, delivered.currentVersion)
   }
 
+  /** Lotto CR. */
+  @Test fun wordsWhichArriveAreNotAStepToUndo() = runBlocking {
+    val heard = original.copy(id = newId())
+    val session = start(Recording(voice.id, parts = listOf(part)))
+    session.renameRecording(voice.id, "Ottica")
+    session.renameRecording(voice.id, "Ottica 2")
+    session.undo()
+    assertFalse("another recording by now", session.receiveTranscript(voice.id, listOf(part.copy(trimStartMs = 100)), heard))
+    assertTrue(session.receiveTranscript(voice.id, listOf(part), heard))
+    assertTrue("once", session.receiveTranscript(voice.id, listOf(part), heard))
+    assertEquals(listOf(heard), saved(session).versions)
+    session.undo()
+    saved(session).let { assertEquals("", it.title); assertEquals(heard.id, it.currentVersion); assertFalse(it.manuallySelected) }
+    session.redo()
+    session.redo()
+    saved(session).let { assertEquals("Ottica 2", it.title); assertEquals(listOf(heard), it.versions) }
+    // Who had chosen another version keeps it.
+    val better = original.copy(id = newId(), text = "Luce viola")
+    assertTrue(session.receiveTranscript(voice.id, listOf(part), better))
+    assertEquals(heard.id, saved(session).currentVersion)
+  }
+
   @Test fun aStaleCorrectionDoesNotReplaceNewWorkAfterARecordingWasDeletedOrChanged() = runBlocking {
     val newer = original.copy(id = newId(), text = "Luce viola")
     val session = start(voice.copy(versions = listOf(original, newer)))

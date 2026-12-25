@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocr_title">Computer di casa</string>
+  <string name="qlottocr_what">Le registrazioni diventano testo sul tuo computer, con Pampa Companion acceso. L’audio va solo lì.</string>
+  <string name="qlottocr_none">Non collegato. Le registrazioni si ascoltano, ma non diventano testo.</string>
+  <string name="qlottocr_ready">Collegato</string>
+  <string name="qlottocr_refused">Il computer risponde, ma non accetta il codice</string>
+  <plurals name="qlottocr_away">
+    <item quantity="one">Non risponde adesso. Una registrazione aspetta.</item>
+    <item quantity="many">Non risponde adesso. %1$d registrazioni aspettano.</item>
+    <item quantity="other">Non risponde adesso. %1$d registrazioni aspettano.</item>
+  </plurals>
+  <string name="qlottocr_automatic">Trascrivi dopo ogni registrazione</string>
+  <string name="qlottocr_automatic_detail">Se il computer è spento, appena torna</string>
+  <string name="qlottocr_voices">Riconosci chi parla</string>
+  <string name="qlottocr_voices_detail">Serve quando le voci sono più di una. Ci vuole più tempo.</string>
+  <string name="qlottocr_again">Riprova adesso</string>
+  <string name="qlottocr_unlink">Scollega</string>
+  <string name="qlottocr_link">Collega</string>
+  <string name="qlottocr_address">Indirizzo, o il link copiato dal computer</string>
+  <string name="qlottocr_code">Codice, se il computer lo chiede</string>
+  <string name="qlottocr_code_same">Codice, se è cambiato</string>
+  <string name="qlottocr_outside">Indirizzo fuori casa, se ne hai uno</string>
+  <string name="qlottocr_silent">Qui non risponde nessuno. Controlla che il computer sia acceso, con Pampa Companion aperto, e che siate sulla stessa rete.</string>
+  <string name="qlottocr_wrong_code">Il computer risponde, ma vuole un altro codice.</string>
+  <string name="qlottocr_wrong_address">Questo non è un indirizzo. Per esempio: 192.168.1.20:8765</string>
+  <string name="qlottocr_channel">Registrazioni che diventano testo</string>
+  <string name="qlottocr_working">Il computer ascolta una registrazione</string>
+  <string name="qlottocr_sending">Invio · %1$d%%</string>
+  <string name="qlottocr_queued">In fila sul computer</string>
+  <string name="qlottocr_preparing">Il computer si prepara</string>
+  <string name="qlottocr_listening">Sul computer · %1$d%%</string>
+  <string name="qlottocr_finishing">Quasi pronta</string>
+  <string name="qlottocr_waits">In attesa del computer</string>
+  <string name="qlottocr_arrived">La registrazione è diventata testo</string>
+  <string name="qlottocr_arrived_beside">È arrivata un’altra trascrizione. Resta quella che avevi scelto.</string>
+  <string name="qlottocr_voice">Voce %1$d</string>
+</resources>

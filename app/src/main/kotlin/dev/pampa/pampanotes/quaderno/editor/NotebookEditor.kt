@@ -87,6 +87,7 @@ import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
 import dev.pampa.pampanotes.quaderno.text.openExternalLink
 import dev.pampa.pampanotes.core.quaderno.timeline.ListeningIndex
+import dev.pampa.pampanotes.core.quaderno.transcription.ComputerState
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -95,6 +96,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.pampa.pampanotes.quaderno.tools.*
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Quanto foglio prende la barra in fondo. Prelevando un colore il foglio resta fermo sotto la penna, anche se la scritta
@@ -221,6 +223,7 @@ internal fun NotebookEditor(
   loadWaveform: WaveformLoader? = null,
   loadQueueStatuses: (suspend (NotebookDocument) -> Map<String, LocalQueueBadge>)? = null,
   queueVersion: Long = 0L,
+  computer: StateFlow<ComputerState>? = null,
   /** When given, the window owns the choice (and the system bars), so a swap of the two notes keeps it. */
   windowFullScreen: Boolean? = null,
   onFullScreen: (Boolean) -> Unit = {},
@@ -1698,6 +1701,7 @@ internal fun NotebookEditor(
     onShareTranscript = onShareTranscript,
     loadWaveform = loadWaveform,
     queueStatuses = queueStatuses,
+    computer = computer,
   )
   JumpToAudio(note, hits, { hits = emptyList() }) { anchor ->
     val current = session.state.value.document
