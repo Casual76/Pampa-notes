@@ -33,17 +33,19 @@ internal fun EditingState.prepareDuplicates(ids: List<String>): PageTransfer? {
 }
 
 /** These pages, taken from [among], as other ones: with the text which goes through them, if they were one after the other. */
-internal fun List<NotePage>.duplicated(among: List<NotePage> = this): List<NotePage> = map { it.duplicated() }.linkedAs(this, among)
+internal fun List<NotePage>.duplicated(among: List<NotePage> = this, voices: Map<String, String> = emptyMap()): List<NotePage> =
+  map { it.duplicated(voices) }.linkedAs(this, among)
 
-/** The same page as another one: nothing in it has the name of before, and the voice stays with the first. */
-internal fun NotePage.duplicated(): NotePage {
+/** The same page as another one: nothing in it has the name of before, and the voice stays with the first, unless it goes along with one of the names in [voices]. */
+internal fun NotePage.duplicated(voices: Map<String, String> = emptyMap()): NotePage {
   val photos = images.associate { it.id to newId() }
+  fun AudioAnchor.there() = voices[partId]?.let { copy(partId = it) }
   return copy(
     id = newId(),
-    text = text.copy(anchors = emptyList(),
+    text = text.copy(anchors = text.anchors.mapNotNull { link -> link.audio.there()?.let { link.copy(audio = it) } },
       figures = text.figures.map { it.copy(imageId = it.imageId?.let(photos::getValue)) },
       tables = text.tables.map { it.copy(id = newId()) }),
-    strokes = strokes.map { it.copy(id = newId(), audio = null) },
+    strokes = strokes.map { it.copy(id = newId(), audio = it.audio?.there()) },
     images = images.map { it.copy(id = photos.getValue(it.id)) },
   ).let { it.withTextJoint(null) ?: it }
 }

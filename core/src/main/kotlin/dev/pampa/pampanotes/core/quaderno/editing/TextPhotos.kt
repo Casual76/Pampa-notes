@@ -70,7 +70,7 @@ fun NotePage.isPaperBackgroundPhoto(image: PageImage): Boolean =
 
 /** A continuous sheet always reaches below its photos: what lies past its end is neither seen nor printed. */
 internal fun NotePage.reaching(image: PageImage, paginated: Boolean): NotePage {
-  if (paginated) return this
+  if (paginated || pdf != null) return this
   val bottom = image.top + image.height / 2.0 + image.halfReach()
   return if (bottom <= height) this else copy(height = (bottom + 120).coerceAtMost(MAX_SHEET).toFloat())
 }

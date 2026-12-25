@@ -18,6 +18,7 @@ import dev.pampa.pampanotes.core.quaderno.model.TextTable
 import dev.pampa.pampanotes.quaderno.NoteClipboardScope
 import dev.pampa.pampanotes.quaderno.NoteTextClipboard
 import dev.pampa.pampanotes.quaderno.SearchJump
+import dev.pampa.pampanotes.quaderno.text.KeptWords
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -91,6 +92,9 @@ internal class EditorDrafts(private val refreshSuggestion: (NotebookSession) -> 
   fun retireInput(session: NotebookSession) {
     inputs.remove(session)?.get()?.invalidatePageInput()
   }
+
+  /** What was cut from the open note and is only in the clipboard. It outlives the view and the cover of a protected note. */
+  var cutWords: KeptWords? = null
 
   /** The table which is open in its sheet, as page and table: the sheet comes back after a rotation, with its draft. */
   var editingTable by mutableStateOf<Pair<String, String>?>(null)

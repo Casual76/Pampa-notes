@@ -11,9 +11,23 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputContentInfo
 import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.text.CutWords
+import dev.pampa.pampanotes.core.quaderno.text.Held
+import dev.pampa.pampanotes.core.quaderno.text.within
 import dev.pampa.pampanotes.quaderno.NoteTextClipboard
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
 import java.util.WeakHashMap
+
+/** The last words which were cut from a note, for as long as they are only in the clipboard. [page] and [held]: where they were, and how many times the note has them. */
+internal class KeptWords(val noteId: String, val page: String, val receipt: NoteTextClipboard.Receipt, val cut: CutWords, val held: Held)
+
+/** Where the open note keeps them. It lasts more than the view, which goes away with a rotation. */
+internal class CutShelf(val voices: () -> Map<String, Long>, private val kept: (NoteTextClipboard.Receipt, CutWords) -> KeptWords, private val read: () -> KeptWords?, private val write: (KeptWords?) -> Unit) {
+  var last: KeptWords?
+    get() = read()
+    set(value) = write(value)
+  fun keep(receipt: NoteTextClipboard.Receipt, cut: CutWords) = write(kept(receipt, cut))
+}
 
 /** Access the system clipboard only for an explicit edit command. */
 internal class NotebookClipboard(private val view: NotebookTextView) {
@@ -144,6 +158,7 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
       return Result.FAILED
     }
     lastCut = null
+    view.keptCut?.last = null
     if (cut) {
       // Publishing to Android can itself change the selection or the bound page.
       if (!allowed || view.clipboardNoteId != owner || pageInput != binding) return Result.FAILED
@@ -152,6 +167,7 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
         minOf(view.selectionStart, view.selectionEnd) != start || maxOf(view.selectionStart, view.selectionEnd) != end ||
         !view.replaceSelection(null)) return Result.FAILED
       if (pageInput == binding) lastCut = receipt
+      view.keptCut?.keep(receipt, CutWords(start, end, original, view.pageText))
     }
     return Result.DONE
   }
@@ -185,7 +201,11 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
         return Result.TABLE
       }
     }
-    if (!allowed || !view.replaceSelection(fragment, rejoin)) return Result.FAILED
+    // The words which were cut from this note only change place: they keep their minute. A second time they are a copy.
+    val own = view.keptCut?.last?.takeIf { it.receipt.matches(clip) }
+    val moved = own?.takeIf { it.cut.words.value == fragment.value }?.let { fragment.copy(anchors = it.cut.words.anchors.within(view.keptCut?.voices?.invoke().orEmpty())) }
+    if (!allowed || !view.replaceSelection(moved ?: fragment, rejoin, moved = moved != null)) return Result.FAILED
+    if (own != null) view.keptCut?.last = null
     lastCut = null
     return Result.DONE
   }

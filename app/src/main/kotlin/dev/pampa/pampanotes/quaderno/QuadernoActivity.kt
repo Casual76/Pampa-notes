@@ -413,7 +413,8 @@ private fun PassingNotice(model: QuadernoViewModel, notices: FluidNotificationHo
 @Composable
 private fun SentPagesNotice(model: QuadernoViewModel, notices: FluidNotificationHostState, open: (String) -> Unit) {
   val sent = model.sentPages ?: return
-  val message = pluralStringResource(if (sent.moved) R.plurals.qlottoby_moved else R.plurals.qlottoby_copied, sent.count, sent.count, sent.title)
+  val message = pluralStringResource(if (sent.moved) R.plurals.qlottoby_moved else R.plurals.qlottoby_copied, sent.count, sent.count, sent.title) +
+    if (sent.voice) "\n" + stringResource(R.string.qlottocj_voice_too) else ""
   val action = stringResource(R.string.qlottoby_open)
   LaunchedEffect(sent) {
     notices.showForResult(FluidNotification(id = "quaderno-pages", title = "", message = message, durationMillis = 6_000L,

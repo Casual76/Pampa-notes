@@ -345,6 +345,62 @@ internal fun List<NotePage>.flowText(
 private const val MORE_LINKS = 20_000L
 
 /**
+ * [page] was [before], and a list went on from it in the next one, where its items say their number by themselves. They
+ * count from what is above now: without the first item of a list the second one is the first.
+ */
+internal fun List<NotePage>.withNumbersBelow(page: Int, before: PageText): List<NotePage> {
+  // Only the lines count, and how they are.
+  fun PageText.lines() = PageText(value, paragraphs = paragraphs)
+  fun PageText.items(): List<ParagraphSpan> {
+    var line = 0
+    var at = 0
+    return paragraphs.map { span ->
+      while (at < span.start) if (value[at++] == '\n') line++
+      span.copy(start = line)
+    }
+  }
+  val here = this[page].text
+  if (getOrNull(page + 1)?.continuesText(this[page]) != true || here.items() == before.items() && here.value.count { it == '\n' } == before.value.count { it == '\n' }) return this
+  var pages = this
+  var was = listOf(before.lines())
+  var now = listOf(here.lines())
+  var at = page + 1
+  while (pages.getOrNull(at)?.continuesText(pages[at - 1]) == true) {
+    val old = pages[at].text.lines()
+    var next = old
+    if (old.paragraphs.any { it.style.list == ParagraphList.NUMBERED }) {
+      fun numbers(above: List<PageText>, tail: PageText): Map<Int, Int> {
+        val whole = (above + tail).joined()
+        val from = whole.value.length - tail.value.length
+        return whole.paragraphsForLayout().filter { it.start >= from }.associate { it.start - from to it.number }
+      }
+      // What a list says by itself because it was cut from the one above, and not because somebody has asked for it: the count was the same without.
+      val free = old.copy(paragraphs = old.paragraphs.map { it.copy(numberStart = 1) })
+      val asked = numbers(was, old)
+      val alone = numbers(was, free)
+      val kept = old.copy(paragraphs = old.paragraphs.map { if (it.start in asked && asked[it.start] == alone[it.start]) it.copy(numberStart = 1) else it })
+      val wanted = numbers(now, kept)
+      // On its own the page has to say the same numbers: the first item of each depth is told where to begin.
+      next = kept
+      for (i in kept.paragraphs.indices) {
+        val number = wanted[kept.paragraphs[i].start] ?: continue
+        if (number > 0 && next.paragraphsForLayout()[i].number != number) {
+          next = next.copy(paragraphs = next.paragraphs.toMutableList().apply { this[i] = this[i].copy(numberStart = number) })
+        }
+      }
+      if (next.paragraphs != old.paragraphs) pages = pages.toMutableList().apply { this[at] = this[at].copy(text = this[at].text.copy(paragraphs = next.paragraphs)) }
+    }
+    was = was + old
+    now = now + next
+    at++
+    // From here on every list goes on as before, at each depth, and so does the line which is cut by the end of the page.
+    val (one, other) = was.joined() to now.joined()
+    if (next == old && one.countersAtEnd() == other.countersAtEnd() && one.paragraphs.lastOrNull()?.style == other.paragraphs.lastOrNull()?.style) break
+  }
+  return pages
+}
+
+/**
  * [page] was [before], and its last line went on in the next one. When nothing of that line is left here, it begins there,
  * with the look and the sign it had here: the rest of a line has none of its own.
  */

@@ -14,6 +14,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.SupersededInkSnapshot
 import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
 import dev.pampa.pampanotes.core.quaderno.text.replaceWords
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
+import dev.pampa.pampanotes.core.quaderno.text.CutWords
 import dev.pampa.pampanotes.core.quaderno.text.FlowedText
 import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextCaret
@@ -25,14 +26,20 @@ import dev.pampa.pampanotes.core.quaderno.text.continuesText
 import dev.pampa.pampanotes.core.quaderno.text.cutAt
 import dev.pampa.pampanotes.core.quaderno.text.flowText
 import dev.pampa.pampanotes.core.quaderno.text.flowsFrom
+import dev.pampa.pampanotes.core.quaderno.text.Held
+import dev.pampa.pampanotes.core.quaderno.text.held
 import dev.pampa.pampanotes.core.quaderno.text.isValidUtf16
 import dev.pampa.pampanotes.core.quaderno.text.joined
 import dev.pampa.pampanotes.core.quaderno.text.nextForText
+import dev.pampa.pampanotes.core.quaderno.text.pageFor
 import dev.pampa.pampanotes.core.quaderno.text.paragraphsForLayout
 import dev.pampa.pampanotes.core.quaderno.text.takesText
+import dev.pampa.pampanotes.core.quaderno.text.voiceLengths
 import dev.pampa.pampanotes.core.quaderno.text.withLineBegun
+import dev.pampa.pampanotes.core.quaderno.text.withNumbersBelow
 import dev.pampa.pampanotes.core.quaderno.text.withParagraphAsIn
 import dev.pampa.pampanotes.core.quaderno.text.withTextJoint
+import dev.pampa.pampanotes.core.quaderno.text.withWordsBack
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureEnd
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptCorrections
@@ -113,7 +120,14 @@ class NotebookSession private constructor(
 
   private val photoPlacement = PhotoPlacement(layout)
   private fun position(page: NotePage, paginated: Boolean, prior: NotePage): NotePage =
-    photoPlacement.position(page, paginated, prior)
+    photoPlacement.position(page, paginated, prior).onItsPaper(prior, paginated)
+
+  /**
+   * Also in a note which is not made of pages, as the ones which came from another app with a handout of one page: the PDF
+   * fills its paper, and on a longer one it would be drawn away from what has been written on it.
+   */
+  private fun NotePage.onItsPaper(prior: NotePage, paginated: Boolean): NotePage =
+    if (!paginated && pdf != null && pdf == prior.pdf && width == prior.width && height > prior.height) copy(height = prior.height) else this
 
   val noteId = initial.info.id
   private val current = MutableStateFlow(EditingState(initial))
@@ -348,8 +362,8 @@ class NotebookSession private constructor(
     val input = if (original == null) resume ?: before else publication.input ?: before
     val result = if (input === before) edited else input.copy(text = edited.text)
     val updatedPage = old.document.applyPageChange(source, input, result, commands).reconcilePhotos(source, input)
-    val page = if (updatedPage.text === previous.text && updatedPage.images === previous.images) updatedPage
-      else position(updatedPage, old.document.paginated, source)
+    val page = (if (updatedPage.text === previous.text && updatedPage.images === previous.images) updatedPage
+      else position(updatedPage, old.document.paginated, source)).onItsPaper(previous, old.document.paginated)
     val unchanged = page == previous
     if (publication != null) {
       publication.source = source.takeIf { resume == null }
@@ -363,7 +377,7 @@ class NotebookSession private constructor(
     val pages = old.document.pages.toMutableList().apply { set(index, page) }
     // The same words to be seen in another way: a paragraph which began on the pages before is all like that.
     val restyled = page.text.value == previous.text.value && page.text.paragraphs != previous.text.paragraphs
-    val updated = old.document.copy(pages = if (restyled) pages.withParagraphAsIn(index) else pages.withLineBegun(index, previous.text))
+    val updated = old.document.copy(pages = (if (restyled) pages.withParagraphAsIn(index) else pages.withLineBegun(index, previous.text)).withNumbersBelow(index, previous.text))
     if (!old.document.paginated && page.height > previous.height && page.copy(height = previous.height) == previous) {
       apply(Snapshot(updated, old.index))
       return page
@@ -976,10 +990,13 @@ class NotebookSession private constructor(
       val old = cut[index] ?: page.text
       val updated = (if (ranges.isEmpty()) old else old.replaceWords(ranges, text, remaining.toInt())) ?: return PreparedText(Replacement.TOO_LARGE)
       anchorCount += updated.anchors.size
-      if (updated != page.text) renewed[index] = placement.position(page.copy(text = updated), document.paginated, page)
+      if (updated != page.text) renewed[index] = placement.position(page.copy(text = updated), document.paginated, page).onItsPaper(page, document.paginated)
     }
     // From the last one: a line can lose its beginning on more pages, and the first of them says how it is.
-    val pages = touched.asReversed().fold(renewed.toList()) { all, index -> all.withLineBegun(index, uncut[index] ?: document.pages[index].text) }
+    val pages = touched.asReversed().fold(renewed.toList()) { all, index ->
+      val before = uncut[index] ?: document.pages[index].text
+      all.withLineBegun(index, before).withNumbersBelow(index, before)
+    }
     if (document.pages == pages) return PreparedText(Replacement.APPLIED)
     checkCancelled()
     // Paragraphs and even a few long recording identifiers can exhaust the
@@ -1258,7 +1275,7 @@ class NotebookSession private constructor(
 
     if (movedStrokeIndices.isEmpty() && movedImageIndices.isEmpty()) {
       // Su foglio continuo consenti comunque di aggiungere spazio bianco in fondo quando deltaY > 0.
-      if (previous.document.paginated || deltaY <= 0f) return false
+      if (previous.document.paginated || page.pdf != null || deltaY <= 0f) return false
       val grown = (page.height + deltaY).coerceAtMost(10_000_000f)
       if (grown <= page.height) return false
       val updated = pages.toMutableList().apply { this[pageIndex] = page.copy(height = grown) }
@@ -1266,7 +1283,7 @@ class NotebookSession private constructor(
       return true
     }
 
-    val maxHeightLimit = if (previous.document.paginated) page.height else 10_000_000f
+    val maxHeightLimit = if (previous.document.paginated || page.pdf != null) page.height else 10_000_000f
     val effectiveDelta = if (deltaY < 0f) {
       val minAllowedShift = (cutoff - minMovedTop).coerceAtMost(0f)
       deltaY.coerceAtLeast(minAllowedShift)
@@ -1282,7 +1299,7 @@ class NotebookSession private constructor(
     val nextImages = page.images.mapIndexed { idx, img ->
       if (idx in movedImageIndices) img.copy(top = img.top + effectiveDelta) else img
     }
-    val nextHeight = if (!previous.document.paginated) {
+    val nextHeight = if (!previous.document.paginated && page.pdf == null) {
       maxOf(page.height, (maxMovedBottom + effectiveDelta + 320f).coerceAtMost(maxHeightLimit))
     } else page.height
 
@@ -1303,6 +1320,21 @@ class NotebookSession private constructor(
     val shown = old.page.id
     replace(old.document.copy(pages = pages), index = pages.indexOfFirst { it.id == shown })
     return true
+  }
+
+  /**
+   * Words which were cut from the page [pageId] and cannot be pasted any more go back into the note. Not if they are in it more
+   * times than when they were cut, which is [held]: they have been pasted, or the cut has been undone.
+   */
+  @Synchronized fun putBack(pageId: String, cut: CutWords, held: Held): Boolean {
+    val old = current.value
+    if (finished || old.document.held(cut).let { it.words > held.words || it.around > held.around }) return false
+    val page = old.document.pages[old.document.pageFor(cut, pageId, old.index)]
+    val whole = page.withWordsBack(cut, old.document.voiceLengths()) ?: return false
+    endTypingGroup()
+    val written = editFrom(page, whole)
+    endTypingGroup()
+    return written != null
   }
 
   /** N2a · Elimina più pagine insieme, mai tutte. Si resta sulla pagina che prende il posto di quella mostrata. */

@@ -118,7 +118,9 @@ object SamsungImport {
         }
       }
       val assets = media.finish() + (original.sha256 to snapshot)
-      val document = NotebookDocument(info = info.copy(conversion = report.notice()), pages = pages, paginated = pages.size > 1,
+      val document = NotebookDocument(info = info.copy(conversion = report.notice()), pages = pages,
+        // A handout of one page is a page: as a roll it would grow under the pen, and take the PDF with it.
+        paginated = pages.size > 1 || pages.any { it.pdf != null },
         recordings = recordings, originals = listOf(original))
       checkCancelled()
       document.validate()

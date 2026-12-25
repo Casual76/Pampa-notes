@@ -65,6 +65,7 @@ class NotebookTextView(context: Context) : EditText(context) {
   /** H11 / D54 · Quando vero, segna il testo copiato negli appunti di sistema come sensibile (`EXTRA_IS_SENSITIVE`). */
   internal var sensitiveClipboard: Boolean = false
   internal var clipboardNoteId: String? = null
+  internal var keptCut: CutShelf? = null
   internal var clipboardProtected: (() -> Boolean)? = null
   internal var clipboardAllowed: (() -> Boolean)? = null
   /** N6 · Invocato al tocco su un collegamento esterno sicuro (`https://`, `http://`, `mailto:`). */
@@ -355,12 +356,12 @@ class NotebookTextView(context: Context) : EditText(context) {
     return tableProblem(next.page, next.page.tables.filter { it.id !in before })
   }
 
-  internal fun replaceSelection(fragment: PageText?, rejoin: Boolean = false): Boolean {
+  internal fun replaceSelection(fragment: PageText?, rejoin: Boolean = false, moved: Boolean = false): Boolean {
     finishEditing()
     val previous = editor.page
     if (fragment != null) {
       if (!rejoin) editor.forgetCut()
-      if (!editor.pasteClipboard(fragment, recordingTime())) return false
+      if (!(if (moved) editor.pasteMoved(fragment) else editor.pasteClipboard(fragment, recordingTime()))) return false
     } else {
       if (editor.selectionStart == editor.selectionEnd) return false
       editor.cutSelection()

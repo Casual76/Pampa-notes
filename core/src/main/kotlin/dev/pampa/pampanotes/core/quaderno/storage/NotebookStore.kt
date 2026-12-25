@@ -1443,12 +1443,12 @@ class NotebookStore internal constructor(
 
   /**
    * The pages [pageIds] of a note as it is on the disk, copied in their order at the end of [targetId], or into a new note with the
-   * card [fresh]. The source is not touched, and it has to be still at [revision], the one which was seen. What was written while
-   * listening loses its link: the voice stays where it is.
+   * card [fresh]. The source is not touched, and it has to be still at [revision], the one which was seen. [voices]: the recordings to
+   * which these pages lead go with them. Without, what was written while listening loses its link: the voice stays where it is.
    */
   fun copyPages(
     sourceId: String, revision: Long, pageIds: Set<String>, targetId: String, fresh: NoteInfo? = null,
-    allowed: (NoteInfo) -> Boolean = { true },
+    voices: Boolean = false, allowed: (NoteInfo) -> Boolean = { true },
   ): NotebookDocument {
     require(sourceId != targetId && NotebookDocument.validId(sourceId) && NotebookDocument.validId(targetId))
     require(pageIds.isNotEmpty() && (fresh == null || fresh.id == targetId))
@@ -1480,19 +1480,22 @@ class NotebookStore internal constructor(
           check(from.info.trashedAt == null && card.trashedAt == null)
           if (to?.draft != null) throw RecordingToRecover(card)
           if (!allowed(from.info) || !allowed(card) || from.info.locked && !card.locked) throw SecurityException("Note not available")
-          val pages = from.pages.filter { it.id in pageIds }.duplicated(among = from.pages)
+          val chosen = from.pages.filter { it.id in pageIds }
+          val along = if (voices) from.voicesOf(chosen, to?.recordings.orEmpty()) else null
+          val pages = chosen.duplicated(among = from.pages, along?.names.orEmpty())
           require(pages.size == pageIds.size) { "A page is not there any more" }
           if ((to?.pages?.size ?: 0) + pages.size > NotebookDocument.MAX_PAGES) throw TooManyPages()
           val present = to?.let { note -> note.assets().mapTo(hashSetOf()) { it.sha256 } - note.missingMedia }.orEmpty()
           val waiting = hashSetOf<String>()
-          val (there, needed) = pages.media().partition { it.sha256 in present }
+          val media = (pages.media() + along?.files.orEmpty()).distinctBy { it.sha256 }
+          val (there, needed) = media.partition { it.sha256 in present }
           // They are used as they are: spoilt over there, they would spoil the page which arrives.
           for (asset in there) NotebookArchive.copyAsset(opened[1], asset, nowhere())
           for (asset in needed) extractMedia(zip, from, asset, scratch, extracted, waiting)
           val now = System.currentTimeMillis()
           (to?.copy(info = card.copy(updatedAt = now), paginated = true, pages = to.pages + pages,
-            missingMedia = to.missingMedia - extracted.keys + waiting)
-            ?: NotebookDocument(info = card, paginated = true, pages = pages, missingMedia = waiting)).also { it.validate() }
+            recordings = along?.recordings ?: to.recordings, missingMedia = to.missingMedia - extracted.keys + waiting)
+            ?: NotebookDocument(info = card, paginated = true, pages = pages, recordings = along?.recordings.orEmpty(), missingMedia = waiting)).also { it.validate() }
         } finally { opened.forEach { it.close() } }
         synchronized(monitor) { saveLocked(updated, extracted, allowed = allowed) }
       } finally {

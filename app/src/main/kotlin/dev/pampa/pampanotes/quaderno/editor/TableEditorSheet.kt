@@ -329,8 +329,13 @@ internal fun TableEditSheet(
       FluidButton(
         text = stringResource(R.string.qn6_table_delete),
         onClick = {
-          drafts.clearTable()
-          onDelete()
+          // What has been written goes into the note first: Undo has to give back the table which was here.
+          val problem = if (draft.touched) onSave(sanitizeTableRows(rows), headerRow) else null
+          draft.problem = problem
+          if (problem == null) {
+            drafts.clearTable()
+            onDelete()
+          }
         },
         style = FluidButtonStyle.Destructive,
         fillWidth = true,

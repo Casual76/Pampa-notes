@@ -488,8 +488,7 @@ class TextFlowTest {
       val single = whole.replaced(query, with).pages.single().text
       val joined = cut.replaced(query, with).pages.map { it.text }.joined()
       assertEquals("$label → «$with»", single.value, joined.value)
-      // When the first item of a list goes, the ones on the next page still count from it.
-      fun PageText.lines() = paragraphsForLayout().map { Triple(it.start, it.marker.takeIf { sign -> sign.isEmpty() || sign == "•" } ?: "1.", it.style) }
+      fun PageText.lines() = paragraphsForLayout().map { Triple(it.start, it.marker, it.style) }
       assertEquals("$label → «$with»", single.lines(), joined.lines())
       fun PageText.bold() = value.indices.filter { i -> spans.any { i in it.start until it.end } }
       assertEquals("$label → «$with»", single.bold(), joined.bold())
@@ -511,6 +510,50 @@ class TextFlowTest {
     val text = session.state.value.document.pages.map { it.text }.joined()
     assertEquals("uno\nbbbbbb", text.value)
     assertEquals(listOf("1.", "2."), text.paragraphsForLayout().map { it.marker })
+  }
+
+  /** Without the first item of a list, the second one, which is on the next page, is the first. A number which was asked for stays. */
+  @Test fun theItemsOfTheNextPageCountFromWhatIsAbove() {
+    val number = ParagraphStyle(list = ParagraphList.NUMBERED)
+    val session = session(page("a", "alfa\nbeta\ngamma\ndelta\nepsilon"))
+    session.edit(session.state.value.page.let { it.copy(text = it.text.formatParagraphs(5, it.text.value.length) { number }) })
+    session.flowText(null as String?, null, ::end)
+    fun markers() = session.state.value.document.pages.map { page -> page.text.paragraphsForLayout().map { it.marker } }
+    assertEquals(listOf(listOf("1.", "2."), listOf("3.", "4.")), markers())
+    session.showPage(0)
+    val page = session.state.value.page
+    session.edit(page.copy(text = PageTextEditor(page.text).apply { replace(4, 15, "") }.page))
+    assertEquals("both of them have gone", listOf(listOf(), listOf("1.", "2.")), markers())
+    session.flowText("a", TextCaret("a", 4, 4), ::end)
+    assertEquals(listOf(listOf("1.", "2.")), markers())
+    val asked = pages(PageText("uno"), PageText("due", paragraphs = listOf(ParagraphSpan(0, number, numberStart = 5))))
+    assertEquals(5, asked.replaced("uno", "x\ny").pages[1].text.paragraphs.single().numberStart)
+  }
+
+  /** From the review: a list which begins above, goes on for three pages, changes place, or is between many tables. */
+  @Test fun everyPageOfAListSaysTheRightNumbers() {
+    val number = ParagraphStyle(list = ParagraphList.NUMBERED)
+    fun list(value: String, first: Int = 1) = PageText(value, paragraphs = (listOf(0) + value.indices.filter { value[it] == '\n' && it < value.lastIndex }.map { it + 1 })
+      .mapIndexed { i, at -> ParagraphSpan(at, number, numberStart = if (i == 0) first else 1) })
+    fun NotebookDocument.after(text: PageText): List<List<String>> {
+      val session = NotebookSession(this) { note, _ -> note }
+      session.edit(session.state.value.page.copy(text = text))
+      return session.state.value.document.pages.map { page -> page.text.paragraphsForLayout().map { it.marker } }
+    }
+    val three = pages(list("uno\ndue\n"), list("tre\nquattro\n", 3), list("cinque", 5))
+    assertEquals(listOf(listOf("1."), listOf("2.", "3."), listOf("4.")), three.after(list("due\n")))
+    assertEquals(listOf(listOf(), listOf("1.", "2."), listOf("3.")), three.after(PageText("alfa\n")))
+    assertEquals(listOf(listOf(), listOf("1."), listOf("2.")), pages(list("uno\ndue\n"), list("tre\n", 3), list("quattro", 4)).after(PageText("alfa\n")))
+    assertEquals("a list which begins above", listOf(listOf("1."), listOf("2.", "3.")), pages(PageText("alfa\n"), list("beta\ngamma")).after(list("alfa\n")))
+    fun lines(vararg at: Int) = PageText("a\nb\nc\n", paragraphs = at.map { ParagraphSpan(it, number) })
+    assertEquals("the same items on other lines", listOf(listOf("1.", "2."), listOf("1.")), pages(lines(0, 4), list("d", 2)).after(lines(0, 2)))
+    // Under the first item there are two others for a whole page: the list of before goes on after them.
+    val below = ParagraphStyle(list = ParagraphList.BULLET, indent = 1)
+    val deep = PageText("x\ny\n", paragraphs = listOf(ParagraphSpan(0, below), ParagraphSpan(2, below)))
+    assertEquals(listOf(listOf("1."), listOf("•", "•"), listOf("2.")), pages(list("uno\ndue\n"), deep, list("tre", 3)).after(list("due\n")).map { page -> page.map { if (it.endsWith(".")) it else "•" } })
+    fun tables(text: PageText, count: Int) = PageText(text.value + "\n".repeat(count), paragraphs = text.paragraphs, tables = List(count) { TextTable("t$it${text.value.length}", text.value.length + it, listOf(listOf("x"))) })
+    val many = pages(tables(list("uno\ndue"), 60), tables(list("tre", 3), 60))
+    assertEquals(2, many.after(tables(list("uno"), 60)).size)
   }
 
   /** From the review: overlaps after a cut, an accent far from it, a page with one word, and the sign of an item which has gone. */

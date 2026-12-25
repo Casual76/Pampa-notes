@@ -374,7 +374,15 @@ class TextFlowSheetTest {
     assertEquals(listOf("a\nd", ""), texts)
     rule.runOnIdle { sheet().editor.setSelection(3); connection().commitText("\n", 1) }
     pause()
-    rule.runOnIdle { sheet().editor.toggleBold(); connection().commitText("X", 1) }
+    pause()
+    // Who touches it later finds it too, and does not end up on the line above.
+    rule.runOnIdle {
+      sheet().editor.setSelection(0)
+      sheet().editor.setSelection(4)
+      assertEquals(Triple("a", 4, 4), caret())
+      sheet().editor.toggleBold()
+      connection().commitText("X", 1)
+    }
     pause()
     pause()
     assertEquals("a\nd\nX", texts.first())

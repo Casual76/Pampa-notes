@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.editing
 
 import dev.pampa.pampanotes.core.quaderno.ink.ErasedStrokes
+import dev.pampa.pampanotes.core.quaderno.text.within
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
@@ -26,11 +27,7 @@ internal fun NotebookDocument.applyPageChange(
   if (current === before) return avoidFragmentCollisions(edited, fragments, fragmentIds)
   val durations by lazy { recordings.flatMap { it.parts }.associate { it.id to it.durationMs } }
   fun AudioAnchor.active(): AudioAnchor? {
-    if (partId == draft?.partId) return this
-    val duration = durations[partId] ?: return null
-    if (endMs <= duration) return this
-    if (duration == 0L || startMs > duration && startMs - duration > 250L) return null
-    return copy(startMs = startMs.coerceAtMost(duration), endMs = duration)
+    return if (partId == draft?.partId) this else within(durations[partId])
   }
   fun List<TextAnchor>.activeRanges() = mapNotNull { range ->
     val audio = range.audio.active() ?: return@mapNotNull null

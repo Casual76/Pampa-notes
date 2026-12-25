@@ -27,11 +27,11 @@ class SamsungUpdateTest {
 
   private fun archive(
     words: String, scratch: File = folder.newFolder(), keys: List<String> = listOf(pageKey),
-    objects: List<ByteArray> = emptyList(), title: String = "T",
+    objects: List<ByteArray> = emptyList(), title: String = "T", handout: Boolean = false,
   ): PreparedSamsung = with(fixture) {
-    val pages = List(keys.size) { i -> if (i == 0) page(*objects.toTypedArray()) else page() }
+    val pages = List(keys.size) { i -> if (i == 0) page(*objects.toTypedArray(), pdf = (0 to 0).takeIf { handout }) else page() }
     val raw = note(text(words), title = title)
-    val entries = entries(pages, raw)
+    val entries = if (!handout) entries(pages, raw) else entries(pages, raw, media = mapOf(0 to ("a.pdf" to "%PDF-1.4\n%%EOF".toByteArray())))
     entries["pageIdInfo.dat"] = bytes {
       write(raw.takeLast(32).toByteArray())
       short(keys.size)
@@ -90,6 +90,22 @@ class SamsungUpdateTest {
     assertArrayEquals(before, root.resolve(local.info.id + ".pn").readBytes())
     assertThrows(SamsungAlreadyImported::class.java) { review.commit { true } }
     assertEquals(2, again.list().size)
+  }
+
+  /** Lotto CJ · A handout of one page is a page, which does not grow. The ones which came before that as a roll are still the same note. */
+  @Test fun aHandoutOfOnePageIsAPageAlsoForTheOnesWhichWereImportedBefore() {
+    val first = archive("Luce", handout = true)
+    assertTrue(first.document.paginated)
+    assertFalse("a sheet without a PDF is still a roll", archive("Luce").document.paginated)
+    val old = store.import(first)
+    val local = store.save(old.copy(paginated = false, pages = listOf(old.pages.single().copy(strokes = listOf(ink)))))
+    val review = requireNotNull(target.compare(archive("Luce e onde", handout = true)) { true })
+    assertTrue(review.canCombine)
+    val updated = review.commit { true }
+    assertTrue(updated.paginated)
+    assertEquals("Luce e onde", updated.pages.single().text.value)
+    assertEquals(ink.points, updated.pages.single().strokes.single().points)
+    assertEquals(local, store.load(local.info.id))
   }
 
   @Test fun titlesDatesGenericOrUnrelatedPageNamesAloneDoNotAuthorizeCombining() {

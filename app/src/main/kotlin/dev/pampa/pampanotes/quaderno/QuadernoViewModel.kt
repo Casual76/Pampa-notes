@@ -2608,6 +2608,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         if (session === active && activeLocked) {
           access = access.grant(info.id)
           restoreCut()
+      if (wordsAreBack) {
+        wordsAreBack = false
+        message = context.getString(R.string.qlottocj_words_back)
+      }
           bringTableBack(active)
           uncovered(active)
         }
@@ -2696,7 +2700,22 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }) { session === active && !relocked }
   }
 
+  /** The words of a protected note do not stay in the clipboard when it is covered or closed: the ones which were cut and never pasted go back into it. */
+  private fun putWordsBack(active: NotebookSession, covering: Boolean = false): Boolean {
+    val kept = editorDrafts.cutWords?.takeIf { it.noteId == active.noteId } ?: return false
+    // The word which the keyboard still holds is part of the page where they go.
+    editorDrafts.finishInput(active)
+    editorDrafts.cutWords = null
+    if (!active.putBack(kept.page, kept.cut, kept.held)) return false
+    // Nothing is said over the cover of a note.
+    if (covering) wordsAreBack = true else message = context.getString(R.string.qlottocj_words_back)
+    return true
+  }
+  private var wordsAreBack = false
+
   private fun revokeClipboard(id: String) {
+    // First of all: from here on they would be nowhere.
+    session?.takeIf { it.noteId == id }?.let(::putWordsBack)
     NoteTextClipboard.revoke(context, id)
     if (InkClipboard.entry?.noteId == id) InkClipboard.clearAsync(context)
   }
@@ -2733,6 +2752,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     // Of what was done in a note nothing is said over the cover of it, nor to who comes back later.
     passing = null
     keepTable()
+    // Android can close the app from here on, and coming back the clipboard is empty.
+    if (activeLocked && !relocked) session?.let { putWordsBack(it, covering = true) }
     separateInk = null
     foregroundGeneration.value = null
     access = access.stopped()
@@ -3623,6 +3644,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     fun publish() {
       editorDrafts.finishInk(active)
       editorDrafts.finishInput(active)
+      if (activeLocked) putWordsBack(active)
       val pages = active.state.value.document.pages
       if (titled === pages) return
       titled = pages
@@ -3647,6 +3669,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun NotebookSession.finishEditorIfSaved(revision: Long, leaveDraft: Boolean = false): Boolean {
     if (editorDrafts.marking(this)) return false
     editorDrafts.finishInput(this)
+    // With them the note has something to save: who asked waits for it, as for any other change.
+    if (activeLocked) putWordsBack(this)
     return finishIfSaved(revision, leaveDraft)
   }
 
@@ -3750,6 +3774,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       return@operation
     }
     editorDrafts.finishInput(active)
+    if (activeLocked) putWordsBack(active)
     val local = active.localChanges() ?: return@operation
     val label = local.document.info.title.ifBlank { context.getString(R.string.note_untitled) }
       .take(2000).trimEnd { it.isHighSurrogate() }
@@ -3835,9 +3860,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val active = session ?: return@operation
       val noteId = active.noteId
       editorDrafts.finishInput(active)
-      val local = active.localChanges() ?: return@operation
       val disk = withContext(Dispatchers.IO) { store.inspect(noteId) }
       if (session !== active || relocked) return@operation
+      // Protected here, or by who has written it in the meantime: once it is saved the clipboard is emptied.
+      if (activeLocked || disk.info.locked) putWordsBack(active)
+      val local = active.localChanges() ?: return@operation
       // Una revisione protetta da un altro scrittore richiede conferma prima di sostituirla.
       val prompt = disk.info.locked && noteId !in unlockedNoteIds
       if (prompt && !authenticateLock(authenticator, R.string.qlock_prompt_open, disk.info.title, noteId)) return@operation
@@ -4203,6 +4230,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       TextTableRenderer.clearCache()
     }
     if (wasLocked) revokeClipboard(active.noteId)
+    // From here on they are only in the clipboard: another note, or another app, can have taken them.
+    editorDrafts.cutWords = null
+    wordsAreBack = false
     closingLocked = closingLocked || wasLocked
     access = access.close(active.noteId)
     pendingSearchJump = null
@@ -5505,7 +5535,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   // ── Pages from a note to another ─────────────────────────────────────────────────────────────────────────
 
   /** Where some pages have gone, to say it and to go there. */
-  class SentPages(val count: Int, val title: String, val noteId: String, val moved: Boolean)
+  class SentPages(val count: Int, val title: String, val noteId: String, val moved: Boolean, val voice: Boolean = false)
   var sentPages by mutableStateOf<SentPages?>(null)
     private set
   fun forgetSentPages(sent: SentPages) { if (sentPages === sent) sentPages = null }
@@ -5539,7 +5569,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val fresh = if (target != null) null else NoteInfo(id = newId(), title = pagesTitle(note, ids), folderId = note.info.folderId)
     val saved = try {
       withContext(Dispatchers.IO) {
-        store.copyPages(note.info.id, note.revision, ids, target ?: fresh!!.id, fresh) { info ->
+        // Moved, they take their voice with them: here it would stay without the page which leads to it.
+        store.copyPages(note.info.id, note.revision, ids, target ?: fresh!!.id, fresh, voices = move) { info ->
           !info.locked && folders.classified(info.folderId) && !folders.inTrash(info.folderId)
         }
       }
@@ -5566,7 +5597,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val kept = active.flush()
     refresh()
     if (referenceDoc?.info?.id == saved.info.id && !saved.info.locked) showReference(saved)
-    sentPages = SentPages(chosen.size, saved.info.title.ifBlank { context.getString(R.string.note_untitled) }, saved.info.id, left && kept)
+    sentPages = SentPages(chosen.size, saved.info.title.ifBlank { context.getString(R.string.note_untitled) }, saved.info.id, left && kept,
+      voice = move && chosen.any { page -> page.text.anchors.isNotEmpty() || page.strokes.any { it.audio != null } })
     if (move && !left) message = context.getString(R.string.qlottoby_only_copied)
     else if (!kept) message = context.getString(R.string.qn_failed)
   }
