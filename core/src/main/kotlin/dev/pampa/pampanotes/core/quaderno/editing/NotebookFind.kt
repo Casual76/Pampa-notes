@@ -8,7 +8,7 @@ import dev.pampa.pampanotes.core.quaderno.model.Recording
 import dev.pampa.pampanotes.core.quaderno.model.RecordingVersion
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.text.continuesText
-import dev.pampa.pampanotes.core.quaderno.timeline.momentAt
+import dev.pampa.pampanotes.core.quaderno.timeline.SpokenMoments
 
 class TextMatch internal constructor(
   val pageId: String,
@@ -96,11 +96,9 @@ fun NotebookDocument.findTyped(query: String, limit: Int = 500, checkCancelled: 
 /** Something which was said: where it is written in the transcript which is in use, and when it is heard. */
 class HeardMatch(
   val recording: Recording, val version: RecordingVersion, val start: Int, val end: Int,
+  /** Null when nobody knows when it was said, or it has been cut away. */
+  val at: AudioAnchor?,
 ) {
-  /** Null when nobody knows when it was said. */
-  val at: AudioAnchor? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-    version.momentAt(start)?.takeIf { moment -> recording.parts.any { it.id == moment.partId && !it.needsReview && moment.startMs in it.effectiveStartMs..it.effectiveEndMs } }
-  }
   val snippet: String by lazy(LazyThreadSafetyMode.PUBLICATION) { SearchText.buildSnippet(version.text, start, end, radiusBefore = 40, radiusAfter = 60).text }
 }
 
@@ -114,13 +112,18 @@ fun NotebookDocument.findHeard(query: String, limit: Int = 300, checkCancelled: 
   for (recording in recordings) {
     checkCancelled()
     val version = recording.versions.firstOrNull { it.id == recording.currentVersion } ?: continue
+    val moments = SpokenMoments(version)
     version.text.occurrences(query, term, limit - found.size + 1, checkCancelled).mapTo(found) { (range, _) ->
-      HeardMatch(recording, version, range.first, range.last + 1)
+      HeardMatch(recording, version, range.first, range.last + 1, recording.heardAt(moments, range.first))
     }
     if (found.size > limit) return HeardMatches(found.take(limit), truncated = true)
   }
   return HeardMatches(found, truncated = false)
 }
+
+/** The moment of the word at [offset], if it can still be heard. */
+fun Recording.heardAt(moments: SpokenMoments, offset: Int): AudioAnchor? =
+  moments.at(offset)?.takeIf { moment -> parts.any { it.id == moment.partId && moment.startMs < it.effectiveEndMs && moment.endMs > it.effectiveStartMs } }
 
 private fun NotebookDocument.collectTyped(
   query: String, term: String?, limit: Int, checkCancelled: () -> Unit,

@@ -2317,6 +2317,8 @@ private fun EditorPlaybackBarHost(
   var pass by remember(habit) { mutableStateOf(habit.passSilences) }
   SideEffect { player.passSilences = pass }
   var options by remember { mutableStateOf(false) }
+  // Closed with the voice: the next one does not open it again.
+  if (playback.partId == null) SideEffect { options = false }
   if (playback.partId != null) {
     PlaybackBar(player, playback, follow, onToggleFollow, onAddBookmark, bookmarks, onJumpBookmark, compact, onOptions = { options = true })
   }

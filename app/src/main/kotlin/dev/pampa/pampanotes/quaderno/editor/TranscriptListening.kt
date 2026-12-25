@@ -24,9 +24,10 @@ import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.editing.heardAt
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.timeline.TranscriptLinks
-import dev.pampa.pampanotes.core.quaderno.timeline.momentAt
+import dev.pampa.pampanotes.core.quaderno.timeline.SpokenMoments
 import dev.pampa.pampanotes.quaderno.noteTextCopy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -136,10 +137,13 @@ internal fun TranscriptText(
       destination
     } else section.coerceIn(sections.pages.indices)
     // Whoever looked for this word in the library wants to hear it, and not only to read it.
-    val moment = remember(mark, version) { mark?.let { version.momentAt(it.start) } }
+    val moment by produceState<AudioAnchor?>(null, mark, version, note.draft != null) {
+      value = if (mark == null || note.draft != null) null else withContext(Dispatchers.Default) { recording.heardAt(SpokenMoments(version), mark.start) }
+    }
     val heard = moment?.let { at -> recording.parts.firstOrNull { it.id == at.partId } }
-    if (moment != null && heard != null && heard.playbackIssue(note) == null) {
-      FluidButton(stringResource(R.string.qlottocs_listen_from, elapsedLabel(note.heardTime(recording, moment))), { if (target?.current() == true) play(moment) },
+    val from = moment
+    if (from != null && heard != null && heard.playbackIssue(note) == null) {
+      FluidButton(stringResource(R.string.qlottocs_listen_from, elapsedLabel(note.heardTime(recording, from))), { if (target?.current() == true) play(from) },
         style = FluidButtonStyle.Tinted, fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("qvoice:listen-here"))
     }
     if (sections.pages.size > 1) {

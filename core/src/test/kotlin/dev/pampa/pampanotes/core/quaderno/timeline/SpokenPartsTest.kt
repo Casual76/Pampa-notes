@@ -48,13 +48,23 @@ class SpokenPartsTest {
     assertEquals(300_000L, found[0].speechMs)
     assertTrue("a lesson with a break in the middle is not a list", recording(parts, version("v", Said("a", 0, 300, said[0]), Said("a", 1_500, 1_900, said[1]))).chapters().isEmpty())
     assertTrue(recording(parts).chapters().isEmpty())
+    // Nobody knows what is in the part which has no words yet.
+    val unknown = listOf(parts[0], part("c", 3_000), parts[1])
+    assertTrue(voice.copy(parts = unknown).chapters().isEmpty())
+    // A sentence which begins before a cut is still there.
+    val cut = listOf(parts[0].copy(trimStartMs = 100_000), parts[1])
+    assertEquals(listOf("a" to 100_000L, "a" to 1_500_000L, "b" to 1_000_000L), voice.copy(parts = cut).chapters().map { it.at.partId to it.at.startMs })
   }
 
   @Test fun aWordHasItsMinute() {
     val words = version("v", Said("a", 5, 6, "La"), Said("a", 6, 8, "rifrazione"), Said("a", 9, 10, "è"), Said("b", 2, 3, "rifrazione"))
-    assertEquals(6_000L, words.momentAt(3)!!.startMs)
-    assertEquals("in the middle of it", 6_000L, words.momentAt(8)!!.startMs)
-    assertNull(RecordingVersion("x", "senza tempi", "m").momentAt(0))
+    val moments = SpokenMoments(words)
+    assertEquals(6_000L, moments.at(3)!!.startMs)
+    assertEquals("in the middle of it", 6_000L, moments.at(8)!!.startMs)
+    assertNull(SpokenMoments(RecordingVersion("x", "senza tempi", "m")).at(0))
+    // A sentence, a word inside of it, and what comes after the word.
+    val nested = SpokenMoments(RecordingVersion("y", "uno due tre", "m", listOf(TextAnchor(0, 11, AudioAnchor("a", 0, 9_000)), TextAnchor(4, 7, AudioAnchor("a", 3_000, 4_000)))))
+    assertEquals(listOf(0L, 3_000L, 0L), listOf(1, 5, 9).map { nested.at(it)!!.startMs })
     val note = NotebookDocument(recordings = listOf(recording(listOf(part("a", 100), part("b", 50, from = 10)), words)))
     val found = note.findHeard("RIFRAZIONE")
     assertEquals(listOf(3 to 6_000L, 16 to null), found.matches.map { it.start to it.at?.startMs })

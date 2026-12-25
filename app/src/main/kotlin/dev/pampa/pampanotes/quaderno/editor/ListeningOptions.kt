@@ -1,23 +1,22 @@
 package dev.pampa.pampanotes.quaderno.editor
 
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassSheet
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffold
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
-import dev.antigravity.fluidengine.ui.fluid.icons.Check
-import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
-import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.transcription.TranscriptParagraphs
 import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.quaderno.playback.Rest
+import kotlinx.coroutines.delay
 
 private val REST_MINUTES = listOf(15, 30, 45, 60)
 
@@ -36,13 +35,14 @@ internal fun ListeningOptions(
           modifier = Modifier.testTag("qlisten:silences"))
       }
       FluidSectionHeader(stringResource(R.string.qlottocs_rest))
-      FluidListGroup {
-        @Composable fun row(text: String, chosen: Boolean, tag: String, minutes: Int?) = FluidListRow(
-          title = text, subtitle = "", selected = chosen, disclosure = false,
-          badge = if (chosen) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
-          modifier = Modifier.testTag("qlisten:rest:$tag"), onClick = { onRest(minutes); onDismiss() },
-        )
+      FluidListGroup(Modifier.selectableGroup()) {
         val rest = status.rest
+        // The minutes go by while this is open, also when the voice is paused.
+        val left by produceState(0, rest) { while (rest is Rest.Later) { value = rest.minutesLeft(); delay(5_000) } }
+        @Composable fun row(text: String, chosen: Boolean, tag: String, minutes: Int?) = FluidChoiceRow(
+          text, chosen, { onRest(minutes); onDismiss() }, Modifier.testTag("qlisten:rest:$tag"),
+          subtitle = if (chosen && left > 0) stringResource(R.string.qlottocs_rest_in, left) else "",
+        )
         row(stringResource(R.string.qlottocs_rest_never), rest == Rest.Never, "never", null)
         for (minutes in REST_MINUTES) {
           FluidListDivider()
@@ -59,4 +59,4 @@ internal fun ListeningOptions(
 
 /** «16 min», and «25 s» when it is less than one. */
 internal fun silenceLabel(milliseconds: Long): String =
-  if (milliseconds < 60_000L) "${(milliseconds + 500) / 1000} s" else TranscriptParagraphs.silenceDuration(milliseconds)
+  if (milliseconds < 59_500L) "${(milliseconds + 500) / 1000} s" else TranscriptParagraphs.silenceDuration(milliseconds)

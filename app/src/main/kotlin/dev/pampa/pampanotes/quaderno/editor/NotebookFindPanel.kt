@@ -86,7 +86,9 @@ internal fun NotebookFindPanel(
     }
     val hasWords = remember(note.recordings, listen == null) { listen != null && note.recordings.any { it.currentVersion != null } }
     var heard by remember(note.info.id, hasWords) {
-      mutableStateOf(hasWords && !hasPdf && (matchingDraft && drafts!!.findHeard || note.pages.none { it.text.value.isNotBlank() || it.text.tables.isNotEmpty() }))
+      // What was looked at the last time, or what was asked for. Without either, where there is something to look for.
+      mutableStateOf(hasWords && ((if (matchingDraft) drafts!!.findHeard else null)
+        ?: (initialPdf == null && !hasPdf && note.pages.none { it.text.value.isNotBlank() || it.text.tables.isNotEmpty() })))
     }
     LaunchedEffect(initialQuery, initialPdf, hasPdf) {
       if (initialQuery.length <= SearchText.MAX_QUERY_LENGTH && initialQuery.isNotBlank() && (drafts == null || drafts.lastAppliedInitialQuery != initialQuery)) {
@@ -95,6 +97,7 @@ internal fun NotebookFindPanel(
       }
       if (initialPdf != null && (!initialPdf || hasPdf) && (drafts == null || drafts.lastAppliedInitialPdf != initialPdf)) {
         pdf = initialPdf
+        heard = false
         drafts?.lastAppliedInitialPdf = initialPdf
       }
     }
@@ -122,8 +125,8 @@ internal fun NotebookFindPanel(
       job.start()
     }
     var result by remember(query, note.pages) { mutableStateOf<MatchSet?>(null) }
-    LaunchedEffect(query, note.pages, pdf, visible) {
-      if (!pdf && query.isNotEmpty() && visible) {
+    LaunchedEffect(query, note.pages, pdf, heard, visible) {
+      if (!pdf && !heard && query.isNotEmpty() && visible) {
         result = withContext(Dispatchers.Default) {
           val job = currentCoroutineContext()
           note.findTyped(query) { job.ensureActive() }
