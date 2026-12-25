@@ -104,6 +104,9 @@ internal class NotebookPlayer internal constructor(
   private val newTrack: () -> LocalTrack,
   shutdown: () -> Unit,
   private val route: ListeningRoute,
+  /** How fast it was heard the last time, also before the app was closed. */
+  private val usualSpeed: () -> Float = { 1f },
+  private val keepSpeed: (Float) -> Unit = {},
 ) : AutoCloseable {
   companion object {
     val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -123,6 +126,7 @@ internal class NotebookPlayer internal constructor(
       Handler(thread.looper).asCoroutineDispatcher()
     }, Dispatchers.IO,
     ::AndroidTrack, { thread.quitSafely() }, AndroidListeningRoute(app),
+    { ListeningLead(app).speed }, { ListeningLead(app).speed = it },
   )
 
   private data class Source(
@@ -165,6 +169,7 @@ internal class NotebookPlayer internal constructor(
     try {
       withContext(worker) {
         scope = this
+        preferredSpeed = usualSpeed()
         try {
           for (command in commands) command()
         } finally {
@@ -247,6 +252,7 @@ internal class NotebookPlayer internal constructor(
     command {
       if (selected == null) return@command
       preferredSpeed = speed
+      keepSpeed(speed)
       updateSpeed()
     }
   }

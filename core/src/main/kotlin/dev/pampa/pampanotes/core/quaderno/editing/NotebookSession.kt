@@ -205,15 +205,19 @@ class NotebookSession private constructor(
     setTitle(title)
   }
 
-  @Synchronized fun suggestTitle(title: String) {
-    if (finished || titleEdited || title.length > 2048) return
+  /**
+   * [quietly]: while somebody is still writing. It belongs to what was written last, so that going back takes away the words and
+   * not only their title; and with something to redo it waits, or that would be lost.
+   */
+  @Synchronized fun suggestTitle(title: String, quietly: Boolean = false) {
+    if (finished || titleEdited || title.length > 2048 || quietly && (undo.isEmpty() || redo.isNotEmpty())) return
     val note = current.value.document
-    if (!note.info.locked && title != note.info.title) setTitle(title)
+    if (!note.info.locked && title != note.info.title) setTitle(title, quietly)
   }
 
-  private fun setTitle(title: String) {
+  private fun setTitle(title: String, amend: Boolean = false) {
     val note = current.value.document
-    replace(note.copy(info = note.info.copy(title = title)), "title")
+    replace(note.copy(info = note.info.copy(title = title)), "title", amend = amend)
   }
 
   @Synchronized fun favorite(pinned: Boolean) {

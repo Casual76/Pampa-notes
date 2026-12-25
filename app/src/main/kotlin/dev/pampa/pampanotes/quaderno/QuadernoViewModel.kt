@@ -2910,6 +2910,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     // Of what was done in a note nothing is said over the cover of it, nor to who comes back later.
     passing = null
     keepTable()
+    // Whoever closes the cover at the end of a lesson never goes back to the library, and Android can close the app: that
+    // evening it would be one more note without a title.
+    session?.takeUnless { activeLocked || relocked }?.let { suggestTitle(it, quietly = true) }
     // Android can close the app from here on, and coming back the clipboard is empty.
     if (activeLocked && !relocked) session?.let { putWordsBack(it, covering = true) }
     separateInk = null
@@ -3786,13 +3789,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     return true
   }
 
-  private fun suggestTitle(active: NotebookSession) {
+  private fun suggestTitle(active: NotebookSession, quietly: Boolean = false) {
     val state = active.state.value
     val doc = state.document
     if (!openedWithoutTitle || titleExplicitlyEdited || doc.info.locked ||
       state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) return
     val title = AutoTitle.derive(doc)
-    active.suggestTitle(if (title == openedFirstLine) "" else title)
+    // A line which is still being written is not a title yet: something has to follow it.
+    if (quietly && doc.pages.none { page -> page.text.value.trim().any { it == '\n' } }) return
+    active.suggestTitle(if (title == openedFirstLine) "" else title, quietly)
   }
 
   // Shortcuts and the split view can arrive before Android ends an IME batch. Settle

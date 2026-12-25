@@ -413,6 +413,24 @@ class NotebookPlayerTest {
     assertEquals(600L, state.positionMs)
   }
 
+  @Test fun theSpeedOfTheLastTimeIsThereAlsoAfterTheAppWasClosed() {
+    var kept = 1.5f
+    val evening = NotebookPlayer(store, { cache }, { worker }, StandardTestDispatcher(copies), { FakeTrack().also(tracks::add) }, {},
+      FakeRoute(), { kept }, { kept = it })
+    evening.play(note, "prima")
+    drain()
+    val track = tracks.single()
+    track.ready(1000)
+    drain()
+    assertEquals(1.5f, evening.state.value.speed)
+    assertEquals(listOf(1.5f), track.speedWrites)
+    evening.setSpeed(1.25f)
+    drain()
+    assertEquals(1.25f, kept)
+    evening.close()
+    drain()
+  }
+
   @Test fun speedNeverResumesAfterAnInterruptionEvenIfSeekFinishesBeforeTheQueuedPause() {
     player.play(note, "prima")
     drain()
