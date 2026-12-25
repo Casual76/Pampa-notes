@@ -45,6 +45,10 @@ if (engineDir.exists()) {
    'engine-scan',
    'engine-account',
    'engine-account-ui',
+   // Solo per le prove dell'engine: l'app non li usa.
+   'engine-account-testing',
+   'engine-account-sync',
+   'engine-sync',
    'engine-ai-bridge',
    'engine-ai-ui',
    'engine-search',
