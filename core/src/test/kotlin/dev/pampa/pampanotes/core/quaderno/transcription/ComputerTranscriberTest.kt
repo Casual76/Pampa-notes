@@ -225,6 +225,7 @@ class ComputerTranscriberTest {
     answering()
     val device = device()
     val note = device.lesson("uno")
+    device.lesson("tre")
     // A file is where the folder should be: nothing can be written in it.
     val blocked = folder.newFile()
     val session = NotebookSession(device.store.load(note.info.id), device.store::save)
@@ -233,6 +234,7 @@ class ComputerTranscriberTest {
     hears.run()
     assertTrue(hears.holding)
     assertEquals("nothing else is heard until there is room", ComputerState.NoRoom, hears.state.value)
+    assertEquals(1, sent.get())
     // With some room again they are on the disk, also before their note can take them.
     assertTrue(blocked.delete())
     hears.run()
@@ -240,7 +242,7 @@ class ComputerTranscriberTest {
     assertEquals(ComputerState.Idle, hears.state.value)
     screen.free = true
     hears.run()
-    assertEquals(1, sent.get())
+    assertEquals("and then the other one", 2, sent.get())
     assertEquals("Ciao a tutti.", session.state.value.document.recordings.single().versions.single().text)
     assertFalse(hears.holding)
     // And without room for the audio nothing is sent, and nothing is said to be broken.
@@ -248,7 +250,7 @@ class ComputerTranscriberTest {
     val full = ComputerTranscriber(device.store, device.queue, kept, folder.newFile(), { home }, closed, { "" }, arrived::add, reachable = { there }, pollMs = 40)
     full.run()
     assertEquals(ComputerState.NoRoom, full.state.value)
-    assertEquals(1, sent.get())
+    assertEquals(2, sent.get())
     assertFalse(device.queue.waiting().single().failed)
   }
 
