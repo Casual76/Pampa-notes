@@ -62,6 +62,9 @@ class NotebookTranscriptions internal constructor(
     authorized: (NoteInfo) -> Boolean,
   ) : this(ledger, preferences, authorized, {})
 
+  /** Whether a recording is asked for as soon as it ends. The ones asked for by hand do not depend on it. */
+  @Volatile var automatic: () -> Boolean = { true }
+
   private var startup = true
   private var outstanding = false
   private var resultNote: String? = null
@@ -105,7 +108,7 @@ class NotebookTranscriptions internal constructor(
   }
 
   internal fun completedRecording(note: NotebookDocument, draft: CaptureDraft): String? {
-    if (note.draft != null) return null
+    if (note.draft != null || !automatic()) return null
     val current = note.recordings.singleOrNull { it.id == draft.recordingId } ?: return null
     if (current.parts.lastOrNull()?.id != draft.partId) return null
     return stage(listOf(source(note, current)), order(Origin.NOTES_RECORDING))

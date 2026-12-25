@@ -33,46 +33,58 @@ class ComputerWorkService : Service() {
     try {
       val channel = NotificationChannel(CHANNEL, getString(R.string.qlottocr_channel), NotificationManager.IMPORTANCE_LOW)
       checkNotNull(getSystemService(NotificationManager::class.java)).createNotificationChannel(channel)
+      // Android expects it after every request, even when the work is already over.
       ServiceCompat.startForeground(this, NOTIFICATION, notification(this, last), if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
-      lock?.acquire(LONGEST)
+      running = this
+      stayAwake()
     } catch (_: Exception) {
       // From behind Android may not allow it: the work goes on as long as the app is there.
-      stopSelf()
+      leave()
     }
-    begun = true
-    if (last !is ComputerState.Working) stopSelf()
+    if (last !is ComputerState.Working) leave()
     return START_NOT_STICKY
   }
 
-  override fun onTimeout(startId: Int, fgsType: Int) = stopSelf()
+  private fun stayAwake() = runCatching { lock?.acquire(LONGEST) }
+
+  private fun leave() {
+    if (running === this) running = null
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf()
+  }
+
+  override fun onTimeout(startId: Int, fgsType: Int) = leave()
 
   override fun onDestroy() {
-    begun = false
+    if (running === this) running = null
     lock?.let { if (it.isHeld) it.release() }
     super.onDestroy()
   }
 
   companion object {
     private const val CHANNEL = "quaderno-computer"
-    private const val NOTIFICATION = 0x5143
+    private const val NOTIFICATION = 0x5150
     private const val LONGEST = 2 * 60 * 60_000L
     @Volatile private var last: ComputerState = ComputerState.Idle
-    /** Android ends the app if a service which it has been asked for goes away before it begins: then it ends by itself, as soon as it does. */
-    @Volatile private var begun = false
+    /** Only once Android has let it stay. One which has been asked for and has not begun ends by itself, as soon as it does. */
+    @Volatile private var running: ComputerWorkService? = null
 
-    /** Only for as long as the computer works. */
+    /** Only for as long as the computer works. On the main thread, as the service. */
     internal fun follow(context: Context, state: ComputerState) {
       val before = last
       last = state
-      val service = Intent(context, ComputerWorkService::class.java)
+      val service = running
       if (state !is ComputerState.Working) {
-        if (before is ComputerState.Working && begun) context.stopService(service)
+        service?.leave()
         return
       }
       if (before !is ComputerState.Working) {
-        try { context.startForegroundService(service) } catch (_: Exception) { /* As in onStartCommand. */ }
-      } else if (said(context, before) != said(context, state)) {
-        try { context.getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION, notification(context, state)) } catch (_: SecurityException) { /* It is not wanted. */ }
+        try { context.startForegroundService(Intent(context, ComputerWorkService::class.java)) } catch (_: Exception) { /* As in onStartCommand. */ }
+      } else if (service != null) {
+        if ((before.hearing.noteId to before.hearing.recordingId) != (state.hearing.noteId to state.hearing.recordingId)) service.stayAwake()
+        if (said(context, before) != said(context, state)) {
+          try { context.getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION, notification(context, state)) } catch (_: SecurityException) { /* It is not wanted. */ }
+        }
       }
     }
 

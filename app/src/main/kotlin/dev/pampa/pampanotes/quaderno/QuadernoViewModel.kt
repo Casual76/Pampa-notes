@@ -177,9 +177,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       File(application.noBackupFilesDir, "quaderno-transcriptions"),
       TranscriptionOwner("local-device", "quaderno"),
     ),
-    preferences = { device.transcriptionPreferences(paired = computerLink.isLinked) },
+    // With a computer the choice is only whether every recording is asked for by itself.
+    preferences = { device.transcriptionPreferences(paired = computerLink.isLinked).let { if (it.paired) it.copy(pc = true) else it } },
     authorized = { info -> !info.locked && info.trashedAt == null },
-  )
+  ).also { it.automatic = { device.transcriptionPreferences().pc } }
   private val libraryDirectory = File(application.filesDir, "quaderno")
   val store = libraryDirectory.let { location ->
     if (transcriptions == null) NotebookStore(location, activeTranscriptions, scoped = false)
@@ -365,8 +366,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** «Annulla» subito dopo un'eliminazione (N3): lo mostra la shell, l'azione la fa questo modello. */
   var undo by mutableStateOf<UndoOffer?>(null)
     private set
-  var session by mutableStateOf<NotebookSession?>(null)
-    private set
+  private var shownSession by mutableStateOf<NotebookSession?>(null)
+  var session: NotebookSession?
+    get() = shownSession
+    private set(value) {
+      openNow = value?.noteId
+      shownSession = value
+    }
+  /** [session] and [busy] for whoever writes the library from another thread. */
+  @Volatile private var openNow: String? = null
+  @Volatile private var busyNow = false
   var closing by mutableStateOf<NotebookSession?>(null)
     private set
   /** NUCLEO §1.7 · Seconda nota affiancata in sola lettura accanto all'editor attivo sul tablet. */
@@ -429,8 +438,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     private set
   /** BLOCKER #1 / D54 · Vero se un documento futuro bloccato va coperto dietro FluidLockedContent. */
   val unsupportedRelocked get() = unsupportedOpen?.info?.let { it.locked && it.id !in unlockedNoteIds } == true
-  var busy by mutableStateOf(false)
-    private set
+  private var shownBusy by mutableStateOf(false)
+  var busy: Boolean
+    get() = shownBusy
+    private set(value) {
+      busyNow = value
+      shownBusy = value
+    }
   /** Said in passing, about something which has been done and can be seen: it goes away by itself, and nobody has to answer. */
   class Passing(val text: String, val number: Long)
   var passing by mutableStateOf<Passing?>(null)
@@ -483,14 +497,17 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** The words of a note which is on the screen, or which is being opened, are put there by whoever has it. */
   private val openNote = object : OpenNote {
-    override fun isOpen(noteId: String) = busy || session?.noteId == noteId
+    override fun isOpen(noteId: String) = busyNow || openNow == noteId
 
-    override suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion): Boolean? {
+    override suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion): NotebookSession.Reception? {
       // One which has just been closed may still be on its way to the disk.
       ClosingNotebooks.await(libraryDirectory)
       return withContext(Dispatchers.Main.immediate) {
         val active = session
-        if (active?.noteId == noteId) active.receiveTranscript(recordingId, parts, version) && active.flush() else if (busy) false else null
+        // Something is moving notes or recordings, or this one is covered: later.
+        if (busy || active?.noteId == noteId && (activeLocked || relocked)) NotebookSession.Reception.LATER
+        else if (active?.noteId != noteId) null
+        else active.receiveTranscript(recordingId, parts, version).let { if (active.flush()) it else NotebookSession.Reception.LATER }
       }
     }
   }

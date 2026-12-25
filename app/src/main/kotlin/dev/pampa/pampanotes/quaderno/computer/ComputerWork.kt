@@ -24,7 +24,7 @@ internal class ComputerWork(
   scope: CoroutineScope,
   context: Context,
   store: NotebookStore,
-  private val queue: NotebookTranscriptions,
+  queue: NotebookTranscriptions,
   private val link: ComputerLink,
   open: OpenNote,
   arrived: (HeardWords) -> Unit,
@@ -36,8 +36,8 @@ internal class ComputerWork(
   val state = transcriber.state
   private val called = Channel<Unit>(Channel.CONFLATED)
 
-  /** Something may be there to hear, or the computer may answer now. */
-  fun look() { if (link.isLinked) called.trySend(Unit) }
+  /** Something may be there to hear, the computer may answer now, or there is none any more. */
+  fun look() { called.trySend(Unit) }
 
   init {
     scope.launch(Dispatchers.Default) {
@@ -45,22 +45,23 @@ internal class ComputerWork(
       while (true) {
         val rest = if (silent == 0) null else if (silent <= SOON) MINUTE else 5 * MINUTE
         if (rest == null) called.receive() else withTimeoutOrNull(rest) { called.receive() }
-        try {
+        val again = try {
           transcriber.run()
+          // What waits for something else, as another code or an audio which has not arrived, is looked at when that comes.
+          state.value is ComputerState.Away || state.value == ComputerState.NoRoom || transcriber.holding
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: Exception) {
-          // The library cannot be read now: it is looked at again, as for a computer which does not answer.
+          // The library cannot be read now.
+          true
         }
-        silent = if (state.value != ComputerState.Refused && link.isLinked && waits()) silent + 1 else 0
+        silent = if (again && link.isLinked) silent + 1 else 0
       }
     }
     scope.launch {
-      state.collect { ComputerWorkService.follow(context, it) }
+      try { state.collect { ComputerWorkService.follow(context, it) } } finally { ComputerWorkService.follow(context, ComputerState.Idle) }
     }
   }
-
-  private fun waits() = runCatching { queue.waiting().any { !it.failed } }.getOrDefault(true)
 
   private companion object {
     const val MINUTE = 60_000L
