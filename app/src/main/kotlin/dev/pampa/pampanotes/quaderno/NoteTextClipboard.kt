@@ -48,6 +48,9 @@ internal object NoteTextClipboard {
     } catch (_: RuntimeException) { false }
   }
 
+  /** Copied by this app: its words have their own marks. */
+  fun wroteThis(clip: ClipData): Boolean = try { clip.description.extras?.getString(TOKEN) != null } catch (_: RuntimeException) { false }
+
   @MainThread
   fun copy(context: Context, noteId: String?, text: CharSequence, sensitive: Boolean): Boolean =
     copyConfirmed(context, noteId, text, sensitive) != null

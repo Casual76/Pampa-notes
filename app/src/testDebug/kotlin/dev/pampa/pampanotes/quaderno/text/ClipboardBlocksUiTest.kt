@@ -41,6 +41,28 @@ class ClipboardBlocksUiTest {
     } finally { parcel.recycle() }
   }
 
+  /** Lotto CK · As a browser puts it: plain words, and how they are next to them. */
+  @Test fun whatIsCopiedFromTheWebKeepsItsListAndItsTable() {
+    val words = "Prima\nuno\ndue\nNome\tPunti\nMarta\t20"
+    val html = "<p>Prima</p><ul><li><b>uno</b></li><li>due</li></ul><table><tr><th>Nome</th><th>Punti</th></tr><tr><td>Marta</td><td>20</td></tr></table>"
+    manager.setPrimaryClip(ClipData.newHtmlText("pagina", words, html))
+    view.bind(PageText(), false)
+    shortcut(KeyEvent.KEYCODE_V)
+    val result = view.pageText
+    assertEquals("Prima\nuno\ndue\n", result.value)
+    assertEquals(listOf(ParagraphList.BULLET, ParagraphList.BULLET), result.paragraphs.map { it.style.list })
+    assertEquals(data, result.tables.single().rows)
+    assertTrue(result.spans.single().style.bold)
+    // Without its look they are only words, and a page which says less than its words is not believed.
+    view.bind(PageText(), false)
+    view.onTextContextMenuItem(android.R.id.pasteAsPlainText)
+    assertEquals(words, view.pageText.value)
+    manager.setPrimaryClip(ClipData.newHtmlText("pagina", words, "<p>Prima</p>"))
+    view.bind(PageText(), false)
+    shortcut(KeyEvent.KEYCODE_V)
+    assertEquals(words, view.pageText.value)
+  }
+
   @Test fun cutAndPasteKeepTheEditableTableAndPlainPasteIncludesTheCells() {
     view.bind(sample, false)
     view.setSelection(sample.value.length, 0)

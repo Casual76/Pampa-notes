@@ -11,8 +11,10 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputContentInfo
 import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.core.quaderno.text.CutWords
 import dev.pampa.pampanotes.core.quaderno.text.Held
+import dev.pampa.pampanotes.core.quaderno.text.HtmlText
 import dev.pampa.pampanotes.core.quaderno.text.within
 import dev.pampa.pampanotes.quaderno.NoteTextClipboard
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
@@ -201,6 +203,20 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     return Result.DONE
   }
 
+  /** What was copied here says by itself how it is. A browser and Word say it next to the words, in the way of the web. */
+  private fun decode(clip: android.content.ClipData, item: android.content.ClipData.Item, content: CharSequence): PageText {
+    val html = item.htmlText
+    if (html.isNullOrEmpty() || NoteTextClipboard.wroteThis(clip)) return BodyClipboard.decode(content)
+    val rich = HtmlText.read(html) ?: return BodyClipboard.decode(content)
+    // Nothing of the plain words may be missing: what this reader does not see is not left out in silence. The numbers of a list are
+    // written among the plain ones, and here the list has its own.
+    fun count(text: CharSequence, of: (Char) -> Boolean) = text.count(of)
+    fun seen(of: (Char) -> Boolean) = count(rich.value, of) + rich.tables.sumOf { table -> table.rows.sumOf { row -> row.sumOf { count(it, of) } } }
+    fun whole(of: (Char) -> Boolean) = seen(of) * 10 >= count(content, of) * 9
+    val numbered = rich.paragraphs.any { it.style.list == ParagraphList.NUMBERED }
+    return if (whole(Char::isLetter) && (numbered || whole(Char::isDigit))) rich else BodyClipboard.decode(content)
+  }
+
   /** What was copied is read once: Android says it to who is looking each time. [ready] is asked when there are words to put. */
   fun paste(plain: Boolean = false, imageOnly: Boolean = false, ready: () -> Boolean = { true }): Result {
     if (!allowed) return Result.FAILED
@@ -222,7 +238,7 @@ internal class NotebookClipboard(private val view: NotebookTextView) {
     if (imageOnly) return Result.FAILED
     val content = item.text ?: return Result.FAILED
     if (content.isEmpty() || !ready()) return Result.FAILED
-    val fragment = if (plain) PageText(content.toString()) else BodyClipboard.decode(content)
+    val fragment = if (plain) PageText(content.toString()) else decode(clip, item, content)
     val rejoin = !plain && lastCut?.matches(clip) == true
     if (fragment.tables.isNotEmpty()) {
       view.finishEditing()
