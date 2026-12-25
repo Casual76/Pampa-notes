@@ -1259,6 +1259,9 @@ internal fun NotebookEditor(
                 sheet.onActivePage = { target -> sheet.selectPage(session, reading, target) }
                 sheet.onFlowText = { written, now -> sheet.flowText(session, reading, written, scope.takeUnless { now }) }
                 sheet.onEraseBetweenPages = { forward -> sheet.eraseBetweenPages(session, reading, forward) }
+                sheet.changeStretch = { stretch, change -> sheet.changeStretch(session, reading, stretch, change) }
+                sheet.across.onChosen = { count -> if (count > 1) announceSheet(resources.getQuantityString(R.plurals.qlottock_chosen, count, count)) }
+                sheet.across.onMarked = { onNotice(R.string.qlottock_marked) }
                 sheet.onReadingView = { pageId, zoom, x, y ->
                   reading.view(info.id, pageId).also {
                     it[0] = zoom

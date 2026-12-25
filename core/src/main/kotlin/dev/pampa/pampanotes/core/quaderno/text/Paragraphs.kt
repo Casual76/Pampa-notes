@@ -4,6 +4,10 @@ import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphList
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphSpan
 import dev.pampa.pampanotes.core.quaderno.model.ParagraphStyle
+import dev.pampa.pampanotes.core.quaderno.model.TextAnchor
+import dev.pampa.pampanotes.core.quaderno.model.TextFigure
+import dev.pampa.pampanotes.core.quaderno.model.TextSpan
+import dev.pampa.pampanotes.core.quaderno.model.TextTable
 import kotlin.math.roundToInt
 
 enum class ParagraphAttribute(val read: (ParagraphStyle) -> Any) {
@@ -139,6 +143,57 @@ fun PageText.paragraphsForLayout(): List<RenderedParagraph> {
     val newline = value.indexOf('\n', span.start)
     previousEnd = if (newline == -1) value.length else newline + 1
     RenderedParagraph(span, previousEnd, number)
+  }
+}
+
+/**
+ * The pieces of this text between the [cuts], as many times [slice] would give them, in one pass: a text can be on hundreds of pages. A
+ * line which only has the sign of its list goes with what follows it.
+ */
+internal fun PageText.cutIn(cuts: List<Int>): List<PageText> {
+  val ends = cuts + value.length
+  val lines = paragraphsForLayout()
+  var line = 0
+  var span = 0
+  var anchor = 0
+  var figure = 0
+  var table = 0
+  // Links with the voice can be one inside of the other: the ones which are still open go on in the next piece.
+  var open = emptyList<TextAnchor>()
+  var from = 0
+  return ends.mapIndexed { n, to ->
+    val last = n == ends.lastIndex
+    val seen = BooleanArray(ParagraphStyle.MAX_INDENT + 1)
+    val paragraphs = ArrayList<ParagraphSpan>()
+    // The one in the middle of which this piece begins, if it does.
+    val middle = lines.getOrNull(line - 1)?.takeIf { it.start < from && from < it.end && value[from - 1] != '\n' }
+    fun put(it: RenderedParagraph) {
+      val depth = it.style.indent
+      val seed = if (seen[depth] || it.number == 0) it.span.numberStart else it.number
+      seen[depth] = true
+      val rtl = if (it.start >= from) it.span.rtl else (it.span.rtl ?: value.isRtlParagraph(it.start, it.end)).takeIf { way -> way != value.isRtlParagraph(from, minOf(to, it.end)) }
+      paragraphs += it.span.copy(start = maxOf(0, it.start - from), rtl = rtl, numberStart = seed,
+        continuation = it.span.continuation || it.start < from && it.style.list != ParagraphList.NONE)
+    }
+    if (from < to || last) middle?.let(::put)
+    while (line < lines.size && (lines[line].start < to || last)) put(lines[line++])
+    val styles = ArrayList<TextSpan>()
+    while (span < spans.size && spans[span].start < to) {
+      val it = spans[span]
+      if (it.end > from) styles += it.copy(start = maxOf(it.start, from) - from, end = minOf(it.end, to) - from)
+      if (it.end <= to) span++ else break
+    }
+    val fresh = ArrayList(open)
+    while (anchor < anchors.size && anchors[anchor].start < to) fresh += anchors[anchor++]
+    val links = fresh.filter { it.end > from }.map { it.copy(start = maxOf(it.start, from) - from, end = minOf(it.end, to) - from) }
+    open = fresh.filter { it.end > to }
+    val photos = ArrayList<TextFigure>()
+    while (figure < figures.size && figures[figure].offset < to) photos += figures[figure++].let { it.copy(offset = it.offset - from) }
+    val grids = ArrayList<TextTable>()
+    while (table < tables.size && tables[table].offset < to) grids += tables[table++].let { it.copy(offset = it.offset - from) }
+    val piece = if (from == to && !last) PageText() else PageText(value.substring(from, to), styles, links.filter { it.start < it.end }, paragraphs, photos, grids)
+    from = to
+    piece
   }
 }
 

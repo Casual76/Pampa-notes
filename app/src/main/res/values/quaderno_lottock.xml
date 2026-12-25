@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottock_all_text">Tutto il testo</string>
+  <string name="qlottock_from_here">Seleziona da qui…</string>
+  <string name="qlottock_up_to_here">Fino a qui</string>
+  <string name="qlottock_marked">Ora tieni premuta la parola dove finisce, anche su un’altra pagina, e scegli «Fino a qui».</string>
+  <plurals name="qlottock_chosen">
+    <item quantity="one">Selezione su %1$d pagina</item>
+    <item quantity="many">Selezione su %1$d pagine</item>
+    <item quantity="other">Selezione su %1$d pagine</item>
+  </plurals>
+</resources>

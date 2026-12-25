@@ -86,6 +86,7 @@
 | D76 | **Un PDF inserito in una nota a pagine già aperta si chiede ogni volta dove va**: in questa nota, dopo la pagina che si guarda, o in una nota nuova. Sul foglio continuo vale ancora D33. | Alessio, 24/12 · Lotto CC |
 | D77 | **Il mouse segue la regola del dito.** Trascinato scorre, e scrive solo con «Disegna col dito» acceso. La rotellina scorre sempre. | Alessio, 24/12 · Lotto CC |
 | D78 | **In una nota a pagine il testo digitato è uno solo e passa da una pagina all’altra**, come in Samsung Notes e in Word: quello che non ci sta va avanti da solo, quello che ha di nuovo posto torna indietro. La grafia resta alle sue coordinate (D04). Il testo di una nota Samsung si distribuisce sulle sue pagine. | Scelta del progetto, 24/12, in linea con D47 e D04. Alessio può cambiarla · Lotto CH |
+| D79 | **Una selezione può attraversare le pagine di un testo solo.** Sulla pagina in cui si scrive è quella di Android, sulle altre è disegnata; ogni comando vale per tutte le parole scelte. Con il dito si segnano i due capi dal menu, perché le maniglie di Android sono di una pagina. L’HTML incollato si legge con un lettore nostro, che tiene struttura e tabelle e lascia colori e immagini. | Scelta del progetto, 25/12, in linea con D47 e D78. Alessio può cambiarla · Lotto CK |
 
 ## Scelte affidate al progetto
 

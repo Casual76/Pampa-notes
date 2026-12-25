@@ -4,7 +4,9 @@ import androidx.compose.runtime.saveable.listSaver
 import dev.pampa.pampanotes.core.quaderno.editing.EditingState
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.text.FlowedText
+import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextCaret
+import dev.pampa.pampanotes.core.quaderno.text.TextStretch
 import dev.pampa.pampanotes.quaderno.ReadingPositions
 import dev.pampa.pampanotes.quaderno.text.textEnd
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
@@ -190,10 +192,24 @@ private const val FLOW_AGAIN = 500L
 internal fun NotebookSheet.eraseBetweenPages(session: NotebookSession, reading: ReadingPositions?, forward: Boolean): Boolean =
   moveText(session, reading) { caret -> session.eraseBetweenPages(page.id, forward, caret) { page, at -> page.textEnd(context, at) } }
 
+/** D79 · A change to words which are on more pages. Then their lines go where they have room, as when one writes. */
+internal fun NotebookSheet.changeStretch(
+  session: NotebookSession, reading: ReadingPositions?, stretch: TextStretch, change: PageTextEditor.() -> Unit,
+): TextStretch? {
+  if (noteId != session.noteId) return null
+  val after = session.changeStretch(stretch, change) ?: return null
+  keepWriting { displayState(session.state.value, reading) }
+  return after
+}
+
 private fun NotebookSheet.caret() = TextCaret(page.id, editor.selectionStart, editor.selectionEnd)
 
 private fun NotebookSheet.moveText(
   session: NotebookSession, reading: ReadingPositions?, already: Boolean = false, move: (TextCaret) -> FlowedText?,
+): Boolean = across.holding { movedText(session, reading, already, move) }
+
+private fun NotebookSheet.movedText(
+  session: NotebookSession, reading: ReadingPositions?, already: Boolean, move: (TextCaret) -> FlowedText?,
 ): Boolean {
   if (noteId != session.noteId || !already && session.state.value.page.id != page.id) return false
   val from = page.id

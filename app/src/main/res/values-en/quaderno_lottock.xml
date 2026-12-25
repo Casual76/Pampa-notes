@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottock_all_text">All the text</string>
+  <string name="qlottock_from_here">Select from here…</string>
+  <string name="qlottock_up_to_here">Up to here</string>
+  <string name="qlottock_marked">Now press and hold the word where it ends, also on another page, and choose “Up to here”.</string>
+  <plurals name="qlottock_chosen">
+    <item quantity="one">Selection on %1$d page</item>
+    <item quantity="other">Selection on %1$d pages</item>
+  </plurals>
+</resources>

@@ -1,6 +1,10 @@
 package dev.pampa.pampanotes.core.quaderno.search
 
+import dev.pampa.pampanotes.core.quaderno.editing.textMatchAt
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.TextJoint
+import dev.pampa.pampanotes.core.quaderno.text.withTextJoint
+import dev.pampa.pampanotes.core.quaderno.text.wordsOfPage
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -36,6 +40,41 @@ class SearchPositionTest {
     val match = hit(voice, "caffe lunare")
     assertEquals(80_000, match.matchStart)
     assertEquals(80_013, match.matchEnd)
+  }
+
+  /** Lotto CK · «ING-INF/05» can go to a new line after its hyphen, and the next line can be on the next page. */
+  @Test fun aWordCutByTheEndOfAPageIsFoundWhole() {
+    fun note(rest: String) = base.copy(paginated = true, pages = listOf(NotePage(id = "a", text = PageText("Corso ING-")),
+      NotePage(id = "b", text = PageText(rest)).withTextJoint(TextJoint("a", own = true))!!, NotePage(id = "c", text = PageText("altro"))))
+    val doc = note("INF/05 lunedì")
+    val match = hit(doc, "ing-inf/05")
+    assertEquals(listOf("a", 6, 16), listOf(match.pageId, match.matchStart, match.matchEnd))
+    val target = requireNotNull(match.position)
+    assertTrue(target.appliesTo(doc))
+    assertFalse("the other half has changed", target.appliesTo(note("MAT/05 lunedì")))
+    val seen = requireNotNull(doc.textMatchAt(0, target.start, target.end))
+    assertEquals(listOf(6, 10, listOf(1 to 6)), listOf(seen.start, seen.end, seen.rests.map { it.index to it.end }))
+    // Its second half alone is on the page where it is written.
+    for (half in listOf("inf/05", "05", "lunedi")) {
+      val there = hit(doc, half)
+      assertEquals(half, "b", there.pageId)
+      val place = requireNotNull(there.position)
+      assertTrue(place.appliesTo(doc))
+      assertNotNull(doc.textMatchAt(1, place.start, place.end))
+    }
+    assertEquals(listOf("a", 6), hit(doc, "ing").let { listOf(it.pageId, it.matchStart) })
+    // A space which does not break is still one.
+    assertEquals("Corso\u00A0", doc.copy(pages = listOf(doc.pages[0].copy(text = PageText("Corso\u00A0")), doc.pages[1])).wordsOfPage(0))
+    // Too long a note is cut short: the letters of the next page go first, and what is written down can be read again.
+    val cut = IndexedSegment(SearchFieldKind.TEXT, "Corso ING-INF/05", pageIndex = 0, pageId = "a", part = IndexedPart.Words(10))
+    assertEquals(listOf(IndexedPart.Words(10), null, null), listOf(12, 10, 4).map { cut.prefix(it).part })
+    // Two pages which are not one text do not make a word.
+    val apart = doc.copy(pages = doc.pages.map { it.withTextJoint(null)!! })
+    NotebookSearchIndex(folder.newFolder()).use { index -> index.upsert(apart); assertTrue(index.search("ing-inf/05").isEmpty) }
+    assertNull(apart.textMatchAt(0, 6, 16))
+    // A word as long as pages is cut too: nobody looks for all of it.
+    val long = doc.copy(pages = listOf(doc.pages[0], doc.pages[1].copy(text = PageText("x".repeat(5_000)))))
+    assertEquals(10 + 256, long.wordsOfPage(0).length)
   }
 
   @Test fun emptyCellsDoNotMakeTwoDistinctTargetsInterchangeable() {

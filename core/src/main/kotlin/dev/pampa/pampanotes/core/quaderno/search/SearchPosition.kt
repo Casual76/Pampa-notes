@@ -3,12 +3,15 @@ package dev.pampa.pampanotes.core.quaderno.search
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.model.TextTable
+import dev.pampa.pampanotes.core.quaderno.text.wordsOfPage
 
 /** Detail needed only by the derived index. A hit never retains the other cells. */
 sealed interface IndexedPart {
   data class Table(val id: String, val cells: List<Cell>) : IndexedPart
   data class Cell(val row: Int, val column: Int, val start: Int, val end: Int)
   data object RecordingTitle : IndexedPart
+  /** The words of a page, whose last one ends on the next page: from [own] on the letters are there, and are found there. */
+  data class Words(val own: Int) : IndexedPart
   data class Transcript(val versionId: String) : IndexedPart
   data class Bookmark(val id: String, val partId: String) : IndexedPart
 }
@@ -35,9 +38,12 @@ internal fun TextTable.indexedText(): Pair<String, IndexedPart.Table> {
 }
 
 internal fun IndexedSegment.prefix(count: Int): IndexedSegment {
-  val table = part as? IndexedPart.Table
-  val details = if (table == null) part else table.copy(cells = table.cells
-    .takeWhile { it.start < count }.map { if (it.end <= count) it else it.copy(end = count) })
+  val details = when (val part = part) {
+    is IndexedPart.Table -> part.copy(cells = part.cells.takeWhile { it.start < count }.map { if (it.end <= count) it else it.copy(end = count) })
+    // Of the letters on the next page nothing is left.
+    is IndexedPart.Words -> part.takeIf { it.own < count }
+    else -> part
+  }
   return copy(text = text.substring(0, count), part = details)
 }
 
@@ -84,7 +90,7 @@ data class SearchPosition internal constructor(
     if (!current(note)) return false
     val text = when (source) {
       is SearchSource.Pdf -> pdfText?.takeIf { addressesPdf(note, source.pageId) }
-      is SearchSource.Body -> note.pages.firstOrNull { it.id == source.pageId }?.text?.value
+      is SearchSource.Body -> note.wordsOn(source.pageId)
       is SearchSource.Cell -> note.pages.firstOrNull { it.id == source.pageId }?.text?.tables
         ?.firstOrNull { it.id == source.tableId }?.rows?.getOrNull(source.row)?.getOrNull(source.column)
       is SearchSource.Voice -> {
@@ -127,6 +133,8 @@ data class SearchPosition internal constructor(
   }
 }
 
+private fun NotebookDocument.wordsOn(pageId: String) = pages.indexOfFirst { it.id == pageId }.takeIf { it >= 0 }?.let(::wordsOfPage)
+
 private fun String.stillMatches(start: Int, end: Int, term: String): Boolean {
   if (start !in 0 until end || end > length) return false
   val boundaries = SearchText.Graphemes(this)
@@ -159,7 +167,7 @@ internal data class SearchCondition(
         if (detail != currentPdfKey) return true
         layout
       }
-      SearchFieldKind.TEXT -> if (detail == null) page?.text?.value else {
+      SearchFieldKind.TEXT -> if (detail == null) pageId?.let(note::wordsOn) else {
         val table = page?.text?.tables?.firstOrNull { it.id == detail } ?: return false
         tables.getOrPut(detail) { table.indexedText().first }
       }
@@ -189,7 +197,7 @@ internal fun IndexedSegment.position(
   val start = range.first
   val end = range.last + 1
   val source = when (val detail = part) {
-    null -> when {
+    null, is IndexedPart.Words -> when {
       kind == SearchFieldKind.TEXT && pageId != null -> SearchSource.Body(pageId)
       kind == SearchFieldKind.PDF && pageId != null -> {
         val page = document.pdfSources.firstOrNull { it.pageId == pageId && it.index == pageIndex } ?: return null

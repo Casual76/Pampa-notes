@@ -46,7 +46,8 @@ data class Held(val words: Int, val around: Int)
 /** Asked right after the cut and later again: more than before, the words are back, because they were pasted or the cut was undone. */
 fun NotebookDocument.held(cut: CutWords): Held {
   val whole = wholeText()
-  val around = if ((cut.above + cut.below).isBlank() || cut.words.value.isBlank()) 0 else whole.countOf(cut.above + cut.words.value + cut.below, asWords = false)
+  // A table is not in the characters: without it, the line where it was is not what was cut.
+  val around = if ((cut.above + cut.below).isBlank() || cut.words.value.isBlank() && cut.words.tables.isNotEmpty()) 0 else whole.countOf(cut.above + cut.words.value + cut.below, asWords = false)
   return Held(holds(cut.words, whole), pages.count { it.text == cut.before } + around)
 }
 
