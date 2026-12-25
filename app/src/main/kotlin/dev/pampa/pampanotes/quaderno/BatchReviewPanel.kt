@@ -118,6 +118,12 @@ internal fun BatchReviewPanel(
             FluidListRow(title = it.name, subtitle = stringResource(it.reason))
           }
         }
+        if (review.closed.isNotEmpty()) {
+          item { FluidSectionHeader(stringResource(R.string.qlottocl_closed)) }
+          fluidGroupedItems(review.closed, material = FluidGroupedMaterial.Tinted, animateItems = false) {
+            FluidListRow(title = it.name, subtitle = stringResource(it.reason))
+          }
+        }
         if (places.isNotEmpty()) {
           item { FluidSectionHeader(stringResource(R.string.qlottocl_where)) }
           fluidGroupedItems(places, material = FluidGroupedMaterial.Tinted, animateItems = false) { (path, notes) ->

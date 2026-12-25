@@ -50,16 +50,16 @@ fun LibraryPreferences.withFolders(plan: FolderPlan, used: Set<String>): Library
   }
 }
 
-/** The notes did not come in: what was made for them goes away, unless something else is there by now. */
-fun LibraryPreferences.withoutFolders(plan: FolderPlan, used: Set<String>): LibraryPreferences =
-  withoutEmpty(plan.created.keys.filterTo(linkedSetOf()) { folders[it] == plan.created[it] }, used)
-
-/** Of the folders in [ids] the ones with nothing inside go away, from the inmost one. */
-fun LibraryPreferences.withoutEmpty(ids: Set<String>, used: Set<String>): LibraryPreferences {
+/**
+ * The notes did not come in: the folders in [made] go away, from the inmost one. Not if something is in them by now, which is [used], or if
+ * they are not as they were made: somebody has given them another name, a colour or their own paper, or has thrown them away.
+ */
+fun LibraryPreferences.withoutFolders(made: Map<String, LibraryFolder>, used: Set<String>): LibraryPreferences {
+  val theirs = used + papers.keys + spacings.keys + sorts.keys + tints.keys + templates.keys + sortReversed
   var left = folders
   do {
-    val empty = ids.filter { id -> id in left && id !in used && left.values.none { it.parentId == id } }
-    left = left - empty.toSet()
+    val empty = made.keys.filterTo(hashSetOf()) { id -> left[id] != null && left[id] == made[id] && id !in theirs && left.values.none { it.parentId == id } }
+    left = left - empty
   } while (empty.isNotEmpty())
   return if (left.size == folders.size) this else copy(folders = left).visit(currentId.takeIf { it == LibraryPreferences().currentId || it in left } ?: LibraryPreferences().currentId)
 }

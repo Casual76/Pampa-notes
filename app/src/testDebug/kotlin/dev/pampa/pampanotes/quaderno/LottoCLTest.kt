@@ -151,9 +151,11 @@ class LottoCLTest {
     assertThrows(FolderTooLarge::class.java) { app.contentResolver.filesIn(tree, most = 5) }
     assertEquals(6, app.contentResolver.filesIn(tree, most = 6).files.size)
     for ((name, mime) in listOf("a.sdocx" to null, "B.PDF" to null, "voce.m4a" to "audio/mp4", "foto" to "image/png",
-      "Lezione 1.2" to "application/pdf", "Cap. 3" to "text/plain", "Fisica" to "application/sdocx", "Appunti" to "application/vnd.pampa.notes")) assertTrue(name, mayBeANote(name, mime))
+      "Lezione 1.2" to "application/pdf", "Cap. 3" to "text/plain", "Fisica" to "application/sdocx", "Appunti" to "application/vnd.pampa.notes",
+      "Note" to "Text/Plain; charset=utf-8", "scritto.a.mano" to "IMAGE/JPEG", "voce 3" to "audio/mp4")) assertTrue(name, mayBeANote(name, mime))
     for ((name, mime) in listOf("a.xlsx" to "text/plain", "desktop.ini" to null, "senza" to null, "film.mkv" to "video/x-matroska",
-      "lezione.mp4" to "video/mp4", "conti.csv" to "text/csv")) assertFalse(name, mayBeANote(name, mime))
+      "lezione.mp4" to "video/mp4", "conti.csv" to "text/csv",
+      "disegno.svg" to "image/svg+xml", "scansione" to "image/tiff", "giro.mid" to "audio/midi", "elenco" to "audio/x-mpegurl")) assertFalse(name, mayBeANote(name, mime))
   }
 
   /** From the review: a note in a folder which was thrown away in the meantime would not be seen anywhere. */
@@ -174,15 +176,34 @@ class LottoCLTest {
     assertEquals("and no folder is left without its notes", binned.folders, library().folders)
   }
 
-  @Test fun foldersOfAnImportWhichNeverEndedGoAway() {
-    ArrivingFolders(app).begin(setOf("fuori", "dentro", "piena"))
+  private val made = mapOf("fuori" to LibraryFolder("Fuori"), "dentro" to LibraryFolder("Dentro", "fuori"), "piena" to LibraryFolder("Piena"), "sua" to LibraryFolder("Sua"))
+  private fun unfinished() {
+    // Two imports, one after the other, and neither of them ended.
+    ArrivingFolders(app).begin(made - "sua")
+    ArrivingFolders(app).begin(made.filterKeys { it == "sua" })
     runBlocking {
-      app.libraryPreferences.updateData { it.put("fuori", LibraryFolder("Fuori")).put("dentro", LibraryFolder("Dentro", "fuori")).put("piena", LibraryFolder("Piena")).put("mia", LibraryFolder("Mia")) }
+      app.libraryPreferences.updateData { made.entries.fold(it) { all, (id, folder) -> all.put(id, folder) }.put("mia", LibraryFolder("Mia")).put("sua", LibraryFolder("Esame")) }
     }
-    NotebookStore(File(app.filesDir, "quaderno")).save(NotebookDocument(info = NoteInfo(title = "Entrata", folderId = "piena")))
+    NotebookStore(File(app.filesDir, "quaderno")).save(NotebookDocument(info = NoteInfo(id = "n", title = "Entrata", folderId = "piena")))
+  }
+
+  @Test fun foldersOfAnImportWhichNeverEndedGoAway() {
+    unfinished()
     ready()
-    assertEquals(setOf("piena", "mia"), library().folders.keys)
+    assertEquals("not the ones with a note, and not the one which has another name now", setOf("piena", "mia", "sua"), library().folders.keys)
     runBlocking { ArrivingFolders(app).sweep { error("there is nothing to look at") } }
+  }
+
+  @Test fun whileANoteCannotBeReadNoFolderIsEmpty() {
+    unfinished()
+    val file = File(app.filesDir, "quaderno/n.pn")
+    val whole = file.readBytes()
+    file.writeBytes(whole.copyOf(whole.size / 2))
+    ready()
+    assertEquals(made.keys + "mia", library().folders.keys)
+    file.writeBytes(whole)
+    runBlocking { ArrivingFolders(app).sweep { setOf("piena") } }
+    assertEquals(setOf("piena", "mia", "sua"), library().folders.keys)
   }
 
   @Test fun aDiskWhichDoesNotAnswerCanBeLeft() {

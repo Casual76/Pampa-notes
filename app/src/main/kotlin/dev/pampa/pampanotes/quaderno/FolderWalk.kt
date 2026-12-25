@@ -20,13 +20,16 @@ internal class FolderTooLarge(val files: Boolean) : IOException()
 private class Found(val id: String, val name: String, val mime: String?, val virtual: Boolean)
 
 /** Its columns can come in another order, or not all of them. The other app can also take its permission back: it says nothing about what is inside. */
-private fun ContentResolver.documents(uri: Uri): List<Found>? = try {
+private fun ContentResolver.documents(uri: Uri, checkCancelled: () -> Unit): List<Found>? = try {
   query(uri, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_FLAGS), null, null, null)?.use { rows ->
-    fun text(name: String) = rows.getColumnIndex(name).takeIf { it >= 0 && !rows.isNull(it) }?.let(rows::getString)
+    val places = listOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_FLAGS).associateWith(rows::getColumnIndex)
+    fun place(name: String) = places.getValue(name).takeIf { it >= 0 && !rows.isNull(it) }
+    fun text(name: String) = place(name)?.let(rows::getString)
     buildList {
       while (rows.moveToNext()) {
+        checkCancelled()
         val id = text(Document.COLUMN_DOCUMENT_ID) ?: continue
-        val flags = rows.getColumnIndex(Document.COLUMN_FLAGS).takeIf { it >= 0 && !rows.isNull(it) }?.let(rows::getInt) ?: 0
+        val flags = place(Document.COLUMN_FLAGS)?.let(rows::getInt) ?: 0
         add(Found(id, text(Document.COLUMN_DISPLAY_NAME).orEmpty(), text(Document.COLUMN_MIME_TYPE), flags and Document.FLAG_VIRTUAL_DOCUMENT != 0))
       }
     }
@@ -48,23 +51,24 @@ internal fun ContentResolver.filesIn(tree: Uri, most: Int = MAX_IMPORTED, checkC
   var visited = 0
   val seen = hashSetOf<String>()
   val root = try { DocumentsContract.getTreeDocumentId(tree) } catch (error: IllegalArgumentException) { throw IOException(error) }
-  val name = documents(DocumentsContract.buildDocumentUriUsingTree(tree, root))?.firstOrNull()?.name.orEmpty()
+  val name = documents(DocumentsContract.buildDocumentUriUsingTree(tree, root), checkCancelled)?.firstOrNull()?.name.orEmpty()
   val folders = ArrayDeque(listOf(root to listOf(name).filter { it.isNotBlank() }))
   while (folders.isNotEmpty()) {
     checkCancelled()
     val (id, path) = folders.removeFirst()
     // A link can lead back to a folder which was already seen, and a tree has an end.
     if (!seen.add(id)) continue
+    if (++visited > MOST_FOLDERS) throw FolderTooLarge(files = false)
+    val called = path.drop(1).filter { it.isNotBlank() }.joinToString(" › ").ifBlank { id }
     if (path.size > DEEPEST) {
-      closed += ImportFailure(path.last(), R.string.qlottocl_folder_deep)
+      closed += ImportFailure(called, R.string.qlottocl_folder_deep)
       continue
     }
-    if (++visited > MOST_FOLDERS) throw FolderTooLarge(files = false)
-    val inside = documents(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id))
+    val inside = documents(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), checkCancelled)
     if (inside == null) {
       if (id == root) throw IOException("The folder cannot be read")
       // The others come in, and of this one it is said.
-      closed += ImportFailure(path.last(), R.string.qlottocl_folder_closed)
+      closed += ImportFailure(called, R.string.qlottocl_folder_closed)
       continue
     }
     // By name, as they are seen: the notes come in with the same order every time.
@@ -84,17 +88,17 @@ internal fun ContentResolver.filesIn(tree: Uri, most: Int = MAX_IMPORTED, checkC
 
 /** By its name, or by what the provider says when what follows the last dot is not a kind of file: «Lezione 1.2» can be a PDF. */
 internal fun mayBeANote(name: String, mime: String?): Boolean {
+  val said = mime.orEmpty().substringBefore(';').trim().lowercase()
   // A film is copied whole before knowing that there is no voice alone in it.
-  if (mime?.startsWith("video/") == true) return false
+  if (said.startsWith("video/")) return false
   val extension = name.substringAfterLast('.', "").lowercase()
-  if (extension in KNOWN) return true
-  val said = mime in NOTES || mime != null && (mime.startsWith("image/") || mime.startsWith("audio/"))
-  if (said) return true
-  val kind = extension.length in 1..8 && extension.all { it in 'a'..'z' || it in '0'..'9' } && extension.any { it in 'a'..'z' }
-  return !kind && mime?.startsWith("text/") == true
+  if (extension in KNOWN || said in NOTES) return true
+  // «disegno.svg» says by itself that it is something else.
+  if (extension.length in 1..8 && extension.all { it in 'a'..'z' || it in '0'..'9' } && extension.any { it in 'a'..'z' }) return false
+  return said.startsWith("text/") || said.startsWith("audio/") && "midi" !in said && "mpegurl" !in said
 }
 
-private val NOTES = setOf("application/pdf", "application/sdoc", "application/sdocx", PampaNoteFormat.MIME_TYPE)
+private val NOTES = setOf("application/pdf", "application/sdoc", "application/sdocx", PampaNoteFormat.MIME_TYPE, "image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif")
 private val KNOWN = setOf("sdocx", "sdoc", "pn", "pdf", "txt", "md", "markdown", "zip", "jpg", "jpeg", "png", "webp", "heic", "heif", "m4a", "mp3", "wav", "ogg", "opus", "aac", "flac", "amr", "3gp", "mp4")
 private const val DEEPEST = 20
 private const val MOST_FOLDERS = 2_000
