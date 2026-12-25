@@ -710,7 +710,13 @@ class NotebookSession private constructor(
    * The words of a recording which arrive from outside while its note is open. Nobody has done it on the page: Undo does not take them
    * away, and going back to a step before them keeps them. [parts] is what has been heard.
    */
-  suspend fun receiveTranscript(id: String, parts: List<RecordingPart>, version: RecordingVersion): Reception {
+  suspend fun receiveTranscript(
+    id: String, parts: List<RecordingPart>, version: RecordingVersion,
+    /** Asked at the last moment, where the words are put: something may have begun in the meantime, as protecting the note. */
+    allowed: () -> Boolean = { true },
+    /** Whether somebody still waits for them. It may read the disk. */
+    wanted: () -> Boolean = { true },
+  ): Reception {
     fun NotebookDocument.heard() = copy(recordings = recordings.map {
       if (it.id != id || it.parts != parts || it.versions.any { old -> old.id == version.id }) it
       else it.copy(versions = it.versions + version, currentVersion = it.currentVersion ?: version.id)
@@ -718,7 +724,7 @@ class NotebookSession private constructor(
     /** Null when it can be taken. */
     fun refused(): Reception? {
       val state = current.value
-      if (finished || pendingLock != null || state.document.draft != null || state.document.info.locked || state.document.info.trashedAt != null ||
+      if (finished || !allowed() || pendingLock != null || state.document.draft != null || state.document.info.locked || state.document.info.trashedAt != null ||
         state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) return Reception.LATER
       val recording = state.document.recordings.firstOrNull { it.id == id }
       return if (recording == null || recording.parts != parts) Reception.GONE else null
@@ -727,8 +733,9 @@ class NotebookSession private constructor(
       val (note, number) = synchronized(this) { refused()?.let { return it }; current.value.document to changes }
       // The whole retained history is looked at before touching the note or the steps: what a file cannot hold would stay in all of them.
       val fits = withContext(Dispatchers.Default) {
-        try { note.heard().let { it.validate(); NotebookArchive.checkCorrection(it) }; true } catch (_: IllegalArgumentException) { false }
-      }
+        val fits = try { note.heard().let { it.validate(); NotebookArchive.checkCorrection(it) }; true } catch (_: IllegalArgumentException) { false }
+        if (wanted()) fits else null
+      } ?: return Reception.GONE
       synchronized(this) {
         refused()?.let { return it }
         if (number == changes) {

@@ -69,6 +69,8 @@ class HeardRecordingTest {
     val heard = version(HeardPart(cut, listOf(segment, said("poi", 6_500, 7_000))))
     assertEquals("vale 3,14 circa poi", heard.text)
     assertEquals(2_000L, heard.anchors.first().audio.startMs)
+    val inside = RawSegment(0, 5_000, "prima fino in casa", words = listOf(RawWord(0, 1_000, "prima"), RawWord(2_500, 3_500, "in"), RawWord(3_600, 4_500, "casa")))
+    assertEquals("in casa", version(HeardPart(cut, listOf(inside))).text)
     // Who spoke only in what was cut away is not there, and the other one has no number.
     assertTrue(version(HeardPart(cut, listOf(said("prima", 0, 1_000, "A"), said("dopo", 3_000, 4_000, "B")))).voices.isEmpty())
   }
