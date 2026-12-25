@@ -96,11 +96,36 @@ class PenAtTheEdgeTest {
     assertEquals(listOf(AudioAnchor("voce", 1_000L, 2_000L), AudioAnchor("voce", 2_000L, 3_000L)), listOf(first.audio, second.audio))
   }
 
-  @Test fun aFingerWhichDrawsIsCutTooAndASecondOneStillZooms() {
+  /** It can still be a hand, or the first of two which come to zoom: nothing of it is in the note before it is lifted. */
+  @Test fun aFingerWhichDrawsIsOneStroke() {
     open(tools.copy(drawWithFinger = true))
     kind = MotionEvent.TOOL_TYPE_FINGER
-    draw(900.0 to 100.0, 1_000.0 to 100.0, 1_160.0 to 180.0, 1_160.0 to 400.0, 1_000.0 to 480.0, 900.0 to 480.0)
-    assertEquals(2, sheet.page.strokes.size)
+    var early = -1
+    draw(900.0 to 100.0, 1_000.0 to 100.0, 1_160.0 to 180.0, 1_160.0 to 400.0, 1_000.0 to 480.0, 900.0 to 480.0) { early = edits.size }
+    assertEquals(0, early)
+    assertEquals(1, sheet.page.strokes.size)
+  }
+
+  /** The pen comes back, and goes out again, in the same breath: every piece is there, each in its own stroke. */
+  @Test fun manyTimesInAndOut() {
+    open()
+    draw(900.0 to 50.0, 1_000.0 to 50.0, 1_200.0 to 100.0, 1_000.0 to 150.0, 1_200.0 to 200.0, 1_000.0 to 250.0, 1_200.0 to 300.0, 1_000.0 to 350.0)
+    val strokes = sheet.page.strokes
+    assertEquals(4, strokes.size)
+    assertEquals(4, strokes.map { it.id }.toSet().size)
+    for (stroke in strokes) for (i in 1 until stroke.points.size) {
+      assertFalse("along the edge", stroke.points.x(i) > 1_079f && stroke.points.x(i - 1) > 1_079f)
+      assertTrue(stroke.points.timeMs(i) >= stroke.points.timeMs(i - 1))
+    }
+  }
+
+  @Test fun aNoteWhichTakesNothingIsNotAskedTwice() {
+    open()
+    var asked = 0
+    sheet.commitPage = { _, _ -> asked++; null }
+    draw(900.0 to 100.0, 1_000.0 to 100.0, 1_160.0 to 180.0, 1_160.0 to 400.0, 1_000.0 to 480.0, 1_160.0 to 520.0, 1_000.0 to 600.0)
+    assertEquals(1, asked)
+    assertTrue(sheet.page.strokes.isEmpty())
   }
 
   @Test fun aPenWhichEndsOutsideStopsAtTheEdge() {

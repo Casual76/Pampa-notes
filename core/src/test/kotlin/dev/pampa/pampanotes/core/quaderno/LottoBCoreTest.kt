@@ -334,7 +334,7 @@ class LottoBCoreTest {
     assertEquals(setOf(version.id, second.id), needs.objects.keys)
     val first = backup.requiredObjects(version.id)
     assertTrue("not what has changed since", needs.objects.getValue(version.id).size < first.objects.getValue(version.id).size)
-    assertTrue(needs.bytes > 0)
+    assertTrue(needs.bytes > 0 && needs.largest in 1..needs.notes && needs.notes >= needs.bytes)
     for ((generation, objects) in needs.objects) for (id in objects) assertTrue(File(backupDir, "$generation.snapshot/$id.obj").isFile)
 
     // Ripristino senza localProtectionReady() DEVE essere bloccato perché c'è una nota D54 `locked = true`!
