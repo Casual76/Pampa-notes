@@ -80,6 +80,18 @@ fun NotebookDocument.placeOfOriginal(number: Int): Int {
   return number.coerceAtMost(pages.lastIndex)
 }
 
+/** Which page of the file it comes from this one is. Only for the notes in which something was said about their pages. */
+private const val SOURCE_PAGE = "source.page"
+
+internal fun NotePage.withSourcePage(number: Int): NotePage =
+  if (attributes.size >= NotebookDocument.MAX_PAGE_ATTRIBUTES) this else copy(attributes = attributes + (SOURCE_PAGE to number.toString()))
+
+/** Where that page is now, wherever it has been moved and whatever is before it. Null when it is not there any more. */
+fun NotebookDocument.placeOfSourcePage(number: Int): Int? {
+  if (pages.none { SOURCE_PAGE in it.attributes }) return placeOfOriginal(number)
+  return pages.indexOfFirst { it.attributes[SOURCE_PAGE] == number.toString() }.takeIf { it >= 0 }
+}
+
 /** One text goes through both these pages. */
 fun NotebookDocument.sameText(one: String, other: String): Boolean {
   val ends = listOf(pages.indexOfFirst { it.id == one }, pages.indexOfFirst { it.id == other }).sorted()

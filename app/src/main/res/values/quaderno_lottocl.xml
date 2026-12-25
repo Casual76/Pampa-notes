@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocl_import_folder">Importa una cartella</string>
+  <string name="qlottocl_folder_large">In questa cartella ci sono più di %1$d file. Scegline una più interna.</string>
+  <string name="qlottocl_folder_empty">In questa cartella non ci sono file che possano diventare note.</string>
+  <string name="qlottocl_where">Dove vanno</string>
+  <string name="qlottocl_only_to_check">Mostra solo le copie da controllare (%1$d)</string>
+  <string name="qlottocl_join_detail">Le pagine si mettono in fila in quest’ordine. Le note di partenza restano, con le loro registrazioni.</string>
+  <string name="qlottocl_join_where">La nota nuova va in «%1$s», come la prima.</string>
+  <string name="qlottocl_join_up">Sposta prima «%1$s»</string>
+  <string name="qlottocl_join_down">Sposta dopo «%1$s»</string>
+  <string name="qlottocl_page_gone">Questa pagina non c’è più</string>
+  <string name="qlottocl_page_now">Ora è la pagina %1$d</string>
+  <plurals name="qlottocl_notes">
+    <item quantity="one">%1$d nota</item>
+    <item quantity="many">%1$d note</item>
+    <item quantity="other">%1$d note</item>
+  </plurals>
+  <plurals name="qlottocl_others">
+    <item quantity="one">%1$d file della cartella non può diventare una nota, e resta dov’è.</item>
+    <item quantity="many">%1$d file della cartella non possono diventare note, e restano dove sono.</item>
+    <item quantity="other">%1$d file della cartella non possono diventare note, e restano dove sono.</item>
+  </plurals>
+</resources>

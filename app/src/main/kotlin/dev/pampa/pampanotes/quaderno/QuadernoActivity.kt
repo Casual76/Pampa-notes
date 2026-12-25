@@ -448,6 +448,7 @@ private fun NotebookPages(
   onFingerScrolls: () -> Unit = {},
 ) {
   val select = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::chooseMany)
+  val selectTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree(), model::chooseFolder)
   val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::insertImage)
   val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::addPdf)
   val scope = rememberCoroutineScope()
@@ -670,6 +671,14 @@ private fun NotebookPages(
           initialSearchReading = model.pendingSearchReading,
           onConsumeInitialSearch = { model.consumeLibrarySearch() },
           onScan = model::startScanInFolder,
+          onImportFolder = { folder ->
+            model.importFolder = folder
+            try {
+              selectTree.launch(null)
+            } catch (_: ActivityNotFoundException) {
+              model.message = resources.getString(R.string.qn_import_failed)
+            }
+          },
           onShare = model::shareNotePdf,
           onShareMany = model::shareNotes,
           onJoin = model::joinNotes,

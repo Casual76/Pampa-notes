@@ -530,6 +530,16 @@ class TextFlowTest {
     assertEquals(5, asked.replaced("uno", "x\ny").pages[1].text.paragraphs.single().numberStart)
   }
 
+  /** Lotto CL · What was said about the second page of the file is about that page, also with others before it. */
+  @Test fun thePagesOfTheFileAreFoundWhereTheyAreNow() {
+    val from = listOf(page("a"), page("b"), page("c")).mapIndexed { i, page -> page.withSourcePage(i) }
+    fun note(vararg pages: NotePage) = NotebookDocument(paginated = true, pages = pages.toList())
+    val (a, b, c) = from
+    assertEquals(listOf(0, 2, 3), note(a, page("bianca"), b, c).run { (0..2).map(::placeOfSourcePage) })
+    assertEquals(listOf(2, null, 0), note(c, page("bianca"), a).run { (0..2).map(::placeOfSourcePage) })
+    assertEquals("a note from before counts them", 1, note(page("a"), page("b")).placeOfSourcePage(1))
+  }
+
   /** From the review: a list which begins above, goes on for three pages, changes place, or is between many tables. */
   @Test fun everyPageOfAListSaysTheRightNumbers() {
     val number = ParagraphStyle(list = ParagraphList.NUMBERED)

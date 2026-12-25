@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.conversion
 
 import dev.pampa.pampanotes.core.quaderno.archives.ArchiveLimits
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.text.withSourcePage
 import dev.pampa.pampanotes.core.quaderno.samsung.*
 import java.io.File
 import java.nio.ByteBuffer
@@ -118,7 +119,10 @@ object SamsungImport {
         }
       }
       val assets = media.finish() + (original.sha256 to snapshot)
-      val document = NotebookDocument(info = info.copy(conversion = report.notice()), pages = pages,
+      val notice = report.notice()
+      val document = NotebookDocument(info = info.copy(conversion = notice),
+        // What is said about a page is about that one, also when others have been put before it.
+        pages = if (notice.pages.isEmpty()) pages else pages.mapIndexed { i, page -> page.withSourcePage(i) },
         // A handout of one page is a page: as a roll it would grow under the pen, and take the PDF with it.
         paginated = pages.size > 1 || pages.any { it.pdf != null },
         recordings = recordings, originals = listOf(original))

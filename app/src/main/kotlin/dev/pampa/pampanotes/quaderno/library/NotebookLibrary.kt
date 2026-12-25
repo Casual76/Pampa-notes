@@ -148,6 +148,8 @@ internal class LibraryExtras(
   val onConsumeInitialSearch: (() -> Unit)? = null,
   /** N6 · Scansione documenti dalla cartella aperta e condivisione rapida PDF della nota selezionata. */
   val onScan: ((String) -> Unit)? = null,
+  /** Lotto CL · A whole folder of the device, with the ones inside of it. */
+  val onImportFolder: ((String) -> Unit)? = null,
   val onShare: ((String) -> Unit)? = null,
   val onShareMany: ((List<String>) -> Unit)? = null,
   val onJoin: ((List<String>) -> Unit)? = null,
@@ -452,6 +454,7 @@ internal fun LibraryBrowser(
   val favoritesLabel = stringResource(R.string.qlibrary_favorites)
   val recordingsLabel = stringResource(R.string.qnav_recordings)
   val trashLabel = stringResource(R.string.qlibrary_trash)
+  val importFolderLabel = stringResource(R.string.qlottocl_import_folder)
   val folderLabel = stringResource(R.string.qlibrary_new_folder)
   val renameLabel = stringResource(R.string.qlibrary_rename)
   val moveLabel = stringResource(R.string.qlibrary_move)
@@ -588,8 +591,10 @@ internal fun LibraryBrowser(
     if (active.isNotEmpty()) transcribe?.invoke(active)
   }
 
+  val rootName = stringResource(R.string.qlibrary_root)
   val selectionToolbar = if (!selecting) null else librarySelectionToolbar(
     choice, ids, chosen, inTrash,
+    folderName = { id -> library.folders[id]?.name?.takeIf { it.isNotBlank() } ?: rootName },
     canMove = !storage.readFailed && library.folders.isNotEmpty(),
     onMove = { sheet = LibrarySheet.MoveNotes },
     onCover = { id -> if (currentSelection.singleOrNull()?.id == id) coverId = id },
@@ -872,6 +877,9 @@ internal fun LibraryBrowser(
                 button("scan", FluidIcons.DocumentScanner, scanLabel, onClick = { extras.onScan.invoke(current) })
               }
               if (writes) button("import", FluidIcons.Download, importLabel, onClick = { onImport(current) })
+              if (extras.onImportFolder != null && writes) {
+                button("import-folder", FluidIcons.Folder, importFolderLabel, onClick = { extras.onImportFolder.invoke(current) })
+              }
               if (transcribe != null && folderNotes.any {
                   it.folderId == current && !it.locked && it.id !in extras.unsupported && DocumentKind.isSupported(it.kind)
                 }) {

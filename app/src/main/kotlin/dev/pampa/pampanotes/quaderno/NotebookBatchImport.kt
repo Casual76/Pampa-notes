@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
+import dev.pampa.pampanotes.core.quaderno.library.FolderPlan
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookBatch
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
@@ -29,7 +30,16 @@ internal class BatchReview(
   val recordingCount: Int = if (hasAudio) 1 else 0,
   val unverifiedVoice: Set<String> = emptySet(),
   val lockedAudioDigests: Set<String> = emptySet(),
-)
+  /** The folders which will be made for these notes, and where each of them goes. */
+  val folders: FolderPlan? = null,
+  /** How the folder of each note is called, from the first one on. */
+  val names: Map<String, String> = emptyMap(),
+  /** Files of the chosen folder which are not notes. */
+  val others: Int = 0,
+) {
+  /** Something of the original is not in the copy: a photo, a drawing in a group. */
+  val toCheck: List<NoteInfo> get() = notes.filter { note -> note.conversion?.let { it.missingImages > 0 || it.skippedObjects > 0 } == true }
+}
 
 internal suspend fun prepareBatch(
   context: Context,
@@ -37,9 +47,13 @@ internal suspend fun prepareBatch(
   folder: String,
   uris: List<Uri>,
   most: Int = MAX_IMPORTED,
+  plan: FolderPlan? = null,
+  names: Map<String, String> = emptyMap(),
+  others: Int = 0,
   progress: suspend (Int) -> Unit,
 ): BatchReview {
-  require(uris.size in 2..MAX_IMPORTED)
+  require(plan == null || plan.destinations.size == uris.size)
+  require(uris.size in (if (plan == null) 2 else 1)..MAX_IMPORTED)
   val batch = store.beginBatch()
   try {
     val files = NotebookFiles(context, batch.store, NotebookMedia(context, batch.store))
@@ -58,7 +72,7 @@ internal suspend fun prepareBatch(
       progress(index + 1)
       var item: ImportPreview? = null
       try {
-        val ready = files.prepare(uri, folder, knownSamsung = { hash ->
+        val ready = files.prepare(uri, plan?.destinations?.get(index) ?: folder, knownSamsung = { hash ->
           hash in staged || hash in previous && store.samsungSources(setOf(hash)).isNotEmpty()
         })
         item = ready
@@ -96,7 +110,7 @@ internal suspend fun prepareBatch(
       }
     }
     return BatchReview(batch, revisions, notes, failures, warnings, recordingCount > 0, uris.size,
-      recordingCount, unverified, lockedAudioDigests)
+      recordingCount, unverified, lockedAudioDigests, plan, names, others)
   } catch (error: Throwable) {
     batch.close()
     throw error

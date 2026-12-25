@@ -26,6 +26,11 @@ import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
 import dev.pampa.pampanotes.core.quaderno.editing.LocalChanges
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.editing.PhotoCursor
+import dev.pampa.pampanotes.core.quaderno.library.FolderPlan
+import dev.pampa.pampanotes.core.quaderno.library.label
+import dev.pampa.pampanotes.core.quaderno.library.planFolders
+import dev.pampa.pampanotes.core.quaderno.library.withFolders
+import dev.pampa.pampanotes.core.quaderno.library.withoutFolders
 import dev.pampa.pampanotes.core.quaderno.library.AutoTitle
 import dev.pampa.pampanotes.core.quaderno.library.LibraryOrder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
@@ -3133,7 +3138,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           message = context.getString(R.string.qn_failed)
           return
         }
-        if (selected.size == 1) importOne(selected.single(), folder, ::makeRoom) else importMany(selected, folder, ::makeRoom)
+        if (selected.size == 1) importOne(selected.single(), folder, ::makeRoom) else importMany(selected, folder, enter = ::makeRoom)
         if (message == null) message = when {
           shared.hasText -> context.getString(R.string.qnav_share_text_left)
           refused > 0 -> context.resources.getQuantityString(R.plurals.qnav_share_skipped, refused, refused)
@@ -4347,14 +4352,50 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
+  /** Lotto CL · A folder of the device with all that is inside of it. The folders are made when the notes are confirmed, and only the ones they need. */
+  fun chooseFolder(tree: Uri?) {
+    if (tree == null) return
+    val folder = importFolder
+    whenReady {
+      if (session != null || batch != null || preview != null) return@whenReady
+      operation(R.string.qn_import_failed) {
+        var found: FoundFiles? = null
+        try {
+          noticed(1) {
+            found = withContext(Dispatchers.IO) {
+              val task = currentCoroutineContext()
+              context.contentResolver.filesIn(tree) { task.ensureActive() }
+            }
+          }
+        } catch (_: FolderTooLarge) {
+          message = context.getString(R.string.qlottocl_folder_large, MAX_IMPORTED)
+          return@operation
+        }
+        val files = requireNotNull(found)
+        if (files.files.isEmpty()) {
+          message = context.getString(R.string.qlottocl_folder_empty)
+          return@operation
+        }
+        val folders = context.notebookFolders()
+        folders.requireFolder(folder)
+        val plan = folders.planFolders(folder, files.files.map { it.path })
+        val names = plan.destinations.distinct().associateWith { plan.label(it, folders, NoteInfo.ROOT).joinToString(" › ") }
+        importMany(files.files.map { it.uri }, folder, plan, names, files.others)
+      }
+    }
+  }
+
   /** The picker and the other apps share this road. [enter] makes room for the result, or turns it down. */
-  private suspend fun importMany(selected: List<Uri>, folder: String, enter: suspend () -> Boolean = { true }) {
+  private suspend fun importMany(
+    selected: List<Uri>, folder: String, plan: FolderPlan? = null, names: Map<String, String> = emptyMap(), others: Int = 0,
+    enter: suspend () -> Boolean = { true },
+  ) {
     context.notebookFolders().requireFolder(folder)
     var result: BatchReview? = null
     preparing = currentCoroutineContext()[Job]
     try {
       detached {
-        val ready = prepareBatch(context, store, folder, selected) { index ->
+        val ready = prepareBatch(context, store, folder, selected, plan = plan, names = names, others = others) { index ->
           withContext(Dispatchers.Main.immediate) { importProgress = index to selected.size }
         }
         if (isActive) result = ready else ready.pending.close()
@@ -4397,18 +4438,33 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   fun confirmBatch(transcribe: Boolean, route: TranscriptionPreferences? = transcriptionRoute) = operation(R.string.qn_import_failed) {
     val review = batch ?: return@operation
-    val folders = context.notebookFolders()
-    review.notes.forEach { folders.requireFolder(it.folderId) }
+    val used = review.notes.mapTo(hashSetOf()) { it.folderId }
+    val plan = review.folders
+    if (plan == null) context.notebookFolders().let { folders -> used.forEach(folders::requireFolder) }
     check(review.revisions.isNotEmpty())
     if (transcribe && (route == null || route != transcriptionRoute)) throw ChangedTranscriptionRoute()
     check(!transcribe || review.hasAudio)
-    withContext(Dispatchers.IO) {
-      val task = currentCoroutineContext()
-      try {
-        review.pending.commit(review.revisions, transcribe, route) { task.ensureActive() }
-      } finally {
-        // La pubblicazione in blocco può precedere un errore e notifica solo gli ID.
-        runCatching { WaveformCache.forget(review.lockedAudioDigests) }
+    if (plan != null) {
+      context.libraryPreferences.updateData { it.withFolders(plan, used) }
+      context.notebookFolders().let { folders -> used.forEach(folders::requireFolder) }
+    }
+    var entered = false
+    try {
+      withContext(Dispatchers.IO) {
+        val task = currentCoroutineContext()
+        try {
+          review.pending.commit(review.revisions, transcribe, route) { task.ensureActive() }
+          entered = true
+        } finally {
+          // La pubblicazione in blocco può precedere un errore e notifica solo gli ID.
+          runCatching { WaveformCache.forget(review.lockedAudioDigests) }
+        }
+      }
+    } finally {
+      // The ones which were made for notes which are not there: an uncertain end can have left some of them in.
+      if (!entered && plan != null) withContext(NonCancellable + Dispatchers.IO) {
+        val there = runCatching { store.list().mapTo(hashSetOf()) { it.folderId } }.getOrNull()
+        if (there != null) runCatching { context.libraryPreferences.updateData { it.withoutFolders(plan, there) } }
       }
     }
     batch = null
@@ -5499,14 +5555,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
-  /** More notes become a new one, from the oldest to the newest. They stay, and so do their voices. */
+  /** More notes become a new one, in the order of [ids]. It is where the first one is. They stay, and so do their voices. */
   fun joinNotes(ids: List<String>) = operation(R.string.qlottobz_failed) {
     check(session == null)
     if (incompatibleSelection(ids)) return@operation
     require(ids.size in 2..MAX_JOINED_NOTES)
     recoverBeforeChanges(ids)
     val seen = catalog
-    val notes = seen.notes.filter { it.id in ids && it.trashedAt == null }.sortedWith(compareBy({ it.createdAt }, { it.id }))
+    val notes = seen.notes.filter { it.id in ids && it.trashedAt == null }.sortedBy { ids.indexOf(it.id) }
     check(notes.size == ids.size)
     if (notes.any { it.locked }) throw LockedNoteActionBlocked()
     notes.firstOrNull { it.id in seen.recordingDrafts }?.let {

@@ -36,7 +36,8 @@ internal fun SamsungConversionReportSheet(
   hasSource: Boolean,
   readingOnly: Boolean,
   locked: Boolean,
-  pageCount: Int,
+  /** Where a page of the file is now, from zero. */
+  placeOf: (Int) -> Int?,
   onGoToPage: (Int) -> Unit,
   onRetryConversion: (() -> Unit)? = null,
   onAttachImage: (() -> Unit)? = null,
@@ -61,12 +62,19 @@ internal fun SamsungConversionReportSheet(
         )
       },
     ) {
-      val actionablePages = notice.pages.filter { it.pageIndex in 0 until pageCount }
+      val actionablePages = notice.pages
       if (actionablePages.isNotEmpty()) {
         FluidListGroup {
           actionablePages.forEachIndexed { idx, issue ->
             if (idx > 0) FluidListDivider()
-            val goPageLabel = stringResource(R.string.qlottoc_samsung_go_page, issue.pageIndex + 1)
+            // The number is the one of the file. Here the page can be somewhere else, or have been taken away.
+            val place = placeOf(issue.pageIndex)
+            val goPageLabel = stringResource(R.string.qlottoc_samsung_go_page, (place ?: issue.pageIndex) + 1)
+            val now = when (place) {
+              null -> stringResource(R.string.qlottocl_page_gone)
+              issue.pageIndex -> null
+              else -> stringResource(R.string.qlottocl_page_now, place + 1)
+            }
             val detailText = if (issue.missingImages == 0 && issue.skippedObjects == 0) {
               stringResource(R.string.qn_times_unconfirmed)
             } else {
@@ -77,12 +85,12 @@ internal fun SamsungConversionReportSheet(
             }
             FluidListRow(
               title = stringResource(R.string.qlottoc_samsung_page_row, issue.pageIndex + 1),
-              subtitle = detailText,
+              subtitle = listOfNotNull(detailText, now).joinToString("\n"),
               leading = { Icon(FluidIcons.Description, contentDescription = null) },
-              onClick = {
+              onClick = if (place == null) null else ({
                 onDismiss()
                 onGoToPage(issue.pageIndex)
-              },
+              }),
               modifier = Modifier
                 .testTag("qsamsung:page:${issue.pageIndex}")
                 .semantics { onClick(label = goPageLabel, action = null) },
