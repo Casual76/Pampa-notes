@@ -32,7 +32,8 @@ class LottoCVAssistantDeviceTest : LongNoteDeviceBench() {
       close()
     }
     val store = NotebookStore(library)
-    val media = NotebookMedia(real, store)
+    // Who opens a PDF asks for the application itself.
+    val media = NotebookMedia(context.baseContext, store)
     val handout = media.pdfNote(slides, "", NoteInfo.ROOT)
     val at = 1_760_000_000_000
     val stroke = PenStroke(points = InkPoints.Builder().apply { add(100f, 100f, 0); add(300f, 300f, 20) }.build())
@@ -62,7 +63,7 @@ class LottoCVAssistantDeviceTest : LongNoteDeviceBench() {
     val reader = NotebookPdfReader(back.info.id, media)
     val last = try { reader.words(back, back.pages.last().id)?.text.orEmpty() } finally { reader.dispose() }
     assertTrue(last, "Rifrazione" in last && "3" in last)
-    assertTrue("nothing is left behind", NotebookShare.shareDir(real).listFiles().orEmpty().isEmpty())
+    assertTrue("nothing is left behind", real.cacheDir.listFiles().orEmpty().none { it.name.startsWith("quaderno-assistant-") })
     report("phase=verified zip=${out.length()} pdf=${pages.length()}")
   }
 }
