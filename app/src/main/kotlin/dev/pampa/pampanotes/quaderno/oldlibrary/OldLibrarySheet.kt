@@ -37,7 +37,7 @@ internal fun OldLibrarySheet(review: OldLibraryReview, onBring: (audio: Boolean,
   FluidGlassSheet(visible = true, onDismissRequest = onDismiss, paneTitle = title) {
     FluidSheetScaffold(
       title = title,
-      message = stringResource(R.string.qlottocu_made, remember(review, locale) { DateFormat.getDateInstance(DateFormat.LONG, locale).format(Date(review.madeAt)) }),
+      message = if (review.madeAt <= 0) null else stringResource(R.string.qlottocu_made, remember(review, locale) { DateFormat.getDateInstance(DateFormat.LONG, locale).format(Date(review.madeAt)) }),
       actions = {
         if (counts.coming > 0) {
           FluidButton(pluralStringResource(R.plurals.qlottocu_bring, counts.coming, counts.coming), { onBring(audio, gone) }, Modifier.testTag("qold:bring"),

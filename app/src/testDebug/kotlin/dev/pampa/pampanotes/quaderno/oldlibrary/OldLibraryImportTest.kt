@@ -137,9 +137,10 @@ class OldLibraryImportTest {
 
   // ── Here ─────────────────────────────────────────────────────────────────────────────────────────────────
 
+  private var printed = "Testo\ndel PDF"
   private fun <T> opened(file: File, block: suspend (OldLibraryImport) -> T): T = runBlocking {
     assertTrue(OldLibraryImport.recognizes(app, Uri.fromFile(file)))
-    OldLibraryImport.open(app, store, media, Uri.fromFile(file), { "Testo\ndel PDF" }) { fail("it can be read where it is") }.use { block(it) }
+    OldLibraryImport.open(app, store, media, Uri.fromFile(file), { printed }) { fail("it can be read where it is") }.use { block(it) }
   }
   private fun bring(file: File, audio: Boolean = true, gone: Boolean = false) = opened(file) { it.bring(audio, gone) { _, _ -> } }
   private fun coming(file: File, audio: Boolean = true) = opened(file) { it.review() }.counts(audio).run { listOf(fresh, changed + voices, beside) }
@@ -333,16 +334,56 @@ class OldLibraryImportTest {
     assertEquals(setOf("Definitivo", "Dall'altro telefono"), all().mapTo(hashSetOf()) { words(it).single() })
   }
 
+  /** A recording which was added later, and whose file came with a third backup. */
+  @Test fun aNewRecordingOfAWholeNoteIsWaitedForToo() {
+    val old = lesson()
+    old.audio["p2.m4a"] = "seconda voce".toByteArray()
+    bring(old.backup("1.zip"))
+    assertTrue(titled("Lezione 7").missingMedia.isEmpty())
+    old.sound("p3", "s", 2, "terza voce".toByteArray(), here = false)
+    old.notes["n"] = old.notes.getValue("n").copy(updatedAt = 3_000)
+    assertEquals(1, bring(old.backup("2.zip")).changed)
+    assertEquals(1, titled("Lezione 7").missingMedia.size)
+    old.audio["p3.m4a"] = "terza voce".toByteArray()
+    val whole = old.backup("3.zip")
+    assertEquals(1, opened(whole) { it.review() }.counts(true).voices)
+    bring(whole)
+    assertTrue(titled("Lezione 7").missingMedia.isEmpty())
+    // Thrown away for good, with one beside it which waits: both can be asked for.
+    val mine = store.save(titled("Lezione 7").let { it.copy(pages = listOf(NotePage(text = PageText("Mio")))) }, emptyMap())
+    old.audio.clear()
+    old.notes["n"] = old.notes.getValue("n").copy(body = "Suo", updatedAt = 4_000)
+    assertEquals(1, bring(old.backup("4.zip")).beside)
+    store.save(mine.copy(info = mine.info.copy(trashedAt = 5)), emptyMap()).let { store.purge(it.info.id, it.revision) }
+    old.audio["p1.m4a"] = "prima voce".toByteArray()
+    val review = opened(old.backup("5.zip")) { it.review() }
+    assertEquals(listOf(1, 1, 1), listOf(review.gone, review.counts(true).voices, review.counts(true, gone = true).fresh))
+  }
+
+  /** One line more or less, among many which are the same, is of somebody too. */
+  @Test fun aLineWhichIsRepeatedIsCounted() {
+    printed = "ab\nab\nFine"
+    val old = Old().apply {
+      note("a", "Tolta", "## r.pdf\n\nab\nFine")
+      file("sa", "a", SourceKind.PDF, "r.pdf", "application/pdf", "%PDF-aperto".toByteArray(), printed.length)
+      note("b", "Intera", "## r.pdf\n\nab\nFine\nab")
+      file("sb", "b", SourceKind.PDF, "r.pdf", "application/pdf", "%PDF-aperto".toByteArray(), printed.length)
+    }
+    bring(old.backup())
+    assertTrue("ab\nFine" in words(titled("Tolta")).first())
+    assertEquals(listOf("", ""), words(titled("Intera")))
+  }
+
   /** The app ended after having written the note, and before having written where it came from. */
   @Test fun whatWasInterruptedIsNotDoneTwice() {
     val old = lesson()
     val book = File(app.filesDir, "quaderno-old-library.json")
     bring(old.backup("1.zip"))
-    fun interrupted(note: String, revision: Long, content: String, before: org.json.JSONObject?) {
+    fun interrupted(note: String, revision: Long, content: String, before: org.json.JSONObject?, fresh: Boolean = false) {
       val whole = org.json.JSONObject(book.readText())
       val now = whole.getJSONObject("notes").getJSONObject("n")
       val notes = org.json.JSONObject().apply { if (before != null) put("n", before) }
-      book.writeText(whole.put("notes", notes).put("going", org.json.JSONObject().put("id", "n").put("note", note).put("revision", revision).put("content", content).put("arrival", now)).put("domani", 1).toString())
+      book.writeText(whole.put("notes", notes).put("going", org.json.JSONObject().put("id", "n").put("note", note).put("revision", revision).put("content", content).put("arrival", now).put("fresh", fresh)).put("domani", 1).toString())
     }
     val note = titled("Lezione 7")
     interrupted(note.info.id, 1, org.json.JSONObject(book.readText()).getJSONObject("notes").getJSONObject("n").getString("content"), null)
@@ -356,12 +397,18 @@ class OldLibraryImportTest {
     old.notes["n"] = old.notes.getValue("n").copy(body = "Terzo", updatedAt = 4_000)
     assertEquals(1, bring(old.backup("4.zip")).beside)
     val copy = all().single { it.info.id != mine.info.id }
-    interrupted(copy.info.id, 1, "?", before)
+    // It was also written on, before anybody opened the backup again.
+    val written = store.save(copy.copy(pages = listOf(NotePage(text = PageText("Sua")))), emptyMap())
+    interrupted(copy.info.id, 1, "?", before, fresh = true)
     val again = bring(old.backup("5.zip"))
     assertEquals(listOf(0, 0), listOf(again.beside, again.failures.size))
     assertEquals(2, all().size)
+    // And it is one of the notes which wait for the voices.
+    old.audio["p2.m4a"] = "seconda voce".toByteArray()
+    assertEquals(1, bring(old.backup("voices.zip")).changed)
+    assertTrue(all().all { it.missingMedia.isEmpty() })
+    assertEquals(written.pages, store.load(written.info.id).pages)
     // It never came in: it does now.
-    store.save(copy.copy(info = copy.info.copy(trashedAt = 5)), emptyMap()).let { store.purge(it.info.id, it.revision) }
     book.writeText("""{"notes":{},"going":{"id":"z","note":"mai","revision":1,"content":"x","arrival":{"note":"mai"}}}""")
     old.note("z", "Nuova", "Ciao")
     assertEquals(1, bring(old.backup("6.zip")).fresh)

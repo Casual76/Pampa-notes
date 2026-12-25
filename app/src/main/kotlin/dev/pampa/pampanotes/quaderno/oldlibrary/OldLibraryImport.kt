@@ -46,8 +46,8 @@ import kotlinx.serialization.json.Json
 /** What there is in the backup, and what of it would come in now. */
 internal class OldLibraryReview(
   val madeAt: Long, val folders: Int, val recordings: Int, val recordedMs: Long, val audioBytes: Long,
-  /** Each note, with its voices and without them. */
-  private val whole: List<Item>, private val wordsOnly: List<Item>, private val free: Long,
+  /** Each note, with the voices or without them, and with the ones which were thrown away here for good or without them. */
+  private val items: (audio: Boolean, gone: Boolean) -> List<Item>, private val free: Long,
 ) {
   enum class Kind { NEW, CHANGED, BESIDE, VOICES, HERE, GONE }
   class Item(val kind: Kind, val bytes: Long, val missingAudio: Int, val missingFiles: Int)
@@ -56,10 +56,10 @@ internal class OldLibraryReview(
   }
 
   /** The ones which were thrown away here for good. They come back only when it is asked. */
-  val gone = whole.count { it.kind == Kind.GONE }
+  val gone = items(true, true).count { it.kind == Kind.GONE }
 
   fun counts(audio: Boolean, gone: Boolean = false): Counts {
-    val items = if (audio) whole else wordsOnly
+    val items = items(audio, gone)
     val coming = items.filter { it.kind != Kind.HERE && (gone || it.kind != Kind.GONE) }
     fun of(vararg kinds: Kind) = coming.count { it.kind in kinds }
     // Each file is taken out of the backup and then put in the note: for a moment it is there twice.
@@ -88,7 +88,7 @@ internal data class OldArrival(
 internal class OldArrivals(file: File, done: (Going) -> Boolean) {
   /** A note which is being written: if the app ends in the middle, the next time it is seen whether it had come in. */
   @Serializable
-  class Going(val id: String, val note: String, val revision: Long, val content: String, val arrival: OldArrival)
+  class Going(val id: String, val note: String, val revision: Long, val content: String, val arrival: OldArrival, /** It was not here before. */ val fresh: Boolean = false)
   @Serializable
   private class Book(val notes: Map<String, OldArrival> = emptyMap(), val going: Going? = null, /** They are not waiting for any voice. */ val whole: Set<String> = emptySet())
 
@@ -100,7 +100,12 @@ internal class OldArrivals(file: File, done: (Going) -> Boolean) {
     val book = runCatching { json.decodeFromString<Book>(this.file.readFully().decodeToString()) }.getOrDefault(Book())
     all = book.notes.toMutableMap()
     whole = book.whole.toHashSet()
-    book.going?.let { if (done(it)) all[it.id] = it.arrival }
+    book.going?.let {
+      if (done(it)) all[it.id] = it.arrival
+      // Whether it is waiting for a voice is looked for again.
+      whole -= it.note
+      write(null)
+    }
   }
 
   operator fun get(id: String) = all[id]
@@ -111,18 +116,23 @@ internal class OldArrivals(file: File, done: (Going) -> Boolean) {
     write(going)
     val saved = save()
     all[going.id] = going.arrival
-    if (saved.missingMedia.isEmpty()) whole += going.note
+    // It can have one more recording than before.
+    if (saved.missingMedia.isEmpty()) whole += going.note else whole -= going.note
     write(null)
     return saved
   }
 
-  fun hasAll(note: String) { if (whole.add(note)) write(null) }
+  /** Until [flush] it is only known here: there can be a thousand of them, one after the other. */
+  fun hasAll(note: String) { unwritten = whole.add(note) || unwritten }
+  fun flush() { if (unwritten) write(null) }
+  private var unwritten = false
 
   private fun write(going: Going?) {
     val out = file.startWrite()
     try {
       out.write(json.encodeToString(Book(all.toMap(), going, whole.toSet())).encodeToByteArray())
       file.finishWrite(out)
+      unwritten = false
     } catch (failure: Throwable) { file.failWrite(out); throw failure }
   }
 }
@@ -137,27 +147,32 @@ internal class OldLibraryImport private constructor(
   private val printed: suspend (File) -> String?,
 ) : Closeable {
   private val arrivals = OldArrivals(File(context.filesDir, "quaderno-old-library.json")) { going ->
-    runCatching { store.hasStoredFile(going.note) && store.load(going.note).let { it.revision >= going.revision && print(it) == going.content } }.getOrDefault(false)
+    // One which was not here before has come in, whatever has become of it since. One which took the place of another has if it says the same: if it was
+    // written on in the meantime nobody knows, and at worst that version comes once more, beside it.
+    if (going.fresh) store.hasStoredFile(going.note) || store.purged().any { it.id == going.note }
+    else runCatching { store.load(going.note).let { it.revision >= going.revision && print(it) == going.content } }.getOrDefault(false)
   }
 
   /** [notes]: the ones which it is about. */
   private class Step(val kind: Kind, val notes: List<String> = emptyList())
 
-  private class Local(val content: String, val here: Map<String, Asset>, val missing: Set<String>)
+  private class Local(val here: Map<String, Asset>, val missing: Set<String>)
 
   private class Library(private val store: NotebookStore) {
     private val catalog = store.catalog()
     private val purged = store.purged().mapTo(hashSetOf()) { it.id }
     private val read = HashMap<String, Local>()
+    private val contents = HashMap<String, String>()
     val notes = catalog.notes.associateBy { it.id }
     val revisions = catalog.revisions
     fun gone(id: String) = id in purged
     fun free(id: String) = notes[id]?.trashedAt == null && id in notes && id !in catalog.recordingDrafts && id !in catalog.unsupported
     /** Only of the few for which it matters: the whole note has to be read. */
-    fun local(id: String) = read.getOrPut(id) { local(store.load(id)) }
+    fun local(id: String) = read.getOrPut(id) { runCatching { local(store.load(id)) }.getOrElse { Local(emptyMap(), emptySet()) } }
+    fun content(id: String) = contents.getOrPut(id) { print(store.load(id)).ifEmpty { "?" } }
   }
 
-  private fun step(old: OldNote, here: Library, audio: Boolean): Step {
+  private fun step(old: OldNote, here: Library, audio: Boolean, gone: Boolean): Step {
     val before = arrivals[old.id]
     val id = before?.note ?: old.newId
     val kind = when {
@@ -165,7 +180,7 @@ internal class OldLibraryImport private constructor(
       !here.free(id) || before == null -> Kind.HERE
       else -> compared(old, before, here)
     }
-    if (kind == Kind.CHANGED || kind == Kind.BESIDE || !audio || old.sounds.isEmpty()) return Step(kind, listOf(id))
+    if (kind == Kind.CHANGED || kind == Kind.BESIDE || kind == Kind.GONE && gone || !audio || old.sounds.isEmpty()) return Step(kind, listOf(id))
     // Whatever has become of the first one, the voices are of whoever is still waiting for them.
     val voices = library.voices(old)
     val waiting = (listOf(id) + before?.copies.orEmpty()).filter { here.free(it) && !arrivals.isWhole(it) && here.local(it).missing.any(voices::contains) }
@@ -179,10 +194,10 @@ internal class OldLibraryImport private constructor(
     // It has already come beside it, also when it was thrown away since.
     if (copy in before.copies || copy in here.notes || here.gone(copy) || store.hasStoredFile(copy)) return Kind.HERE
     // What is here was written later. In an old backup there is nothing to look for; in a new one it is of another phone.
-    if (old.changedAt < before.changedAt) return if (more || library.manifest.createdAt > before.madeAt) Kind.BESIDE else Kind.HERE
+    if (old.changedAt < before.changedAt) return if (more || library.manifest.createdAt <= 0 || library.manifest.createdAt > before.madeAt) Kind.BESIDE else Kind.HERE
     // This backup knows of a file which came with it, and does not have it: it would take away more than it brings. A voice is found again by its digest.
     if (before.sources.any { it in old.missingFiles } || old.missingSounds.values.any { it.length != 64 }) return Kind.BESIDE
-    return if (before.revision == here.revisions[before.note] || before.content == here.local(before.note).content) Kind.CHANGED else Kind.BESIDE
+    return if (before.revision == here.revisions[before.note] || before.content == here.content(before.note)) Kind.CHANGED else Kind.BESIDE
   }
 
   /** The voices which will still be waited for: the ones which are here already stay. */
@@ -192,15 +207,17 @@ internal class OldLibraryImport private constructor(
     return old.missingSounds.values.count { it !in kept }
   }
 
-  fun review(): OldLibraryReview {
+  private fun weight(old: OldNote, step: Step, audio: Boolean) = if (step.kind == Kind.VOICES) old.audioBytes else old.bytes(audio)
+
+  fun review(check: () -> Unit = {}): OldLibraryReview {
     val here = Library(store)
-    fun items(audio: Boolean) = library.notes.map { old ->
-      val step = step(old, here, audio)
-      val voices = step.kind == Kind.VOICES
-      OldLibraryReview.Item(step.kind, if (voices) old.audioBytes else old.bytes(audio), missing(old, step, here, audio), if (voices) 0 else old.missingFiles.size)
-    }
+    val items = listOf(true, false).flatMap { audio -> listOf(true, false).map { gone -> (audio to gone) to library.notes.map { old ->
+      check()
+      val step = step(old, here, audio, gone)
+      OldLibraryReview.Item(step.kind, weight(old, step, audio), missing(old, step, here, audio), if (step.kind == Kind.VOICES) 0 else old.missingFiles.size)
+    } } }.toMap()
     return OldLibraryReview(library.manifest.createdAt, library.folders.size, library.notes.sumOf { it.recordings }, library.notes.sumOf { it.recordedMs },
-      library.notes.sumOf { it.audioBytes }, items(true), items(false), work.usableSpace)
+      library.notes.sumOf { it.audioBytes }, { audio, gone -> items.getValue(audio to gone) }, work.usableSpace)
   }
 
   /** One note at a time. When it stops in the middle, what has come in is here, and the rest comes the next time. [gone]: also the ones thrown away here. */
@@ -209,7 +226,7 @@ internal class OldLibraryImport private constructor(
     val check = { task.ensureActive() }
     val here = Library(store)
     val places = context.notebookFolders().planOldFolders(library.folders, context.getString(R.string.qlottocu_personal))
-    val todo = library.notes.map { it to step(it, here, audio) }.filter { (_, step) -> step.kind != Kind.HERE && (gone || step.kind != Kind.GONE) }
+    val todo = library.notes.map { check(); it to step(it, here, audio, gone) }.filter { (_, step) -> step.kind != Kind.HERE && (gone || step.kind != Kind.GONE) }
     val failures = ArrayList<ImportFailure>()
     var fresh = 0
     var changed = 0
@@ -223,7 +240,7 @@ internal class OldLibraryImport private constructor(
       val (old, step) = one
       val room = Files.createTempDirectory(work.toPath(), "note-").toFile()
       try {
-        if (work.usableSpace < old.bytes(audio) * 2 + LEAST_SPACE) throw NoImportSpace()
+        if (work.usableSpace < weight(old, step, audio) * 2 + LEAST_SPACE) throw NoImportSpace()
         val waiting = missing(old, step, here, audio)
         when (step.kind) {
           Kind.VOICES -> {}
@@ -231,11 +248,12 @@ internal class OldLibraryImport private constructor(
           Kind.BESIDE -> unreadable += beside(old, audio, places, room, check)
           else -> unreadable += enter(old, if (step.kind == Kind.GONE) newId() else old.newId, audio, places, room, check)
         }
+        // The voices are all that comes. For the others they are of who came from it before, and if it stops here the next time they still wait.
+        if (step.kind == Kind.VOICES) voices(old, step.notes, room, check)
         when (step.kind) { Kind.NEW, Kind.GONE -> fresh++; Kind.BESIDE -> beside++; else -> changed++ }
         if (step.kind != Kind.VOICES) missingFiles += old.missingFiles.size
         missingAudio += waiting
-        // The others which came from it can be waiting too. When it stops here, the next time they still are.
-        if (audio) voices(old, if (step.kind == Kind.VOICES) step.notes else arrivals[old.id]?.run { copies + note }.orEmpty().filter { here.free(it) }, room, check)
+        if (audio && step.kind != Kind.VOICES) voices(old, arrivals[old.id]?.run { copies + note }.orEmpty().filter { here.free(it) }, room, check)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: Exception) {
@@ -246,6 +264,7 @@ internal class OldLibraryImport private constructor(
         failures += ImportFailure(old.title.ifBlank { context.getString(R.string.note_untitled) }, R.string.qlottocu_note_failed)
       } finally {
         room.deleteRecursively()
+        if (step.kind != Kind.VOICES || index % 50 == 49 || index == todo.lastIndex) arrivals.flush()
       }
     }
     // The empty ones too: it is the same library.
@@ -256,7 +275,7 @@ internal class OldLibraryImport private constructor(
   private suspend fun enter(old: OldNote, id: String, audio: Boolean, places: OldFolders, room: File, check: () -> Unit): Int {
     val read = library.convert(old, id, place(places, old), audio, room, surfaces, check)
     val arrival = came(old, read.document, read.document.info, arrivals[old.id]?.copies.orEmpty())
-    arrivals.arrive(OldArrivals.Going(old.id, id, 1, arrival.content, arrival)) { store.saveNew(read.document, read.assets, check) }
+    arrivals.arrive(OldArrivals.Going(old.id, id, 1, arrival.content, arrival, fresh = true)) { store.saveNew(read.document, read.assets, check) }
     return read.unreadable
   }
 
@@ -265,7 +284,7 @@ internal class OldLibraryImport private constructor(
     val before = requireNotNull(arrivals[old.id])
     val mine = store.load(before.note)
     val local = local(mine)
-    require(before.revision == mine.revision || before.content == local.content)
+    require(before.revision == mine.revision || before.content == print(mine))
     val moved = mine.info.folderId != before.folder
     val read = library.convert(old, before.note, if (moved) mine.info.folderId else place(places, old), audio, room, surfaces, check, local.here)
     val there = read.document.info
@@ -285,7 +304,7 @@ internal class OldLibraryImport private constructor(
     val read = library.convert(old, copy, if (mine.folderId == before.folder) place(places, old) else mine.folderId, audio, room, surfaces, check)
     val next = read.document.copy(info = read.document.info.copy(locked = mine.locked))
     // The one which was here is as it was, and so is what is known of it.
-    arrivals.arrive(OldArrivals.Going(old.id, copy, 1, print(next), before.copy(copies = before.copies + copy))) { store.saveNew(next, read.assets, check) }
+    arrivals.arrive(OldArrivals.Going(old.id, copy, 1, print(next), before.copy(copies = before.copies + copy), fresh = true)) { store.saveNew(next, read.assets, check) }
     return read.unreadable
   }
 
@@ -297,8 +316,10 @@ internal class OldLibraryImport private constructor(
   private fun voices(old: OldNote, ids: Collection<String>, room: File, check: () -> Unit) {
     if (old.sounds.isEmpty()) return
     for (id in ids) {
-      if (arrivals.isWhole(id)) continue
+      // It can have been thrown away while the others came in.
+      if (arrivals.isWhole(id) || !store.hasStoredFile(id)) continue
       var note = store.load(id)
+      if (note.info.trashedAt != null || note.draft != null) continue
       if (note.missingMedia.isNotEmpty()) {
         val voices = library.audio(old, note.missingMedia, room, check)
         for (asset in note.assets()) voices[asset.sha256]?.let { note = store.attachReplicaMedia(id, asset, it) }
@@ -342,7 +363,7 @@ internal class OldLibraryImport private constructor(
 
     /** Too much for the comparison: then it counts as written on. */
     private fun print(note: NotebookDocument): String = try { note.contentPrint() } catch (_: IllegalArgumentException) { "" }
-    private fun local(note: NotebookDocument) = Local(print(note).ifEmpty { "?" }, note.assets().filter { it.sha256 !in note.missingMedia }.associateBy { it.sha256 }, note.missingMedia)
+    private fun local(note: NotebookDocument) = Local(note.assets().filter { it.sha256 !in note.missingMedia }.associateBy { it.sha256 }, note.missingMedia)
 
     /** What cannot be read is not one: whoever opens it next says why. */
     fun recognizes(context: Context, uri: Uri): Boolean = try {

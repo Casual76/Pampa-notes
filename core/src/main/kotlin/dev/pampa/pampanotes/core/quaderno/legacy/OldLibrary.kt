@@ -87,7 +87,7 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
     notes = rows.values.sortedWith(compareBy({ folderOrder[it.folderId] }, { it.createdAt }, { it.id })).map { note ->
       val voices = sessions[note.id].orEmpty()
       val sounds = voices.flatMap { parts[it.id].orEmpty() }
-      val files = sources[note.id].orEmpty().filter { it.storedFileName != null }
+      val files = sources[note.id].orEmpty().filter { it.storedFileName != null && voiceOf(it, sounds) == null }
       val seen = buildString {
         append(note.updatedAt).append('|').append(note.folderId).append('|').append(note.title)
         for (it in voices) append("|s").append(it.id).append(it.position).append(it.updatedAt).append(it.activeTranscriptId)
@@ -103,6 +103,8 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
     }
   }
 
+  /** The voice which this file is, when it is one of the recordings too. */
+  private fun voiceOf(source: SourceEntity, sounds: List<AudioPartEntity>) = if (source.kind != SourceKind.AUDIO) null else sounds.firstOrNull { it.sha256.equals(source.sha256, true) }
   private fun entry(part: AudioPartEntity) = zip.entries[BackupEntries.AUDIO_DIR + part.fileName]?.takeIf { it.size > 0 }
   private fun entry(source: SourceEntity) = source.storedFileName?.let { zip.entries[BackupEntries.SOURCES_DIR + it] }?.takeIf { it.size > 0 }
 
@@ -162,6 +164,8 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
     for (source in files) {
       // A page drawn out of a Samsung note is only a picture of the one which is already here.
       if (source.kind == SourceKind.IMAGE && source.derivedFromId in drawn) continue
+      // A recording comes as a voice, when voices come: as a file only if the voice itself is not in the backup.
+      if (voiceOf(source, graph.parts)?.let { !audio || entry(it) != null } == true) continue
       val entry = entry(source) ?: continue
       check()
       val bytes = take(entry, source.mime.takeIf { it.length in 1..160 } ?: "application/octet-stream")
@@ -195,7 +199,7 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
           val photo = surfaces.photo(file)
           if (photo == null) { unreadable++; originals[bytes.sha256] = bytes } else pages += photoPage(bytes.copy(mime = photo.first), photo.second, photo.third, whole = source.derivedFromId != null)
         }
-        SourceKind.AUDIO -> if (graph.parts.none { entry(it) != null && it.sha256.equals(bytes.sha256, true) }) originals[bytes.sha256] = bytes
+        SourceKind.AUDIO -> if (voiceOf(source, graph.parts) == null) originals[bytes.sha256] = bytes
         else -> originals[bytes.sha256] = bytes
       }
     }
@@ -434,10 +438,11 @@ private fun says(page: String, text: String, all: Boolean): Boolean {
   val whole = squash(page)
   val words = squash(text)
   if (if (all) words == whole else words in whole) return true
-  fun lines(of: String) = of.lineSequence().map(::squash).filter { it.isNotEmpty() }.toHashSet()
+  // As many times as they are there: one more, or one less, is of somebody.
+  fun lines(of: String) = of.lineSequence().map(::squash).filter { it.isNotEmpty() }.groupingBy { it }.eachCount()
   val here = lines(page)
   val there = lines(text)
-  return here.containsAll(there) && (!all || here.size == there.size)
+  return if (all) here == there else there.all { (line, times) -> times <= (here[line] ?: 0) }
 }
 
 /**
@@ -448,7 +453,7 @@ private fun says(page: String, text: String, all: Boolean): Boolean {
 internal fun String.placeOf(source: SourceEntity, named: Boolean = false, spaces: Int = 4): IntRange? {
   if (source.extractedChars <= 0) return null
   val headings = Regex("(?m)^## .*\n\n").findAll(this).map { it.range.first to it.range.last + 1 }
-  val found = (sequenceOf(0 to 0) + headings).mapNotNull { (from, start) ->
+  val found = ((if (named) emptySequence() else sequenceOf(0 to 0)) + headings).mapNotNull { (from, start) ->
     (0..spaces).firstNotNullOfOrNull { less ->
       val end = start + source.extractedChars - less
       (from until end).takeIf { end > start && (end == length || end < length && startsWith("\n\n", end)) }

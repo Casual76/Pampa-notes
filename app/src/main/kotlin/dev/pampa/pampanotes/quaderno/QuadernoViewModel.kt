@@ -4614,7 +4614,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         if (OldLibraryImport.recognizes(context, uri)) {
           val opened = OldLibraryImport.open(context, store, NotebookMedia(context, store), uri) { files.receive(uri, it, 256L shl 30) }
           try {
-            val review = opened.review()
+            val review = opened.review { ensureActive() }
             ensureActive()
             old = opened to review
           } finally {
