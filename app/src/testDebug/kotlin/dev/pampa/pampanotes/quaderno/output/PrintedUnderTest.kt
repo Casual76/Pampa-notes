@@ -237,6 +237,27 @@ class PrintedUnderTest {
     assertEquals(listOf("luce"), wide.copy(images = listOf(photo)).printedRuns(words("La luce")).map { it.text })
   }
 
+  /** The box of a word without tall letters is low: the word grows, it is not pulled, or whoever copies it finds no space after it. */
+  @Test fun aWordInALowBoxGrowsAroundItsMiddle() {
+    val bitmap = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    try {
+      for (times in listOf(.6f, 1f, 1.5f, 2f)) {
+        bitmap.eraseColor(Color.WHITE)
+        val natural = Paint(paint).apply { textSize = 40f; flags = flags or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG }.measureText("nnnn")
+        val box = androidx.compose.ui.geometry.Rect(50f, 180f, 50f + natural * times, 220f)
+        Canvas(bitmap).drawPrintedRuns(listOf(PrintedRun("nnnn", box, 0, fromRight = false, space = false)), paint)
+        assertEquals("$times", 1f, paint.textScaleX, .001f)
+        assertEquals(40f * times, paint.textSize, .1f)
+        val rows = (0 until 400).filter { y -> (0 until 400).any { x -> Color.red(bitmap.getPixel(x, y)) < 128 } }
+        val columns = (0 until 400).filter { x -> (0 until 400).any { y -> Color.red(bitmap.getPixel(x, y)) < 128 } }
+        assertTrue("$times: $columns", columns.first() >= 48 && columns.last() in (box.right - 8 * times).toInt()..(box.right + 2).toInt())
+        // Letters without a tail nor a head: a little under the middle, by as much as they have grown and not more.
+        assertEquals("$times: $rows", 200f + 40 * times * .08f, (rows.first() + rows.last()) / 2f, 40 * times * .08f)
+      }
+    } finally { bitmap.recycle() }
+  }
+
   @Test fun theyAreDrawnInTheirBox() {
     fun ink(page: NotePage, layout: FluidPageTextLayout): List<Pair<Int, Int>> {
       val bitmap = Bitmap.createBitmap(1_000, 1_000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
