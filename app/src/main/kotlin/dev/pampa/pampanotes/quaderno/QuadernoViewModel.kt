@@ -39,6 +39,7 @@ import dev.pampa.pampanotes.core.quaderno.library.TrashClock
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.editing.textMatchAt
 import dev.pampa.pampanotes.core.quaderno.text.TextCaret
+import dev.pampa.pampanotes.core.quaderno.text.pagesOfText
 import dev.pampa.pampanotes.core.quaderno.word.FigureOutsidePage
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -815,6 +816,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
       }
       val ink = restoreInk()
+      withContext(Dispatchers.IO) {
+        try { ArrivingFolders(context).sweep { store.list().mapTo(hashSetOf()) { it.folderId } } } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { /* The next time. */ }
+      }
       refresh()
       // M3 · Prima la registrazione interrotta e la nota da riprendere; il cestino viene dopo, e un suo guasto non le
       // ferma mai.
@@ -2712,7 +2716,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     // The word which the keyboard still holds is part of the page where they go.
     editorDrafts.finishInput(active)
     editorDrafts.cutWords = null
+    val before = active.state.value.document.pages
     if (!active.putBack(kept.page, kept.cut, kept.held)) return false
+    val now = active.state.value.document
+    // They were on more pages: they go on in the next ones again.
+    // From the first page of their text, which can be empty now.
+    if (now.paginated) now.pages.zip(before).indexOfFirst { (page, was) -> page.text !== was.text }.takeIf { it >= 0 }?.let { changed ->
+      active.flowText(setOf(now.pages[now.pagesOfText(changed).first].id, now.pages[changed].id), null) { page, _ -> page.textEnd(context) }
+    }
     // Nothing is said over the cover of a note.
     if (covering) wordsAreBack = true else message = context.getString(R.string.qlottocj_words_back)
     return true
@@ -4363,25 +4374,27 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         var found: FoundFiles? = null
         try {
           noticed(1) {
-            found = withContext(Dispatchers.IO) {
+            // The other app can never answer: «Annulla» does not wait for it.
+            detached {
               val task = currentCoroutineContext()
-              context.contentResolver.filesIn(tree) { task.ensureActive() }
+              found = context.contentResolver.filesIn(tree) { task.ensureActive() }
             }
           }
-        } catch (_: FolderTooLarge) {
-          message = context.getString(R.string.qlottocl_folder_large, MAX_IMPORTED)
+        } catch (large: FolderTooLarge) {
+          message = if (large.files) context.getString(R.string.qlottocl_folder_large, MAX_IMPORTED) else context.getString(R.string.qlottocl_folder_many)
           return@operation
         }
         val files = requireNotNull(found)
         if (files.files.isEmpty()) {
-          message = context.getString(R.string.qlottocl_folder_empty)
+          message = context.getString(if (files.closed.isEmpty()) R.string.qlottocl_folder_empty else R.string.qlottocl_folder_unread)
           return@operation
         }
         val folders = context.notebookFolders()
         folders.requireFolder(folder)
+        if (folders.inTrash(folder)) throw UnclassifiedFolder()
         val plan = folders.planFolders(folder, files.files.map { it.path })
         val names = plan.destinations.distinct().associateWith { plan.label(it, folders, NoteInfo.ROOT).joinToString(" › ") }
-        importMany(files.files.map { it.uri }, folder, plan, names, files.others)
+        importMany(files.files.map { it.uri }, folder, plan, names, files.others, files.closed)
       }
     }
   }
@@ -4389,14 +4402,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** The picker and the other apps share this road. [enter] makes room for the result, or turns it down. */
   private suspend fun importMany(
     selected: List<Uri>, folder: String, plan: FolderPlan? = null, names: Map<String, String> = emptyMap(), others: Int = 0,
-    enter: suspend () -> Boolean = { true },
+    closed: List<ImportFailure> = emptyList(), enter: suspend () -> Boolean = { true },
   ) {
     context.notebookFolders().requireFolder(folder)
     var result: BatchReview? = null
     preparing = currentCoroutineContext()[Job]
     try {
       detached {
-        val ready = prepareBatch(context, store, folder, selected, plan = plan, names = names, others = others) { index ->
+        val ready = prepareBatch(context, store, folder, selected, plan = plan, names = names, others = others, closed = closed) { index ->
           withContext(Dispatchers.Main.immediate) { importProgress = index to selected.size }
         }
         if (isActive) result = ready else ready.pending.close()
@@ -4445,12 +4458,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     check(review.revisions.isNotEmpty())
     if (transcribe && (route == null || route != transcriptionRoute)) throw ChangedTranscriptionRoute()
     check(!transcribe || review.hasAudio)
-    if (plan != null) {
-      context.libraryPreferences.updateData { it.withFolders(plan, used) }
-      context.notebookFolders().let { folders -> used.forEach(folders::requireFolder) }
-    }
+    val arriving = ArrivingFolders(context)
     var entered = false
     try {
+      if (plan != null) {
+        withContext(Dispatchers.IO) { arriving.begin(plan.created.keys) }
+        context.libraryPreferences.updateData { it.withFolders(plan, used) }
+      }
       withContext(Dispatchers.IO) {
         val task = currentCoroutineContext()
         try {
@@ -4463,9 +4477,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
     } finally {
       // The ones which were made for notes which are not there: an uncertain end can have left some of them in.
-      if (!entered && plan != null) withContext(NonCancellable + Dispatchers.IO) {
-        val there = runCatching { store.list().mapTo(hashSetOf()) { it.folderId } }.getOrNull()
-        if (there != null) runCatching { context.libraryPreferences.updateData { it.withoutFolders(plan, there) } }
+      if (plan != null) withContext(NonCancellable + Dispatchers.IO) {
+        val tidy = entered || runCatching {
+          val there = store.list().mapTo(hashSetOf()) { it.folderId }
+          context.libraryPreferences.updateData { it.withoutFolders(plan, there) }
+        }.isSuccess
+        // Otherwise the next start looks again.
+        if (tidy) arriving.done()
       }
     }
     batch = null

@@ -72,6 +72,7 @@ import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookCatalog
 import dev.pampa.pampanotes.quaderno.LibraryLayout
 import dev.pampa.pampanotes.quaderno.SearchJump
+import dev.pampa.pampanotes.quaderno.editor.folderPaths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import dev.pampa.pampanotes.ui.common.rememberSelection
@@ -592,9 +593,11 @@ internal fun LibraryBrowser(
   }
 
   val rootName = stringResource(R.string.qlibrary_root)
+  // «Trimestre 1» is in more than one subject.
+  val folderNames = remember(library) { library.folderPaths() }
   val selectionToolbar = if (!selecting) null else librarySelectionToolbar(
     choice, ids, chosen, inTrash,
-    folderName = { id -> library.folders[id]?.name?.takeIf { it.isNotBlank() } ?: rootName },
+    folderName = { id -> folderNames[id]?.takeIf { it.isNotBlank() } ?: rootName },
     canMove = !storage.readFailed && library.folders.isNotEmpty(),
     onMove = { sheet = LibrarySheet.MoveNotes },
     onCover = { id -> if (currentSelection.singleOrNull()?.id == id) coverId = id },
@@ -877,7 +880,7 @@ internal fun LibraryBrowser(
                 button("scan", FluidIcons.DocumentScanner, scanLabel, onClick = { extras.onScan.invoke(current) })
               }
               if (writes) button("import", FluidIcons.Download, importLabel, onClick = { onImport(current) })
-              if (extras.onImportFolder != null && writes) {
+              if (extras.onImportFolder != null && writes && !storage.readFailed) {
                 button("import-folder", FluidIcons.Folder, importFolderLabel, onClick = { extras.onImportFolder.invoke(current) })
               }
               if (transcribe != null && folderNotes.any {

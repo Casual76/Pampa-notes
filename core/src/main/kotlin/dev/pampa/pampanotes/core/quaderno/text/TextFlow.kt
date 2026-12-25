@@ -73,22 +73,19 @@ internal fun List<NotePage>.linkedAs(old: List<NotePage>, among: List<NotePage>)
 /** The text of the page before goes on here, on paper as wide as that: the lines of one page have room on the other. */
 internal fun NotePage.flowsFrom(previous: NotePage) = continuesText(previous) && width == previous.width
 
-/** Where the page which was the [number]th one in the file it comes from is now: the ones which were born for the text do not count. */
-fun NotebookDocument.placeOfOriginal(number: Int): Int {
-  var left = number
-  for ((i, page) in pages.withIndex()) if (page.textJoint?.own != true && left-- == 0) return i
-  return number.coerceAtMost(pages.lastIndex)
-}
-
 /** Which page of the file it comes from this one is. Only for the notes in which something was said about their pages. */
 private const val SOURCE_PAGE = "source.page"
 
 internal fun NotePage.withSourcePage(number: Int): NotePage =
   if (attributes.size >= NotebookDocument.MAX_PAGE_ATTRIBUTES) this else copy(attributes = attributes + (SOURCE_PAGE to number.toString()))
 
+/** A copy is not the page of the file any more: that one is where it was, or is not there. */
+internal fun NotePage.withoutSourcePage(): NotePage = if (SOURCE_PAGE in attributes) copy(attributes = attributes - SOURCE_PAGE) else this
+
 /** Where that page is now, wherever it has been moved and whatever is before it. Null when it is not there any more. */
 fun NotebookDocument.placeOfSourcePage(number: Int): Int? {
-  if (pages.none { SOURCE_PAGE in it.attributes }) return placeOfOriginal(number)
+  // In a note which came in before pages said it, they can only be counted: the ones which were born for the text are not of the file.
+  if (pages.none { SOURCE_PAGE in it.attributes }) return pages.indices.filter { pages[it].textJoint?.own != true }.getOrNull(number)
   return pages.indexOfFirst { it.attributes[SOURCE_PAGE] == number.toString() }.takeIf { it >= 0 }
 }
 
@@ -358,9 +355,10 @@ private const val MORE_LINKS = 20_000L
 
 /**
  * [page] was [before], and a list went on from it in the next one, where its items say their number by themselves. They
- * count from what is above now: without the first item of a list the second one is the first.
+ * count from what is above now: without the first item of a list the second one is the first. [here] and [before] can also be more pages
+ * as one text, from [first] down to [page].
  */
-internal fun List<NotePage>.withNumbersBelow(page: Int, before: PageText): List<NotePage> {
+internal fun List<NotePage>.withNumbersBelow(page: Int, before: PageText, here: PageText = this[page].text, first: Int = page): List<NotePage> {
   // Only the lines count, and how they are.
   fun PageText.lines() = PageText(value, paragraphs = paragraphs)
   fun PageText.items(): List<ParagraphSpan> {
@@ -371,11 +369,14 @@ internal fun List<NotePage>.withNumbersBelow(page: Int, before: PageText): List<
       span.copy(start = line)
     }
   }
-  val here = this[page].text
   if (getOrNull(page + 1)?.continuesText(this[page]) != true || here.items() == before.items() && here.value.count { it == '\n' } == before.value.count { it == '\n' }) return this
   var pages = this
-  var was = listOf(before.lines())
-  var now = listOf(here.lines())
+  // With nothing left here the list goes on from the page above.
+  var from = first
+  if (here.value.isEmpty()) while (from > 0 && this[from].continuesText(this[from - 1])) { from--; if (this[from].text.value.isNotEmpty()) break }
+  val above = (from until first).map { this[it].text.lines() }
+  var was = above + before.lines()
+  var now = above + here.lines()
   var at = page + 1
   while (pages.getOrNull(at)?.continuesText(pages[at - 1]) == true) {
     val old = pages[at].text.lines()

@@ -64,12 +64,16 @@ object HtmlText {
     private val stack = ArrayList<Element>()
     private var grids = 0
     private var grid: Grid? = null
+    /** The table of the caption which is being read. */
+    private var captioned: Grid? = null
     /** A space is waiting for the next word: at the end of a line there is none. */
     private var space = false
     private var spaceIn: Element? = null
     /** Word writes the sign of a list as words, between two marks. */
     private var sign: StringBuilder? = null
     private var wordItem: Item? = null
+    /** The table which is being read had no beginning: some rows were copied without it, and nothing will say where they end. */
+    private var headless = false
 
     fun read(): PageText? {
       while (at < end) {
@@ -78,11 +82,17 @@ object HtmlText {
         at = next
         if (at < end) markup()
       }
+      // What was left open ends here: a table copied by halves is still a table.
+      if (stack.isNotEmpty()) closeUntil(stack.first().name, emptySet())
+      while (stack.isNotEmpty()) closeUntil(stack.last().name, emptySet())
       endLine()
       while (out.isNotEmpty() && out.last() == '\n' && tables.none { it.offset == out.length - 1 }) out.setLength(out.length - 1)
       val value = out.toString()
-      if (value.isBlank() && tables.isEmpty()) return null
-      return PageText(value, merged(value.length), paragraphs = lines.filter { it.start < value.length }, tables = tables)
+      if (value.isBlank() && tables.isEmpty() || !value.isValidUtf16()) return null
+      val looks = merged(value.length)
+      // Half of a letter in bold, and half not.
+      if (looks.any { value[it.start].isLowSurrogate() || value.getOrNull(it.end)?.isLowSurrogate() == true }) return null
+      return PageText(value, looks, paragraphs = lines.filter { it.start < value.length }, tables = tables)
     }
 
     private fun merged(length: Int): List<TextSpan> {
@@ -106,8 +116,10 @@ object HtmlText {
       while (i < to) {
         val c = html[i]
         if (c == '&') {
-          val stop = html.indexOf(';', i + 1)
-          val read = if (stop in i + 2..minOf(i + 10, to - 1)) entity(html.substring(i + 1, stop)) else null
+          val last = minOf(i + 10, to - 1)
+          var stop = i + 1
+          while (stop <= last && html[stop] != ';') stop++
+          val read = if (stop in i + 2..last) entity(html.substring(i + 1, stop)) else null
           if (read != null) {
             for (letter in read) letter(letter, top, raw = false)
             i = stop + 1
@@ -120,8 +132,17 @@ object HtmlText {
     }
 
     private fun letter(c: Char, element: Element?, raw: Boolean) {
+      grid?.run {
+        // Words between two cells are not of the table, and are not lost either.
+        if (cell == null) {
+          if (c <= ' ' || c == '\u00A0') return
+          if (headless && stack.none { it.name == "tr" }) closeUntil("table", emptySet()) else {
+            cell = StringBuilder()
+            span = 1
+          }
+        }
+      }
       val cell = grid?.cell
-      if (grid != null && cell == null) return
       if (raw && (c == '\n' || c == '\t')) {
         if (c == '\n') lineBreak() else put(c, element, cell)
         return
@@ -142,7 +163,8 @@ object HtmlText {
 
     private fun put(c: Char, element: Element?, cell: StringBuilder?) {
       if (cell != null) {
-        if (cell.length < TextTable.MAX_CELL_CHARS) cell.append(c)
+        // Not half of a letter at the end.
+        if (cell.length < TextTable.MAX_CELL_CHARS - (if (c.isHighSurrogate()) 1 else 0) && !(c.isLowSurrogate() && cell.lastOrNull()?.isHighSurrogate() != true)) cell.append(c)
         return
       }
       if (out.isEmpty() || out.last() == '\n') beginLine()
@@ -215,13 +237,19 @@ object HtmlText {
       val name = html.substring(begins, i).lowercase()
       val attributes = i
       var quoted = '\u0000'
+      var before = ' '
       while (i < end && (quoted != '\u0000' || html[i] != '>')) {
-        if (quoted != '\u0000') { if (html[i] == quoted) quoted = '\u0000' } else if (html[i] == '"' || html[i] == '\'') quoted = html[i]
+        // An apostrophe in the middle of a value does not begin one.
+        if (quoted != '\u0000') { if (html[i] == quoted) quoted = '\u0000' } else if ((html[i] == '"' || html[i] == '\'') && before == '=') quoted = html[i]
+        if (!html[i].isWhitespace()) before = html[i]
         i++
       }
       at = minOf(end, i + 1)
+      // «<style/>» has nothing in it.
+      if (!closing && name in RAW && html[i - 1] == '/') return
       if (closing) close(name) else open(name, html.substring(attributes, minOf(i, end)))
       if (!closing && name in RAW) {
+        // Never closed, or not in what was copied: what follows is still not to be read.
         val stop = html.indexOf("</$name", at, ignoreCase = true)
         at = if (stop < 0 || stop > end) end else stop
       }
@@ -239,9 +267,21 @@ object HtmlText {
       if (name == "p") closeUntil("p", within = BLOCKS - "p")
       if (name == "tr") closeUntil("tr", within = setOf("table"))
       if (name == "td" || name == "th") closeUntil(setOf("td", "th"), within = setOf("tr", "table"))
+      // Some rows of a table, copied without it.
+      if ((name == "tr" || name == "td" || name == "th") && grids == 0 && stack.none { it.hidden }) {
+        open("table", "")
+        headless = true
+      }
+      // What comes after the rows is not of them.
+      if (headless && grids == 1 && name in BLOCKS && name !in IN_TABLE && name != "caption" && stack.none { it.name == "td" || it.name == "th" }) closeUntil("table", emptySet())
+      if ((name == "td" || name == "th") && grids > 1) space = true
+      if (name in IN_TABLE) closeUntil("caption", within = setOf("table"))
       val css = attribute(attributes, "style").orEmpty().lowercase()
       val parent = stack.lastOrNull()
-      if (name in BLOCKS) endLine()
+      if (name in BLOCKS) {
+        endLine()
+        if (name != "p" && name != "div") wordItem = null
+      }
       if (stack.size >= MAX_DEPTH) return
       val hidden = parent?.hidden == true || name in SKIPPED || property(css, "display") == "none"
       val element = Element(name, styled(name, css, attributes, parent?.style ?: TextStyle()), hidden, parent?.pre == true || name == "pre")
@@ -260,6 +300,8 @@ object HtmlText {
           (stack.count { it.list != null } - 1).coerceIn(0, ParagraphStyle.MAX_INDENT))
         "p", "div" -> wordList(css, attribute(attributes, "class").orEmpty())
         "table" -> if (++grids == 1) { endLine(); grid = Grid() }
+        // Above its table, which goes under that line.
+        "caption" -> if (grids == 1 && captioned == null) { captioned = grid; grid = null }
         "tr" -> grid?.takeIf { grids == 1 }?.run { close(); rows += ArrayList<String>() }
         "td", "th" -> grid?.takeIf { grids == 1 }?.run {
           close()
@@ -273,7 +315,7 @@ object HtmlText {
 
     private fun close(name: String) {
       if (stack.none { it.name == name }) return
-      if (name == "p") wordItem = null
+      if (name == "p" || name == "div") wordItem = null
       closeUntil(name, within = if (name == "table" || grids == 0) emptySet() else setOf("table"))
     }
 
@@ -285,6 +327,7 @@ object HtmlText {
       while (stack.size > found) {
         val element = stack.removeAt(stack.lastIndex)
         if (element.name in BLOCKS && !element.hidden) endLine()
+        if (element.name == "caption") captioned?.let { grid = it; captioned = null }
         while (alignments.isNotEmpty() && alignments.last().first > stack.size) alignments.removeAt(alignments.lastIndex)
         if (element.hidden) continue
         if (element.name == "td" || element.name == "th") { if (grids == 1) grid?.close() }
@@ -293,6 +336,7 @@ object HtmlText {
     }
 
     private fun endTable() {
+      headless = false
       val read = grid ?: return
       grid = null
       read.close()
@@ -300,18 +344,18 @@ object HtmlText {
       val rows = read.rows.filter { row -> row.isNotEmpty() }
       val columns = rows.maxOfOrNull { it.size } ?: return
       if (rows.all { row -> row.all { it.isEmpty() } }) return
-      val even = rows.map { row -> row + List(columns - row.size) { "" } }
-      val fits = even.size <= TextTable.MAX_ROWS && columns <= TextTable.MAX_COLS && tables.size < TextTable.MAX_TABLES_PER_PAGE &&
-        even.sumOf { row -> row.sumOf { it.length.toLong() } } <= TextTable.MAX_TABLE_CHARS
+      val fits = rows.size <= TextTable.MAX_ROWS && columns <= TextTable.MAX_COLS && tables.size < TextTable.MAX_TABLES_PER_PAGE &&
+        rows.sumOf { row -> row.sumOf { it.length.toLong() } } <= TextTable.MAX_TABLE_CHARS
       // A page can be laid out with a table around all of it: with one cell only the words count.
-      if (!fits || even.size == 1 && columns == 1) {
-        for (row in even) {
+      if (!fits || rows.size == 1 && columns == 1) {
+        for (row in rows) {
           endLine()
           for (c in row.joinToString("\t")) if (c == '\n') lineBreak() else put(c, null, null)
         }
         endLine()
         return
       }
+      val even = rows.map { row -> row + List(columns - row.size) { "" } }
       endLine()
       // It is under the line which ends here. Right after another one, or at the beginning, that line has nothing in it.
       if (out.isEmpty() || tables.lastOrNull()?.offset == out.length - 1) out.append('\n')
@@ -337,7 +381,7 @@ object HtmlText {
     private fun endSign() {
       val read = sign ?: return
       sign = null
-      wordItem?.takeIf { !it.written }?.list = if (read.replace(Regex("&\\w+;"), "").any { it.isDigit() }) ParagraphList.NUMBERED else ParagraphList.BULLET
+      wordItem?.takeIf { !it.written }?.list = if (read.replace(Regex("&#?\\w+;"), "").any { it.isDigit() }) ParagraphList.NUMBERED else ParagraphList.BULLET
     }
 
     // ── Look ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -424,6 +468,7 @@ object HtmlText {
   private const val MAX_DEPTH = 200
   private val RAW = setOf("script", "style", "title", "textarea", "noscript")
   private val SKIPPED = RAW + setOf("head", "template", "svg", "math", "object", "iframe", "button", "select")
+  private val IN_TABLE = setOf("tr", "td", "th", "thead", "tbody", "tfoot")
   private val VOID = setOf("img", "meta", "link", "col", "area", "base", "source", "track", "wbr", "embed", "param")
   private val BLOCKS = setOf("p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "menu", "li", "blockquote", "pre", "table", "tr", "caption",
     "section", "article", "header", "footer", "main", "aside", "nav", "figure", "figcaption", "address", "dl", "dt", "dd", "body", "form", "details", "summary")

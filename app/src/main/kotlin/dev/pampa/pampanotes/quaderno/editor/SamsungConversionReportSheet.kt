@@ -93,7 +93,7 @@ internal fun SamsungConversionReportSheet(
               }),
               modifier = Modifier
                 .testTag("qsamsung:page:${issue.pageIndex}")
-                .semantics { onClick(label = goPageLabel, action = null) },
+                .then(if (place == null) Modifier else Modifier.semantics { onClick(label = goPageLabel, action = null) }),
             )
           }
         }

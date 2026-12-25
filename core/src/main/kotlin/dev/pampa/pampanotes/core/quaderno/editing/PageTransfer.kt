@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.editing
 
 import dev.pampa.pampanotes.core.quaderno.text.linkedAs
 import dev.pampa.pampanotes.core.quaderno.text.withTextJoint
+import dev.pampa.pampanotes.core.quaderno.text.withoutSourcePage
 import dev.pampa.pampanotes.core.importing.PampaNoteContainer
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.ink.transferRadius
@@ -47,7 +48,7 @@ internal fun NotePage.duplicated(voices: Map<String, String> = emptyMap()): Note
       tables = text.tables.map { it.copy(id = newId()) }),
     strokes = strokes.map { it.copy(id = newId(), audio = it.audio?.there()) },
     images = images.map { it.copy(id = photos.getValue(it.id)) },
-  ).let { it.withTextJoint(null) ?: it }
+  ).withoutSourcePage().let { it.withTextJoint(null) ?: it }
 }
 
 internal fun EditingState.prepareSelection(

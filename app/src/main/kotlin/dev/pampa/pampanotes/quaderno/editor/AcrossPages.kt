@@ -18,6 +18,7 @@ import dev.pampa.pampanotes.core.quaderno.text.*
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
 import dev.pampa.pampanotes.quaderno.text.TextBeyond
 import dev.pampa.pampanotes.quaderno.text.TextEdge
+import dev.pampa.pampanotes.quaderno.text.clipPhotoSpaces
 
 /**
  * D79 · The selection of a text which goes through more pages. On the page which is being written it is the one of Android, with its
@@ -27,13 +28,16 @@ internal class AcrossPages(private val sheet: NotebookSheet) : TextBeyond {
   private var stretch: TextStretch? = null
   /** The end which moves is the last one. Null when all the text was chosen, and no end is on this page more than on the others. */
   private var forward: Boolean? = null
-  private var words = ""
-  /** A place which was marked by touch, to choose from there to another one: its text, where it is, and how long the text was. */
-  private var mark: Pair<TextStretch, String>? = null
+  /** What of it is on each page, and what is written on all the pages of its text: a bind asks for them many times in a second. */
+  private var parts: List<StretchPart> = emptyList()
+  private var texts: List<String> = emptyList()
+  /** A place which was marked by touch, to choose from there to another one, and what was written on the pages of its text. */
+  private var mark: Pair<TextStretch, List<String>>? = null
   /** The page and its selection change because of what is done here. */
   var moving = false
     private set
   private var menu: ActionMode? = null
+  private var menuAgain = false
   private val path = Path()
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -41,11 +45,15 @@ internal class AcrossPages(private val sheet: NotebookSheet) : TextBeyond {
   /** On how many pages it is, to say it to who cannot see it. */
   var onChosen: (pages: Int) -> Unit = {}
 
-  private val note get() = NotebookDocument(pages = sheet.pages, paginated = true)
-  private fun NotebookDocument.valueOf(text: String): String? {
-    val first = pages.indexOfFirst { it.id == text }.takeIf { it >= 0 } ?: return null
-    return pagesOfText(first).joinToString("") { pages[it].text.value }
+  private var seen: NotebookDocument? = null
+  private val note get() = seen?.takeIf { it.pages === sheet.pages } ?: NotebookDocument(pages = sheet.pages, paginated = true).also { seen = it }
+  private fun NotebookDocument.textsOf(text: String): List<String> {
+    val first = pages.indexOfFirst { it.id == text }.takeIf { it >= 0 } ?: return emptyList()
+    return pagesOfText(first).map { pages[it].text.value }
   }
+  /** The same words, wherever the pages are cut. */
+  private fun List<String>.sameAs(other: List<String>) = size == other.size && indices.all { this[it] === other[it] } ||
+    sumOf { it.length } == other.sumOf { it.length } && joinToString("") == other.joinToString("")
 
   /** One text is on more pages than this one. */
   private fun longer(note: NotebookDocument = this.note) = sheet.paginated && !sheet.readingOnly && note.pagesOfText(sheet.activeIndex).let { it.first != it.last }
@@ -60,16 +68,17 @@ internal class AcrossPages(private val sheet: NotebookSheet) : TextBeyond {
   private fun set(next: TextStretch, forward: Boolean?, note: NotebookDocument = this.note) {
     stretch = next
     this.forward = forward
-    words = note.valueOf(next.text).orEmpty()
-    show(note)
+    texts = note.textsOf(next.text)
+    parts = note.partsOf(next)
+    show()
     sheet.invalidate()
-    onChosen(note.partsOf(next).size)
+    onChosen(parts.size)
   }
 
   /** On the page which is active, what is chosen of it: from the end which stays to the one which moves. */
-  private fun show(note: NotebookDocument) {
-    val chosen = stretch ?: return
-    val part = note.partsOf(chosen).firstOrNull { it.index == sheet.activeIndex }
+  private fun show() {
+    if (stretch == null) return
+    val part = partOn(sheet.activeIndex)
     val length = sheet.editor.length()
     val (from, to) = when {
       part != null -> if (forward == false) part.end to part.start else part.start to part.end
@@ -81,20 +90,47 @@ internal class AcrossPages(private val sheet: NotebookSheet) : TextBeyond {
   }
 
   override fun clear() {
+    menuAgain = false
     menu?.finish()
     menu = null
     if (stretch == null) return
     stretch = null
     forward = null
-    words = ""
+    parts = emptyList()
+    texts = emptyList()
     sheet.invalidate()
+  }
+
+  /** Nobody writes here any more: the place which was marked goes too. */
+  fun leave() {
+    clear()
+    mark = null
+    seen = null
+  }
+
+  /** Something is above the sheet: the menu does not stay above that, and comes back with the sheet. */
+  fun covered(covered: Boolean) {
+    if (covered) {
+      if (menu == null) return
+      menu?.finish()
+      menu = null
+      menuAgain = true
+    } else if (menuAgain) {
+      menuAgain = false
+      if (visible) showMenu()
+    }
   }
 
   /** The page changed, or its words did: when they are the same ones they are shown where they are now. */
   fun sync() {
+    if (sheet.readingOnly || !sheet.paginated) return leave()
     val chosen = stretch ?: return
     val note = note
-    if (sheet.readingOnly || !sheet.paginated || note.valueOf(chosen.text) != words || note.partsOf(chosen).isEmpty()) clear() else show(note)
+    val now = note.textsOf(chosen.text)
+    if (!now.sameAs(texts)) return clear()
+    texts = now
+    parts = note.partsOf(chosen)
+    if (parts.isEmpty()) clear() else show()
   }
 
   /** The page changes under who writes, because its lines go where they have room: the words are the same. */
@@ -129,7 +165,8 @@ internal class AcrossPages(private val sheet: NotebookSheet) : TextBeyond {
       next == null || next.start == next.end -> clear()
       next != chosen -> {
         stretch = next
-        if (note.partsOf(next).size < 2 && note.partsOf(next).firstOrNull()?.index == sheet.activeIndex) clear() else sheet.invalidate()
+        parts = note.partsOf(next)
+        if (parts.size < 2 && parts.firstOrNull()?.index == sheet.activeIndex) clear() else sheet.invalidate()
       }
     }
   }
@@ -178,23 +215,43 @@ internal class AcrossPages(private val sheet: NotebookSheet) : TextBeyond {
     return true
   }
 
+  override fun toMovingEnd() {
+    val chosen = stretch ?: return
+    // With all the text chosen it is the end, as in Android.
+    if (forward == null) forward = true
+    // Where two pages meet it is on both of them, and is already here.
+    val end = if (forward == false) chosen.start else chosen.end
+    if (end - note.offsetInText(sheet.activeIndex, 0) in 0..sheet.editor.length()) return
+    val target = (if (forward == false) parts.firstOrNull() else parts.lastOrNull())?.index ?: return
+    if (target != sheet.activeIndex) {
+      moving = true
+      try { if (!sheet.goToPage(target)) return } finally { moving = false }
+    }
+    show()
+  }
+
   override fun words(): PageText? = stretch?.let { note.wordsOf(it) }
 
   override fun whole(): CutWords? = stretch?.let { note.cutOf(it) }
 
-  override val hasPhoto get() = stretch?.let { chosen ->
+  override val hasPhoto: Boolean get() {
     val note = note
-    note.partsOf(chosen).any { part -> note.pages[part.index].text.figures.any { it.offset in part.start until part.end } }
-  } == true
+    return parts.any { part -> note.pages[part.index].text.figures.any { it.offset in part.start until part.end } }
+  }
+
+  override fun after(action: PageTextEditor.() -> Unit): PageText? = stretch?.let { note.textAfter(it, action) }
 
   override fun change(action: PageTextEditor.() -> Unit): Boolean {
     val chosen = stretch ?: return false
+    // A menu can be there for a moment more than the words.
+    if (sheet.readingOnly || sheet.editor.clipboardAllowed?.invoke() == false) return false
     sheet.editor.finishEditing()
     moving = true
     val after = try { sheet.changeStretch?.invoke(chosen, action) } finally { moving = false }
     if (after == null) return false
     val note = note
-    if (after == chosen) set(after, forward, note) else collapse(after.end, note)
+    // Only another look: they are still chosen. Other words can also be as many as these were.
+    if (after == chosen && note.textsOf(chosen.text).sameAs(texts)) set(after, forward, note) else collapse(after.end, note)
     return true
   }
 
@@ -225,34 +282,40 @@ internal class AcrossPages(private val sheet: NotebookSheet) : TextBeyond {
     for (id in listOf(ALL, FROM_HERE, UP_TO_HERE)) menu.removeItem(id)
     if (!longer() || sheet.editor.selectionStart == sheet.editor.selectionEnd) return
     val note = note
-    val marked = mark?.takeIf { (from, value) -> note.valueOf(from.text) == value && from.text == note.pages[note.pagesOfText(sheet.activeIndex).first].id }
+    val marked = marked(note)
     menu.add(Menu.NONE, if (marked == null) FROM_HERE else UP_TO_HERE, ORDER, if (marked == null) R.string.qlottock_from_here else R.string.qlottock_up_to_here)
     menu.add(Menu.NONE, ALL, ORDER + 1, R.string.qlottock_all_text)
+  }
+
+  /** The first end, if its words are still as they were and are of the text which is being written. */
+  private fun marked(note: NotebookDocument): TextStretch? = mark?.let { (from, texts) ->
+    from.takeIf { from.text == note.pages[note.pagesOfText(sheet.activeIndex).first].id && note.textsOf(from.text).sameAs(texts) }
   }
 
   /** [finish] closes the menu of Android, which takes its selection away with it. */
   fun chosen(item: MenuItem, finish: () -> Unit): Boolean {
     if (item.itemId !in listOf(ALL, FROM_HERE, UP_TO_HERE)) return false
-    val here = settled()
+    val here = settled() && sheet.editor.selectionStart >= 0 && sheet.editor.selectionEnd >= 0
     val note = note
     val range = note.pagesOfText(sheet.activeIndex)
-    val ends = listOf(sheet.editor.selectionStart, sheet.editor.selectionEnd).map { note.offsetInText(sheet.activeIndex, it) }
+    val ends = listOf(sheet.editor.selectionStart, sheet.editor.selectionEnd).map { it.coerceAtLeast(0) }.map { note.offsetInText(sheet.activeIndex, it) }
     val word = TextStretch(note.pages[range.first].id, ends.min(), ends.max())
     finish()
-    if (!here) return true
-    val from = mark?.first
+    // Its lines went to another page in the meantime, and with them what was chosen.
+    if (!here || word.start == word.end) return true
+    val from = marked(note)
     when (item.itemId) {
       ALL -> if (everything()) showMenu()
       FROM_HERE -> {
-        mark = word to note.valueOf(word.text).orEmpty()
+        mark = word to note.textsOf(word.text)
         onMarked()
       }
       else -> if (from != null) {
         mark = null
         val next = TextStretch(word.text, minOf(from.start, word.start), maxOf(from.end, word.end))
-        val begins = note.offsetInText(sheet.activeIndex, 0)
-        if (note.partsOf(next).size < 2) sheet.editor.setSelection(next.start - begins, next.end - begins)
-        else set(next, forward = word.end >= from.end, note)
+        val found = note.partsOf(next)
+        if (found.size > 1) set(next, forward = word.end >= from.end, note)
+        else found.firstOrNull()?.takeIf { it.index == sheet.activeIndex }?.let { sheet.editor.setSelection(it.start, it.end) }
         if (visible) showMenu()
       }
     }
@@ -288,20 +351,21 @@ internal class AcrossPages(private val sheet: NotebookSheet) : TextBeyond {
 
   /** The words of a page which is not being written, under its letters. [matrix] is the one of the page. */
   fun draw(canvas: Canvas, index: Int, matrix: Matrix, lines: StaticLayout) {
-    val chosen = stretch ?: return
-    val part = note.partsOf(chosen).firstOrNull { it.index == index } ?: return
+    val part = partOn(index) ?: return
     if (part.end > lines.text.length) return
+    val text = sheet.pages[index].text
     path.rewind()
     lines.getSelectionPath(part.start, part.end, path)
     paint.color = sheet.editor.highlightColor
     canvas.withMatrix(matrix) {
       translate(NotebookTextView.MARGIN.toFloat(), NotebookTextView.MARGIN.toFloat())
+      if (text.figures.isNotEmpty() || text.tables.isNotEmpty()) lines.clipPhotoSpaces(this)
       drawPath(path, paint)
     }
   }
 
-  /** The words of [index] which are chosen, for the tests and for who cannot see them. */
-  fun partOn(index: Int): StretchPart? = stretch?.let { chosen -> note.partsOf(chosen).firstOrNull { it.index == index } }
+  /** The words of [index] which are chosen. */
+  fun partOn(index: Int): StretchPart? = parts.firstOrNull { it.index == index }
 
   private companion object {
     const val ORDER = 90

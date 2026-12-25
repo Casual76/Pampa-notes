@@ -10,6 +10,8 @@ sealed interface IndexedPart {
   data class Table(val id: String, val cells: List<Cell>) : IndexedPart
   data class Cell(val row: Int, val column: Int, val start: Int, val end: Int)
   data object RecordingTitle : IndexedPart
+  /** The words of a page, whose last one ends on the next page: from [own] on the letters are there, and are found there. */
+  data class Words(val own: Int) : IndexedPart
   data class Transcript(val versionId: String) : IndexedPart
   data class Bookmark(val id: String, val partId: String) : IndexedPart
 }
@@ -36,9 +38,12 @@ internal fun TextTable.indexedText(): Pair<String, IndexedPart.Table> {
 }
 
 internal fun IndexedSegment.prefix(count: Int): IndexedSegment {
-  val table = part as? IndexedPart.Table
-  val details = if (table == null) part else table.copy(cells = table.cells
-    .takeWhile { it.start < count }.map { if (it.end <= count) it else it.copy(end = count) })
+  val details = when (val part = part) {
+    is IndexedPart.Table -> part.copy(cells = part.cells.takeWhile { it.start < count }.map { if (it.end <= count) it else it.copy(end = count) })
+    // Of the letters on the next page nothing is left.
+    is IndexedPart.Words -> part.takeIf { it.own < count }
+    else -> part
+  }
   return copy(text = text.substring(0, count), part = details)
 }
 
@@ -192,7 +197,7 @@ internal fun IndexedSegment.position(
   val start = range.first
   val end = range.last + 1
   val source = when (val detail = part) {
-    null -> when {
+    null, is IndexedPart.Words -> when {
       kind == SearchFieldKind.TEXT && pageId != null -> SearchSource.Body(pageId)
       kind == SearchFieldKind.PDF && pageId != null -> {
         val page = document.pdfSources.firstOrNull { it.pageId == pageId && it.index == pageIndex } ?: return null
