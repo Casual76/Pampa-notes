@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal const val SAMPLE_RATE = 16_000
 private const val RESERVE = 8L * 1024 * 1024
+private const val MARGIN = 4L * 1024 * 1024
+/** What has to be free for a voice of so many [bytes] to go from its draft into the note, where it is written twice. */
+internal fun roomToKeep(bytes: Long) = bytes * 2 + MARGIN
 private const val FOREGROUND_TIMEOUT = 3_000L
 
 internal class CaptureController(
@@ -67,8 +70,15 @@ internal class CaptureController(
 
   fun elapsedMs(): Long = current?.elapsedMs() ?: state.value.durationMs
 
-  /** How long the voice can still grow in [directory] before the recording has to stop. */
-  fun minutesLeft(directory: File): Long = (available(directory) - RESERVE).coerceAtLeast(0L) / (SAMPLE_RATE * 2 * 60)
+  /**
+   * How long the voice can still grow in [directory] and enter its note in the end: every minute takes the room of three. The recording itself goes on
+   * for longer, until [RESERVE], and then waits in its draft.
+   */
+  fun minutesLeft(directory: File): Long {
+    val free = available(directory)
+    val written = elapsedMs() * SAMPLE_RATE * 2 / 1_000
+    return minOf(free - RESERVE, (free - roomToKeep(written)) / 3).coerceAtLeast(0L) / (SAMPLE_RATE * 2 * 60)
+  }
 
   @Synchronized fun release(partId: String) {
     val state = mutable.value

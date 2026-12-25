@@ -150,6 +150,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -324,7 +325,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
   val libraryNavigation = LibraryNavigation()
   val aria = NotebookAria(viewModelScope, store, searchIndex, AriaGraphic(store, media)) { ariaAccess() }
-  private val recording = NotebookRecording(application, store)
+  private val recording = NotebookRecording(application, store, makeRoom = { NotebookShare.clearOld(application) })
 
   // Q8 · Stato pre-esportazione unificato (formato, separato/unito, tagli manuali A4, policy elementi > A4).
   var exportFormat by mutableStateOf(NotebookFormat.PDF)
@@ -927,6 +928,21 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         else session?.let { listeningPlaces.follow(it.state.value.document, playback) }
       }
     }
+    // Lotto CX · A disk can say no once. What it has refused is offered again by itself, once; then it is of whoever is there, or of the
+    // next time they come back.
+    viewModelScope.launch {
+      snapshotFlow { session }.collectLatest { active ->
+        var offered: NotebookDocument? = null
+        active?.state?.map { state -> state.document.takeIf { state.save == SaveState.FAILED } }?.distinctUntilChanged { old, new -> old === new }
+          ?.collectLatest { refused ->
+            if (refused != null && refused !== offered) {
+              offered = refused
+              delay(RETRY_MS)
+              active.retry()
+            }
+          }
+      }
+    }
     // A note which has been closed, an import or a request which has just ended, another computer.
     viewModelScope.launch {
       snapshotFlow { Triple(session?.noteId, busy, computerLink.linked) }.collect { (_, waiting, _) -> if (!waiting) computerWork.look() }
@@ -944,9 +960,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
-  private suspend fun recoverAndResume() {
-    val folders = context.notebookFolders()
-    device.retainCollapsed(folders.folders.keys)
+  /** The voices which wait in their drafts go into their notes, when they fit. */
+  private suspend fun recoverDrafts(folders: LibraryPreferences): NotebookRecording.Recovery {
     val known = catalog.notes.filter { folders.classified(it.folderId) }.mapTo(hashSetOf()) { it.id }
     val recovery = recording.recover(catalog.copy(
       recordingDrafts = catalog.recordingDrafts.intersect(known),
@@ -957,6 +972,32 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       message = context.getString(recovery.notice)
       refresh()
     }
+    return recovery
+  }
+
+  /**
+   * Lotto CX · What was left half done for want of room, or for an error which has passed: whoever comes back has perhaps just thrown away a film.
+   * Nothing is said when it does not work yet, and nothing is touched under a pen.
+   */
+  private fun takeUpAgain() {
+    val active = session
+    if (busy || relocked) return
+    if (active != null && active.state.value.save == SaveState.FAILED) active.retry()
+    viewModelScope.launch {
+      if (active != null) {
+        val part = active.state.value.document.draft?.partId ?: return@launch
+        if (!recording.canRecover(setOf(active.noteId))) return@launch
+        if (session === active && !busy && !relocked && !editorDrafts.marking(active) && active.state.value.document.draft?.partId == part) recoverRecording()
+      } else if (catalog.recordingDrafts.isNotEmpty() && recording.canRecover(catalog.recordingDrafts) && session == null && !busy) {
+        operation(R.string.qn_record_incomplete) { recoverDrafts(context.notebookFolders()) }
+      }
+    }
+  }
+
+  private suspend fun recoverAndResume() {
+    val folders = context.notebookFolders()
+    device.retainCollapsed(folders.folders.keys)
+    val recovery = recoverDrafts(folders)
     // Android can end the process again while the note is still being read. What says where it was stays until it is back.
     val previous = saved.get<String>("note")
     val previousPage = saved.get<String>("page")
@@ -2932,6 +2973,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun onAppResume() {
     foregroundGeneration.value = backgroundGeneration
     computerWork.look()
+    takeUpAgain()
   }
 
   private fun clearSensitiveOverlaysAndCaches() {
@@ -6149,6 +6191,7 @@ private const val SHARE_DIR = "incoming-share"
 private const val LONGEST_SHEET = 10_000_000f
 private const val SLOW_SHARE_MS = 1_500L
 private const val PEN_WAIT_MS = 50L
+private const val RETRY_MS = 3_000L
 private const val SCAN_STAGING_DIR = "quaderno-scan-staging"
 private const val FLUID_SCAN_DIR = "fluid-scan"
 

@@ -136,6 +136,23 @@ class CaptureControllerTest {
     assertArrayEquals(bytes, target.readBytes())
   }
 
+  /** Lotto CX · The minutes which are promised are the ones which can enter the note, where each of them takes the room of three. */
+  @Test fun theMinutesLeftAreTheOnesWhichCanBeKept() = runBlocking {
+    free = 150L * 1024 * 1024
+    val minutes = controller.minutesLeft(drafts)
+    assertEquals(26L, minutes)
+    val voice = minutes * 60 * 32_000
+    assertTrue(free - voice >= roomToKeep(voice))
+    assertTrue("one more would not fit", free - (voice + 60 * 32_000) < roomToKeep(voice + 60 * 32_000))
+    assertTrue(start())
+    free = roomToKeep(0) + 3 * 5 * 60 * 32_000
+    assertEquals(5L, controller.minutesLeft(drafts))
+    sent(ShortArray(320), 20)
+    assertEquals("what is written already counts too", 4L, controller.minutesLeft(drafts))
+    free = 9L * 1024 * 1024
+    assertEquals(0L, controller.minutesLeft(drafts))
+  }
+
   @Test fun soloUnaRichiestaEIlMicrofonoAttendeLaConferma() = runBlocking {
     val pending = CompletableDeferred<CaptureSession>()
     val first = async { start { pending.complete(it) } }

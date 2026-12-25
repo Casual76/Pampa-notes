@@ -230,6 +230,7 @@ internal class NotebookShare(
   companion object {
     private const val DIRECTORY = "quaderno-share"
     private const val MAX_KEPT_FILES = 12
+    private const val OLD_MS = 60 * 60_000L
     private val swept = AtomicBoolean(false)
 
     fun shareDir(context: Context): File = File(context.cacheDir, DIRECTORY)
@@ -243,6 +244,12 @@ internal class NotebookShare(
     fun clearAll(context: Context) {
       val dir = shareDir(context.applicationContext ?: context)
       dir.listFiles()?.forEach { it.delete() }
+    }
+
+    /** Lotto CX · What was lent to another app some time ago: whoever took it has read it by now. */
+    fun clearOld(context: Context, olderThanMs: Long = OLD_MS) {
+      val before = System.currentTimeMillis() - olderThanMs
+      shareDir(context.applicationContext ?: context).listFiles()?.forEach { if (it.lastModified() in 1 until before) it.delete() }
     }
 
     fun clearAllAsync(context: Context) {

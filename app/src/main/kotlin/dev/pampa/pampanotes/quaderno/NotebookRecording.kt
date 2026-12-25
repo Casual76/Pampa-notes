@@ -15,6 +15,7 @@ import dev.pampa.pampanotes.core.quaderno.voice.attachCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.capture.MicState
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
+import dev.pampa.pampanotes.quaderno.capture.roomToKeep
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -28,6 +29,8 @@ internal class NoRecordingSpace : IOException()
 
 internal class NotebookRecording(
   private val context: Application, private val store: NotebookStore,
+  /** Throws away what is only a copy of this app, when there is no room. */
+  private val makeRoom: () -> Unit = {},
   private val available: (File) -> Long = { it.usableSpace },
 ) {
   private val directory = File(context.filesDir, "voice-drafts")
@@ -61,8 +64,24 @@ internal class NotebookRecording(
    * full disk they would all fail, with whatever is written meanwhile. Until there is room it waits in its draft.
    */
   private fun checkSpace(partId: String) {
+    if (hasRoomFor(partId)) return
+    makeRoom()
+    if (!hasRoomFor(partId)) throw NoRecordingSpace()
+  }
+
+  /** Whether the voice which waits in its draft would enter the note now. */
+  fun hasRoomFor(partId: String): Boolean {
     val bytes = drafts.target(partId).length()
-    if (bytes > 44 && available(directory) < bytes * 2 + MARGIN) throw NoRecordingSpace()
+    return bytes <= 44 || available(directory) >= roomToKeep(bytes)
+  }
+
+  /** Lotto CX · One of the voices which wait has found its room, and nobody is recording it. */
+  suspend fun canRecover(waiting: Set<String>): Boolean = withContext(Dispatchers.IO) {
+    waiting.any { id ->
+      val part = runCatching { store.load(id).draft?.partId }.getOrNull() ?: return@any false
+      val live = NotebookCapture.state.value
+      (live.partId != part || live.terminal) && drafts.target(part).length() > 44 && hasRoomFor(part)
+    }
   }
 
   suspend fun commit(session: NotebookSession, partId: String): Boolean = withContext(Dispatchers.IO) {
@@ -156,7 +175,6 @@ internal class NotebookRecording(
 
   private companion object {
     val lock = Mutex()
-    const val MARGIN = 4L * 1024 * 1024
   }
 }
 

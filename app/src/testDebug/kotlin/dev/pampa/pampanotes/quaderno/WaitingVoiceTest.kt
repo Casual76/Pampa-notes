@@ -1,10 +1,12 @@
 package dev.pampa.pampanotes.quaderno
 
+import androidx.compose.runtime.snapshots.Snapshot
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
@@ -17,6 +19,7 @@ import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.capture.notebookRecorder
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
+import dev.pampa.pampanotes.quaderno.output.NotebookShare
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -147,6 +150,97 @@ class WaitingVoiceTest {
     assertEquals(app.getString(R.string.qlock_action_blocked), model.told { manage(listOf(note.info.id), LibraryAction.Trash) })
     assertEquals(app.getString(R.string.qlock_folder_blocked), model.told { deleteFolder("subject") })
     assertEquals("not a voice", wave.readText())
+  }
+
+  private fun until(what: String, done: () -> Boolean) {
+    val end = System.nanoTime() + 30_000_000_000L
+    // Here there is no screen which says that a state has changed.
+    while (!done()) { assertTrue(what, System.nanoTime() < end); Snapshot.sendApplyNotifications(); ShadowLooper.idleMainLooper(5, TimeUnit.MILLISECONDS); Thread.sleep(2) }
+  }
+
+  /** Lotto CX · The person throws away a film in the gallery and comes back: nobody has to remember the lesson which was waiting. */
+  @Test fun theVoiceEntersByItselfWhenThereIsRoomAgain() {
+    record(2_000)
+    val lesson = store.save(NotebookDocument(info = NoteInfo(title = "Lezione"), draft = CaptureDraft(partId = "voce")))
+    var free = 0L
+    fun started() = QuadernoViewModel(app, SavedStateHandle()).also {
+      QuadernoViewModel::class.java.getDeclaredField("recording").apply { isAccessible = true }.set(it, NotebookRecording(app, store) { free })
+      settle(it)
+      assertEquals(app.getString(R.string.qn_record_space), it.message)
+      it.message = null
+    }
+    val model = started()
+    model.onAppResume()
+    until("nothing to do") { !model.busy }
+    ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS)
+    assertNull("still no room, and it does not say it again", model.message)
+    assertNotNull(store.load(lesson.info.id).draft)
+    // In the note.
+    model.open(lesson.info.id)
+    until("open") { model.session?.noteId == lesson.info.id && !model.busy }
+    model.onAppBackground()
+    free = Long.MAX_VALUE / 4
+    model.onAppResume()
+    until("in the note") { !model.busy && model.session?.state?.value?.document?.recordings?.size == 1 }
+    assertNull(model.session!!.state.value.document.draft)
+    assertNull(model.message)
+
+    // And from the library.
+    record(1_000)
+    val other = store.save(NotebookDocument(info = NoteInfo(title = "Altra"), draft = CaptureDraft(partId = "voce")))
+    free = 0
+    val again = started()
+    free = Long.MAX_VALUE / 4
+    again.onAppResume()
+    until("recovered") { !again.busy && again.message != null }
+    assertEquals(app.getString(R.string.qn_record_recovered), again.message)
+    assertEquals(1, store.load(other.info.id).recordings.size)
+  }
+
+  /** What was lent to another app an hour ago is the first thing to go, before saying that there is no room. */
+  @Test fun theAppMakesRoomOfItsOwnBeforeGivingUp() {
+    record(2_000)
+    val note = store.save(NotebookDocument(draft = CaptureDraft(partId = "voce")))
+    val lent = File(app.cacheDir, "quaderno-share").apply { mkdirs() }
+    val old = File(lent, "vecchio.pdf").apply { writeText("ieri"); setLastModified(System.currentTimeMillis() - 2 * 3_600_000L) }
+    val fresh = File(lent, "adesso.pdf").apply { writeText("ora") }
+    val recovery = runBlocking {
+      NotebookRecording(app, store, { NotebookShare.clearOld(app) }) { if (old.exists()) 0L else Long.MAX_VALUE / 4 }.recover(store.catalog())
+    }
+    assertEquals(R.string.qn_record_recovered, recovery.notice)
+    assertTrue("somebody can still be reading it", fresh.exists())
+    assertEquals(1, store.load(note.info.id).recordings.size)
+  }
+
+  /** A disk which says no once is asked again, once: then it waits for who is there. */
+  @Test fun aSaveWhichFailedIsTriedAgainByItself() {
+    val note = store.save(NotebookDocument(info = NoteInfo(title = "Lezione")))
+    var refusals = 1
+    var asked = 0
+    val model = QuadernoViewModel(app, SavedStateHandle(), saveNote = { document, files, _ ->
+      asked++
+      if (refusals-- > 0) throw java.io.IOException("Not now")
+      store.save(document, files)
+    })
+    until("ready") { !model.busy }
+    model.open(note.info.id)
+    until("open") { model.session != null && !model.busy }
+    val session = model.session!!
+    session.rename("Fisica")
+    until("saved by itself") { store.load(note.info.id).info.title == "Fisica" && session.state.value.save == SaveState.SAVED }
+    assertEquals(2, asked)
+    refusals = 100
+    asked = 0
+    session.rename("Fisica 2")
+    until("failed") { session.state.value.save == SaveState.FAILED }
+    ShadowLooper.idleMainLooper(20, TimeUnit.SECONDS)
+    until("asked again") { asked == 2 }
+    ShadowLooper.idleMainLooper(60, TimeUnit.SECONDS)
+    assertEquals("not for ever", 2, asked)
+    refusals = 0
+    model.onAppResume()
+    until("whoever comes back finds it saved") { session.state.value.save == SaveState.SAVED }
+    assertEquals("Fisica 2", store.load(note.info.id).info.title)
   }
 
   private fun QuadernoViewModel.told(action: QuadernoViewModel.() -> Unit): String {
