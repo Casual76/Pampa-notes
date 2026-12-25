@@ -50,7 +50,8 @@ class MarkdownWriter(private val labels: ExportLabels = ExportLabels(), private 
       append('_').append(labels.handwritingDetail).append('_').append(NL).append(NL)
       note.handwriting.forEachIndexed { index, image ->
         if (index > 0) append(NL)
-        append("![").append(labels.page).append(' ').append(image.page).append("](")
+        if (image.document) append('[').append(labels.handwriting).append("](")
+        else append("![").append(labels.page).append(' ').append(image.page).append("](")
         append(layout.link(files.notes, files.images[index])).append(')').append(NL)
       }
     }

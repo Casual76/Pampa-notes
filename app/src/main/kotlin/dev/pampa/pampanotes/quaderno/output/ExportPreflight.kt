@@ -48,6 +48,8 @@ internal data class ExportPreflight(
   val hasUnverifiedConversion: Boolean,
   val continuousSheets: List<ContinuousSheetInfo>,
   val oversizedElements: List<OversizedElement>,
+  /** How much an assistant has to read, only for it. */
+  val tokens: Long = 0L,
 ) {
   val hasContinuousSheets: Boolean get() = continuousSheets.isNotEmpty()
 
@@ -116,12 +118,14 @@ internal object ExportPreflightAnalyzer {
 
     val missingRequired = when (format) {
       NotebookFormat.PN -> missingVisual + missingAudio + unverifiedAudioParts
-      NotebookFormat.PDF, NotebookFormat.WORD -> missingVisual
+      NotebookFormat.PDF, NotebookFormat.WORD, NotebookFormat.ASSISTANT -> missingVisual
       NotebookFormat.MARKDOWN -> 0
     }
     val missingOptionalAudio = when (format) {
       NotebookFormat.PN -> 0
       NotebookFormat.PDF, NotebookFormat.WORD, NotebookFormat.MARKDOWN -> missingAudio
+      // An assistant reads the words, and those are here.
+      NotebookFormat.ASSISTANT -> 0
     }
 
     val continuousSheets = mutableListOf<ContinuousSheetInfo>()
@@ -162,6 +166,7 @@ internal object ExportPreflightAnalyzer {
       hasUnverifiedConversion = hasUnverified,
       continuousSheets = continuousSheets,
       oversizedElements = oversized,
+      tokens = if (format == NotebookFormat.ASSISTANT) context.assistantTokens(docs) else 0L,
     )
   }
 }

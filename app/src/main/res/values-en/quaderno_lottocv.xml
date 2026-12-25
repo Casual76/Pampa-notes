@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto CV · The notes for an assistant. -->
+<resources>
+  <string name="qlottocv_format">For an assistant</string>
+  <string name="qlottocv_delivery">A ZIP for Claude, ChatGPT or Gemini: an index, the notes, what was said with its minutes, and a PDF of the pages which are drawn.</string>
+  <string name="qlottocv_title">Notes</string>
+  <string name="qlottocv_share">Send to the assistant</string>
+  <string name="qlottocv_copy">Copy only the text</string>
+  <string name="qlottocv_copied">Text copied: paste it in the conversation.</string>
+  <string name="qlottocv_copy_long">The text is too long to be copied. Send the file.</string>
+  <string name="qlottocv_tokens">About %1$s thousand tokens to read.</string>
+  <string name="qlottocv_too_much">About %1$s thousand tokens: a conversation does not read them all. Choose fewer notes, or put them in a project.</string>
+  <string name="qlottocv_sheet">Page %1$d in the PDF of the pages</string>
+  <string name="qlottocv_pages">The pages as they are seen</string>
+  <string name="qlottocv_pages_detail">A PDF with the drawings, the handouts with notes on them and the photos: they count as notes. If a word cannot be read, say so instead of guessing it.</string>
+</resources>

@@ -82,6 +82,20 @@ internal class NotebookShare(
     }
   }
 
+  /** Lotto CV · A package made by [write], in the place of the files which are lent to another app. */
+  suspend fun prepareAssistant(title: String, write: suspend (File) -> Unit): PreparedShare = withContext(Dispatchers.IO) {
+    val dir = shareDir(app).apply { mkdirs() }
+    pruneOldFiles(dir)
+    val file = File(dir, "${safeStem(title)}-${shortId()}.zip")
+    try {
+      write(file)
+      PreparedShare(file, "application/zip", title)
+    } catch (error: Throwable) {
+      file.delete()
+      throw error
+    }
+  }
+
   suspend fun preparePageImage(
     note: NotebookDocument,
     pageIndex: Int,

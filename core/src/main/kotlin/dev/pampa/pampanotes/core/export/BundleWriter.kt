@@ -31,6 +31,8 @@ class BundleWriter(
    * da una coroutine passa `ensureActive`.
    */
   private val checkpoint: () -> Unit = {},
+  /** `native.json`, con cui un'altra Pampa Notes riapre le note com'erano: chi ha gia' un suo formato non lo mette. */
+  private val withNative: Boolean = true,
 ) {
 
   private val markdown = MarkdownWriter(labels)
@@ -52,8 +54,8 @@ class BundleWriter(
     onProgress: (Float) -> Unit = {},
   ): ExportManifest {
     val layout = BundleLayout(set, options)
-    val native = PampaBundleExport.build(set, layout, options, audioDir, sourcesDir, checkpoint)
-    val manifest = manifest(layout, options).copy(nativeFile = "native.json")
+    val native = if (withNative) PampaBundleExport.build(set, layout, options, audioDir, sourcesDir, checkpoint) else null
+    val manifest = manifest(layout, options).copy(nativeFile = "native.json".takeIf { withNative })
     val root = layout.root + "/"
     val progress = Progress(set, options, onProgress, checkpoint)
 
@@ -76,7 +78,7 @@ class BundleWriter(
       zip.writeText(root + IndexWriter.INDEX, indexWriter.index(layout))
       if (options.includeSkill) zip.writeText(root + "instructions.md", skillWriter.instructions(set))
       zip.writeText(root + "manifest.json", json.encodeToString(manifest))
-      zip.writeText(root + "native.json", json.encodeToString(native))
+      if (native != null) zip.writeText(root + "native.json", json.encodeToString(native))
 
       set.notes.forEach { note ->
         val files = layout.of(note)

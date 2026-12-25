@@ -29,6 +29,8 @@ object NotebookMarkdown {
     val missingImages: (Int) -> String = { "$it non disponibili" },
     val ink: (Int) -> String = { "Appunti a mano libera · $it tratti" },
     val tape: (Int) -> String = { "Nastri di ripasso · $it" },
+    /** Where the page can be seen as it is, when there is such a place. */
+    val sheet: ((Int) -> String)? = null,
   )
 
   fun render(note: NotebookDocument, includeCurrentTranscript: Boolean = false, labels: Labels = Labels()): String =
@@ -49,14 +51,7 @@ object NotebookMarkdown {
       sb.append("_").append(tags).append("_\n\n")
     }
 
-    // Here there is no paper: a sentence which goes on in the next page is one sentence.
-    note.pages.unflowed().forEachIndexed { pageIndex, page ->
-      if (pageIndex > 0 && note.paginated) {
-        ensureBlankLine(sb)
-        sb.append("---\n\n")
-      }
-      writePage(sb, page, note.missingMedia, labels)
-    }
+    writePages(sb, note, labels)
 
     if (note.recordings.isNotEmpty()) {
       ensureBlankLine(sb)
@@ -85,6 +80,26 @@ object NotebookMarkdown {
 
     output.write(sb.toString().trimEnd() + "\n")
     output.flush()
+  }
+
+  /** Only what is written on the pages, without the title and the recordings: for whoever has a place of its own for them. */
+  fun body(note: NotebookDocument, labels: Labels = Labels()): String {
+    require(!note.info.locked) { "Nota non esportabile in Markdown" }
+    return StringBuilder().also { writePages(it, note, labels) }.toString().trim()
+  }
+
+  private fun writePages(sb: StringBuilder, note: NotebookDocument, labels: Labels) {
+    // The pages which were born for the words are not here, and are in what is printed.
+    val seen = note.pages.withIndex().associate { it.value.id to it.index + 1 }
+    // Here there is no paper: a sentence which goes on in the next page is one sentence.
+    note.pages.unflowed().forEachIndexed { pageIndex, page ->
+      if (pageIndex > 0 && note.paginated) {
+        ensureBlankLine(sb)
+        sb.append("---\n\n")
+      }
+      if (labels.sheet != null && note.paginated && page.hasSomethingToSee()) sb.append("> [").append(labels.sheet.invoke(seen.getValue(page.id))).append("]\n\n")
+      writePage(sb, page, note.missingMedia, labels)
+    }
   }
 
   private enum class Block { NONE, LIST, QUOTE }

@@ -18,6 +18,7 @@ import dev.pampa.pampanotes.core.quaderno.samsung.SdocxReadException
 import dev.pampa.pampanotes.core.quaderno.word.NotebookWord
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.media.LockedPdf
+import dev.pampa.pampanotes.quaderno.output.AssistantExport
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.text.withFlowingText
@@ -76,6 +77,11 @@ internal enum class NotebookFormat(val extension: String, val mime: String, val 
   WORD("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     R.string.qn_format_word, R.string.qn_delivery_word),
   MARKDOWN("md", "text/markdown", R.string.qn_format_markdown, R.string.qn_delivery_markdown),
+  ASSISTANT("zip", "application/zip", R.string.qlottocv_format, R.string.qlottocv_delivery);
+
+  /** Only some of them can hold more notes or be one for each, as it is [wanted]. What is for an assistant is always one, with its index. */
+  val choosesSeparate get() = this == PN || this == PDF
+  fun separate(notes: Int, wanted: Boolean): Boolean = notes > 1 && this != ASSISTANT && (!choosesSeparate || wanted)
 }
 
 internal data class ExportRequest(
@@ -87,7 +93,7 @@ internal data class ExportRequest(
 ) {
   init {
     require(ids.size in 1..1000 && ids.distinct().size == ids.size && ids.all { NotebookDocument.validId(it) })
-    require(separate || ids.size == 1 || format == NotebookFormat.PN || format == NotebookFormat.PDF)
+    require(separate == format.separate(ids.size, separate) || separate && ids.size == 1)
   }
 
   val groups: List<List<String>> get() = if (separate) ids.map { listOf(it) } else listOf(ids)
@@ -142,9 +148,15 @@ internal class NotebookFiles(
   private val context: Context,
   private val store: NotebookStore,
   private val media: NotebookMedia,
+  /** Who draws the pages of a note, when it is not the printer of Android. */
+  private val pages: (suspend (NotebookDocument, File) -> Unit)? = null,
 ) {
   private val resolver = context.contentResolver
   private val printer = NotebookPrint(context, media)
+  /** Lotto CV · The same notes, for an assistant. */
+  val assistant by lazy {
+    AssistantExport(context, store, pages ?: { note, file -> file.outputStream().buffered().use { printer.writePdf(listOf(note), it, searchable = true) } })
+  }
 
   suspend fun receive(uri: Uri, target: File, max: Long) {
     val task = currentCoroutineContext()
@@ -439,6 +451,7 @@ internal class NotebookFiles(
           }
         }
       }
+      NotebookFormat.ASSISTANT -> assistant.write(ids, prepared)
       NotebookFormat.MARKDOWN -> {
         val note = store.load(ids.single())
         if (note.info.locked) throw LockedNoteActionBlocked()
@@ -522,7 +535,7 @@ internal class NotebookFiles(
   }
 }
 
-private fun markdownLabels(context: Context) = context.resources.let { words ->
+internal fun markdownLabels(context: Context) = context.resources.let { words ->
   NotebookMarkdown.Labels(
     recordings = words.getString(R.string.qlottobl_md_recordings),
     recording = { words.getString(R.string.qn_record_name, it) },

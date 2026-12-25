@@ -22,6 +22,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidTone
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.export.ExportEstimator
 import dev.pampa.pampanotes.quaderno.NotebookFormat
 import kotlin.math.roundToInt
 
@@ -47,10 +48,13 @@ internal fun QuadernoExportSheet(
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
   preflightError: String? = null,
+  /** For an assistant: straight to its app, or only the words to paste. */
+  onShare: () -> Unit = {},
+  onCopyText: () -> Unit = {},
 ) {
   val multiple = ids.size > 1
-  val supportsJoin = format == NotebookFormat.PN || format == NotebookFormat.PDF
-  val effectiveSeparate = if (!multiple) false else if (!supportsJoin) true else separate
+  val supportsJoin = format.choosesSeparate
+  val effectiveSeparate = format.separate(ids.size, separate)
   val title = stringResource(R.string.qlottob_export_title)
 
   FluidGlassSheet(
@@ -63,7 +67,11 @@ internal fun QuadernoExportSheet(
       actions = {
         val canProceed = !loading && preflightError == null &&
           preflight != null && preflight.format == format && preflight.canExport
-        FluidButton(
+        if (format == NotebookFormat.ASSISTANT) {
+          FluidButton(stringResource(R.string.qlottocv_share), onShare, Modifier.testTag("qexport:share"), enabled = canProceed, fillWidth = true)
+          FluidButton(stringResource(R.string.qlottob_export_confirm), onConfirm, Modifier.testTag("qexport:confirm"), enabled = canProceed,
+            style = FluidButtonStyle.Tinted, fillWidth = true)
+        } else FluidButton(
           text = stringResource(R.string.qlottob_export_confirm),
           onClick = onConfirm,
           enabled = canProceed,
@@ -159,6 +167,12 @@ internal fun QuadernoExportSheet(
           )
         }
 
+        if (format == NotebookFormat.ASSISTANT) {
+          val amount = remember(preflight.tokens) { java.text.NumberFormat.getIntegerInstance().format((preflight.tokens + 500) / 1000) }
+          if (preflight.tokens > ExportEstimator.CHAT_MAX_TOKENS) FluidInlineMessage(message = stringResource(R.string.qlottocv_too_much, amount), tone = FluidTone.Warning)
+          else Text(stringResource(R.string.qlottocv_tokens, amount), style = MaterialTheme.typography.bodyMedium)
+          FluidButton(stringResource(R.string.qlottocv_copy), onCopyText, Modifier.testTag("qexport:copy-text"), style = FluidButtonStyle.Tinted, fillWidth = true)
+        }
         if (preflight.hasUnverifiedConversion) {
           FluidInlineMessage(message = stringResource(R.string.qn_delivery_incomplete), tone = FluidTone.Warning)
         }
