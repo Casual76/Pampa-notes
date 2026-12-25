@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.core.quaderno.transcription
 
+import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.RecordingPart
 import dev.pampa.pampanotes.core.quaderno.model.RecordingVersion
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
@@ -9,6 +10,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionStep
 import dev.pampa.pampanotes.core.quaderno.storage.completeTranscription
 import dev.pampa.pampanotes.core.quaderno.storage.nextTranscription
 import dev.pampa.pampanotes.core.quaderno.storage.useTranscriptionPart
+import dev.pampa.pampanotes.core.quaderno.storage.wantsTranscription
 import dev.pampa.pampanotes.core.transcription.AbandonedCompanionJobs
 import dev.pampa.pampanotes.core.transcription.CompanionAuth
 import dev.pampa.pampanotes.core.transcription.CompanionFeatures
@@ -23,8 +25,10 @@ import dev.pampa.pampanotes.core.transcription.TranscriptResult
 import dev.pampa.pampanotes.core.transcription.TranscriptionError
 import dev.pampa.pampanotes.core.transcription.TranscriptionHttp
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +48,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /** The computer at home. [outside] is its address when one is not there, [voices] asks it who speaks. */
-data class HomeComputer(val address: String, val outside: String = "", val code: String = "", val voices: Boolean = false)
+data class HomeComputer(val address: String, val outside: String = "", val code: String = "", val voices: Boolean = false) {
+  /** Its code is not said, not even by mistake. */
+  override fun toString() = "HomeComputer($address, $outside)"
+}
 
 enum class HearingStage { SENDING, QUEUED, PREPARING, LISTENING, FINISHING }
 
@@ -58,6 +65,8 @@ sealed interface ComputerState {
   data class Away(val waiting: Int) : ComputerState
   /** It answers, and wants another code. */
   data object Refused : ComputerState
+  /** This device has no room for the recording which has to be sent. */
+  data object NoRoom : ComputerState
   data class Working(val hearing: Hearing) : ComputerState
 }
 
@@ -67,8 +76,8 @@ data class HeardWords(val noteId: String, val recordingId: String, val compare: 
 /** The note on the screen writes itself: nobody else can put words in it. */
 interface OpenNote {
   fun isOpen(noteId: String): Boolean
-  /** True when it has taken the words and saved them, false when it cannot now, null when it is not this one. */
-  suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion): Boolean?
+  /** Null when it is not this one. Otherwise the words are saved when it answers that it has them. */
+  suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion): NotebookSession.Reception?
 }
 
 /**
@@ -92,12 +101,17 @@ class ComputerTranscriber(
 ) {
   @Serializable private class Kept(val noteId: String, val recordingId: String, val parts: List<RecordingPart>, val version: RecordingVersion)
   private class Withdrawn : Exception("Nobody wants it any more")
-  private enum class After { GO_ON, LOOK_AGAIN, REFUSED }
+  private class NoRoom(cause: Throwable) : Exception(cause)
+  private enum class After { GO_ON, LOST, REFUSED, NO_ROOM }
 
   private val turn = Mutex()
   private val abandoned = AbandonedCompanionJobs()
   /** Tickets of the words which could not be put in their note yet. */
-  private val held = HashMap<String, Ticket>()
+  private val held = ConcurrentHashMap<String, Ticket>()
+  /** Words which could not even be written on the disk: they last as long as the app. */
+  private val unwritten = HashMap<String, Kept>()
+  /** Some words are ready, and their note cannot take them now. */
+  val holding get() = held.isNotEmpty()
   /** How many times the computer has gone away on the same recording: maybe it is the recording. */
   private val losses = HashMap<String, Int>()
   private val now = MutableStateFlow<ComputerState>(ComputerState.Idle)
@@ -113,38 +127,42 @@ class ComputerTranscriber(
   private suspend fun work(): ComputerState {
     /** The queue has nothing to do for them now: their audio has not arrived, or a recording is going on in their note. */
     val resting = HashSet<String>()
+    var lost = 0
     while (true) {
       currentCoroutineContext().ensureActive()
       val all = withContext(Dispatchers.IO) { queue.waiting() }
       sweep(all)
-      for (next in all) if (next.key in held) deliver(next, held.getValue(next.key))
-      val home = computer() ?: return ComputerState.Idle
-      val waiting = all.filter { !it.failed && it.key !in held && it.key !in resting }
-      if (waiting.isEmpty()) return ComputerState.Idle
+      val home = computer()?.takeIf { queue.route?.computer == true } ?: return ComputerState.Idle
+      for (next in all) if (next.key !in resting) held[next.key]?.let { resting += next.key; deliver(next, it) }
+      val waiting = all.filter { !it.failed && !held.containsKey(it.key) && it.key !in resting }
+      if (waiting.isEmpty()) return if (lost > 0) ComputerState.Away(lost) else ComputerState.Idle
       val address = listOf(home.address, home.outside).firstOrNull { it.isNotBlank() && reachable(it) }
       // Words which have already been heard need no computer.
-      val ready = if (address != null) waiting else waiting.filter { file(it.key).exists() }
+      val ready = if (address != null) waiting else waiting.filter { hasWords(it.key) }
+      if (ready.isEmpty()) return ComputerState.Away(waiting.size)
       for (next in ready) {
         if (computer() != home) break
         val step = withContext(Dispatchers.IO) { store.nextTranscription(next.key, conditions()) }
         val ticket = step.ticket
         when {
           ticket == null -> resting += next.key
-          step.action == Action.RECONCILE -> if (file(next.key).exists()) deliver(next, ticket) else report(ticket, Outcome.MISSING)
+          step.action == Action.RECONCILE -> if (hasWords(next.key)) deliver(next, ticket) else report(ticket, Outcome.MISSING)
           step.action == Action.START && address != null -> when (hear(next, ticket, step, home, address)) {
             After.GO_ON -> Unit
-            After.LOOK_AGAIN -> break
+            // Not again at once: the computer may be starting, and the others can be heard in the meantime.
+            After.LOST -> { resting += next.key; lost++; break }
             After.REFUSED -> return ComputerState.Refused
+            After.NO_ROOM -> return ComputerState.NoRoom
           }
           else -> resting += next.key
         }
       }
-      if (address == null) return (waiting.size - ready.size).let { if (it == 0) ComputerState.Idle else ComputerState.Away(it) }
     }
   }
 
   private fun conditions() = Conditions(queue.owner, PcAvailability.ONLINE)
   private fun file(key: String) = File(kept, "$key.json")
+  private fun hasWords(key: String) = key in unwritten || file(key).exists()
   private suspend fun report(ticket: Ticket, outcome: Outcome) = withContext(NonCancellable + Dispatchers.IO) { store.reportTranscription(ticket, outcome) }
 
   private suspend fun hear(next: NotebookTranscriptions.Waiting, ticket: Ticket, step: TranscriptionStep, home: HomeComputer, address: String): After {
@@ -159,7 +177,7 @@ class ComputerTranscriber(
       var before = 0L
       var model = ""
       val heard = step.parts.map { part ->
-        val result = wanted(ticket) { send(service, ticket, part, request) { stage, fraction -> say(stage, (before + part.durationMs * fraction) / long) } }
+        val result = wanted(ticket, home) { send(service, ticket, part, request) { stage, fraction -> say(stage, (before + part.durationMs * fraction) / long) } }
         before += part.durationMs
         if (model.isEmpty()) model = result?.modelUsed.orEmpty()
         HeardPart(part, result?.segments(part).orEmpty())
@@ -167,7 +185,7 @@ class ComputerTranscriber(
       val version = heardVersion(heard, model.ifEmpty { MODEL }, voiceName)
       if (version == null) report(ticket, Outcome.FAILED) else {
         losses -= next.key
-        withContext(Dispatchers.IO) { keep(next, step.parts, version) }
+        keep(next, step.parts, version)
         deliver(next, ticket)
       }
     } catch (cancelled: CancellationException) {
@@ -175,6 +193,9 @@ class ComputerTranscriber(
       throw cancelled
     } catch (_: Withdrawn) {
       report(ticket, Outcome.UNKNOWN)
+    } catch (_: NoRoom) {
+      report(ticket, Outcome.UNKNOWN)
+      return After.NO_ROOM
     } catch (failure: Exception) {
       val error = TranscriptionError.from(failure)
       if (error is TranscriptionError.Unauthorized) {
@@ -187,32 +208,47 @@ class ComputerTranscriber(
       val again = (error.retryable || failure is SecurityException) && lost < MAX_LOSSES
       if (again) losses[next.key] = lost else losses -= next.key
       report(ticket, if (again) Outcome.UNKNOWN else Outcome.FAILED)
-      return After.LOOK_AGAIN
+      return if (again) After.LOST else After.GO_ON
     }
     return After.GO_ON
   }
 
   /** While somebody still wants it. A cancelled one also stops the computer. */
-  private suspend fun <T> wanted(ticket: Ticket, block: suspend () -> T): T = coroutineScope {
-    val watch = watch(ticket)
+  private suspend fun <T> wanted(ticket: Ticket, home: HomeComputer, block: suspend () -> T): T = coroutineScope {
+    val watch = watch(ticket, home)
     try { block() } finally { watch.cancel() }
   }
 
-  private fun CoroutineScope.watch(ticket: Ticket) = launch(Dispatchers.IO) {
+  private fun CoroutineScope.watch(ticket: Ticket, home: HomeComputer) = launch(Dispatchers.IO) {
+    var turns = 0
     while (true) {
       delay(pollMs * 2)
-      if (computer() == null || !queue.isActive(ticket)) throw Withdrawn()
+      // The note itself is looked at less often: it can be a big file.
+      if (!stillWanted(ticket, home, note = ++turns % 5 == 0)) throw Withdrawn()
     }
   }
+
+  private fun stillWanted(ticket: Ticket, home: HomeComputer?, note: Boolean): Boolean =
+    home != null && computer() == home && queue.route?.computer == true && queue.isActive(ticket) && (!note || store.wantsTranscription(ticket))
 
   private suspend fun send(
     service: OpenAiCompatProvider, ticket: Ticket, part: RecordingPart, request: TranscribeRequest, say: (HearingStage, Float) -> Unit,
   ): TranscriptResult? {
-    val audio = File(cache, "qn-heard-${part.asset.sha256.take(16)}.${if ("wav" in part.asset.mime || "wave" in part.asset.mime) "wav" else "m4a"}")
+    val audio = File(cache, "qn-heard-${part.asset.sha256.take(16)}.${KINDS.firstOrNull { (kind, _) -> kind in part.asset.mime }?.second ?: "m4a"}")
     try {
       withContext(Dispatchers.IO) {
         cache.mkdirs()
-        store.useTranscriptionPart(ticket, part.id, ::conditions) { input -> audio.outputStream().use { input.copyTo(it) } }
+        store.useTranscriptionPart(ticket, part.id, ::conditions) { input ->
+          val out = try { audio.outputStream() } catch (full: IOException) { throw NoRoom(full) }
+          out.use {
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+              val read = input.read(buffer)
+              if (read < 0) break
+              try { out.write(buffer, 0, read) } catch (full: IOException) { throw NoRoom(full) }
+            }
+          }
+        }
       }
       return service.transcribeUpload(audio, part.asset.mime, request,
         CompanionUpload(sha256 = part.asset.sha256, name = null, archive = false, maxMinutes = null),
@@ -241,16 +277,25 @@ class ComputerTranscriber(
   private fun TranscriptResult.segments(part: RecordingPart): List<RawSegment> =
     segments.ifEmpty { if (text.isBlank()) emptyList() else listOf(RawSegment(0, part.durationMs, text)) }
 
-  private fun keep(next: NotebookTranscriptions.Waiting, parts: List<RecordingPart>, version: RecordingVersion) {
-    kept.mkdirs()
-    val draft = File(kept, "${next.key}.tmp")
-    draft.writeText(JSON.encodeToString(Kept.serializer(), Kept(next.noteId, next.recordingId, parts, version)))
-    Files.move(draft.toPath(), file(next.key).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+  /** An hour of the computer is in there: on the disk as long as it can be, and otherwise in memory. */
+  private suspend fun keep(next: NotebookTranscriptions.Waiting, parts: List<RecordingPart>, version: RecordingVersion) {
+    val words = Kept(next.noteId, next.recordingId, parts, version)
+    withContext(Dispatchers.IO) {
+      val draft = File(kept, "${next.key}.tmp")
+      try {
+        kept.mkdirs()
+        draft.writeText(JSON.encodeToString(Kept.serializer(), words))
+        Files.move(draft.toPath(), file(next.key).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+      } catch (_: IOException) {
+        draft.delete()
+        unwritten[next.key] = words
+      }
+    }
   }
 
   private suspend fun deliver(next: NotebookTranscriptions.Waiting, ticket: Ticket) {
     val file = file(next.key)
-    val words = withContext(Dispatchers.IO) {
+    val words = unwritten[next.key] ?: withContext(Dispatchers.IO) {
       try { JSON.decodeFromString(Kept.serializer(), file.readText()) } catch (_: Exception) { null }
     }
     if (words == null) {
@@ -259,10 +304,20 @@ class ComputerTranscriber(
       withContext(Dispatchers.IO) { file.delete() }
       return
     }
+    var beside = false
     val outcome = try {
-      val taken = open.receive(words.noteId, words.recordingId, words.parts, words.version)
-      if (taken == false) TranscriptDelivery.DEFERRED else withContext(Dispatchers.IO) {
-        store.completeTranscription(ticket, conditions(), words.version) { taken == null && open.isOpen(it) }
+      // The open note is written by whoever has it, before the queue is asked: so it is asked here whether somebody still wants it.
+      val home = computer()
+      val wanted = withContext(Dispatchers.IO) { stillWanted(ticket, home, note = true) }
+      // Without a computer nothing is decided: another one may be on its way, and these words are good all the same.
+      val taken = if (home == null || queue.route?.computer != true) NotebookSession.Reception.LATER
+        else if (wanted) open.receive(words.noteId, words.recordingId, words.parts, words.version) else null
+      beside = taken == NotebookSession.Reception.BESIDE
+      val saved = beside || taken == NotebookSession.Reception.TAKEN
+      when (taken) {
+        NotebookSession.Reception.LATER -> TranscriptDelivery.DEFERRED
+        NotebookSession.Reception.TOO_LARGE -> { report(ticket, Outcome.FAILED); TranscriptDelivery.REJECTED }
+        else -> withContext(Dispatchers.IO) { store.completeTranscription(ticket, conditions(), words.version) { !saved && open.isOpen(it) } }
       }
     } catch (cancelled: CancellationException) {
       throw cancelled
@@ -275,9 +330,10 @@ class ComputerTranscriber(
       return
     }
     held -= next.key
+    unwritten -= next.key
     withContext(Dispatchers.IO) { file.delete() }
     if (outcome != TranscriptDelivery.CANCELLED && outcome != TranscriptDelivery.REJECTED) {
-      arrived(HeardWords(words.noteId, words.recordingId, outcome == TranscriptDelivery.COMPARE))
+      arrived(HeardWords(words.noteId, words.recordingId, beside || outcome == TranscriptDelivery.COMPARE))
     }
   }
 
@@ -285,6 +341,7 @@ class ComputerTranscriber(
   private suspend fun sweep(waiting: List<NotebookTranscriptions.Waiting>) = withContext(Dispatchers.IO) {
     val keys = waiting.mapTo(hashSetOf()) { it.key }
     held.keys.retainAll(keys)
+    unwritten.keys.retainAll(keys)
     kept.listFiles()?.forEach { if (it.name.substringBefore('.') !in keys) it.delete() }
   }
 
@@ -293,6 +350,8 @@ class ComputerTranscriber(
     /** The companion uses the model which was chosen on it. */
     private const val MODEL = "whisper-1"
     private val JSON = Json { ignoreUnknownKeys = true }
+    /** The companion reads a file by its name. */
+    private val KINDS = listOf("wav" to "wav", "mpeg" to "mp3", "ogg" to "ogg", "opus" to "ogg", "flac" to "flac", "webm" to "webm")
 
     /** Whether a computer answers at [address] and accepts [code]. What it can do, or null when it does not answer. */
     suspend fun check(address: String, code: String, http: TranscriptionHttp = TranscriptionHttp(userAgent = "PampaNotes")): Set<String>? {

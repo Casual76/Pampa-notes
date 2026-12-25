@@ -26,7 +26,9 @@ internal class ComputerLink(
   private val check: suspend (address: String, code: String) -> Set<String>? = { address, code -> ComputerTranscriber.check(address, code) },
 ) {
   data class Linked(val address: String, val outside: String, val voices: Boolean, val tellsVoices: Boolean)
-  enum class Answer { LINKED, SILENT, REFUSED, WRONG_ADDRESS }
+  enum class Answer { LINKED, SILENT, REFUSED, WRONG_ADDRESS, NOT_KEPT }
+  /** What is on the disk, read together: a code never goes with the address of another computer. */
+  private class Kept(val linked: Linked, val code: String?)
 
   private val preferences = context.getSharedPreferences("quaderno.computer", Context.MODE_PRIVATE)
 
@@ -34,32 +36,38 @@ internal class ComputerLink(
   val possible = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
     .requestedPermissions.orEmpty().contains(Manifest.permission.INTERNET)
 
-  var linked by mutableStateOf(read())
+  @Volatile private var now = read()
+  private var opened: Pair<Kept, HomeComputer>? = null
+  var linked by mutableStateOf(now?.linked)
     private set
-  /** The same for the threads which do not draw. */
-  @Volatile private var now = linked
-  @Volatile private var opened: HomeComputer? = null
+  /** For the threads which do not draw. */
   val isLinked get() = now != null
 
-  private fun read(): Linked? = preferences.getString(ADDRESS, null)?.takeIf { possible }?.let {
-    Linked(it, preferences.getString(OUTSIDE, "").orEmpty(), preferences.getBoolean(VOICES, false), preferences.getBoolean(TELLS_VOICES, false))
+  private fun read(): Kept? = preferences.getString(ADDRESS, null)?.takeIf { possible }?.let {
+    Kept(Linked(it, preferences.getString(OUTSIDE, "").orEmpty(), preferences.getBoolean(VOICES, false), preferences.getBoolean(TELLS_VOICES, false)),
+      preferences.getString(CODE, null))
   }
 
   /** With its code. Never on the main thread: the key is asked to the system. */
-  fun computer(): HomeComputer? {
+  @Synchronized fun computer(): HomeComputer? {
     val at = now ?: return null
-    opened?.let { return it }
+    opened?.let { (kept, computer) -> if (kept === at) return computer }
     // A code which cannot be read any more is as a wrong one: the computer refuses, and it is asked for again.
-    val code = preferences.getString(CODE, null)?.let { runCatching { cipher.decrypt(it) }.getOrNull() }.orEmpty()
-    return HomeComputer(at.address, at.outside, code, at.voices).also { if (now == at) opened = it }
+    val code = at.code?.let { runCatching { cipher.decrypt(it) }.getOrNull() }.orEmpty()
+    return HomeComputer(at.linked.address, at.linked.outside, code, at.linked.voices).also { opened = at to it }
   }
 
-  /** It is kept only if it answers, from here or from outside. An empty [code] is the one of before, when the address is the same. */
+  /**
+   * It is kept only if it answers, from here or from outside. An empty [code] is the one of before, but only for the addresses which had it:
+   * a link can come from anybody, and must not carry it somewhere else.
+   */
   suspend fun link(address: String, outside: String, code: String): Answer {
     val home = addressOf(address)
     val away = if (outside.isBlank()) "" else addressOf(outside)
     if (home == null || away == null) return Answer.WRONG_ADDRESS
-    val secret = withContext(Dispatchers.IO) { code.trim().ifEmpty { if (now?.address == home) computer()?.code.orEmpty() else "" } }
+    val secret = withContext(Dispatchers.IO) {
+      code.trim().ifEmpty { computer()?.takeIf { it.address == home && (away.isEmpty() || it.outside == away) }?.code.orEmpty() }
+    }
     val able = try {
       check(home, secret) ?: (if (away.isEmpty()) null else check(away, secret)) ?: return Answer.SILENT
     } catch (cancelled: CancellationException) {
@@ -67,7 +75,14 @@ internal class ComputerLink(
     } catch (failure: Exception) {
       return if (TranscriptionError.from(failure) is TranscriptionError.Unauthorized) Answer.REFUSED else Answer.SILENT
     }
-    val closed = withContext(Dispatchers.IO) { if (secret.isEmpty()) null else cipher.encrypt(secret) }
+    val closed = try {
+      withContext(Dispatchers.IO) { if (secret.isEmpty()) null else cipher.encrypt(secret) }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // The key of the device is not available. Never as it is.
+      return Answer.NOT_KEPT
+    }
     val tells = CompanionFeatures.DIARIZE in able
     preferences.edit {
       putString(ADDRESS, home)
@@ -90,9 +105,9 @@ internal class ComputerLink(
   }
 
   private fun show() {
-    opened = null
-    now = read()
-    linked = now
+    val kept = read()
+    now = kept
+    linked = kept?.linked
   }
 
   companion object {
@@ -107,10 +122,11 @@ internal class ComputerLink(
 
     /** «192.168.1.20:8765» is enough. Null when it is not an address. */
     fun addressOf(typed: String): String? {
-      val text = typed.trim().let { if ("://" in it) it else "http://$it" }
-      val uri = runCatching { URI(text) }.getOrNull() ?: return null
-      if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
-      return text.trimEnd('/').removeSuffix("/v1")
+      val uri = runCatching { URI(typed.trim().let { if ("://" in it) it else "http://$it" }) }.getOrNull() ?: return null
+      val scheme = uri.scheme?.lowercase()
+      if (scheme != "http" && scheme != "https" || uri.host.isNullOrBlank() || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
+      if (uri.port != -1 && uri.port !in 1..65_535 || uri.rawPath.orEmpty().trimEnd('/') !in listOf("", "/v1")) return null
+      return "$scheme://${uri.host.lowercase()}" + if (uri.port == -1) "" else ":${uri.port}"
     }
   }
 }

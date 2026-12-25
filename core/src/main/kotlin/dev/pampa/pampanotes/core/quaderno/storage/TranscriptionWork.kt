@@ -40,6 +40,10 @@ fun NotebookStore.completeTranscription(
   }
 }
 
+/** Whether somebody still wants what is being heard: the note has not been protected or thrown away, and its audio is the same. */
+fun NotebookStore.wantsTranscription(ticket: Ticket): Boolean =
+  onTranscription(ticket.requestKey, ticket.owner, deferred = true, cancelled = false, full = false) { it.wants(ticket) }
+
 internal class TranscriptionWork(
   private val job: TranscriptionJob,
   private val source: TranscriptionSource,
@@ -57,6 +61,8 @@ internal class TranscriptionWork(
       next
     }
   }
+
+  fun wants(ticket: Ticket) = queue.active(ticket) != null && work.permits(source.document.info)
 
   fun part(ticket: Ticket, partId: String, current: () -> Conditions): TranscriptionPart? {
     if (!job.readInput || queue.active(ticket)?.phase(ticket.pass) != Phase.RUNNING ||

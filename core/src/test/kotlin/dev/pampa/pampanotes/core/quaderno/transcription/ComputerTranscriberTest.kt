@@ -44,13 +44,24 @@ class ComputerTranscriberTest {
 
   /** The app as it is after a restart: the same files, and nothing in memory. */
   private fun device(): Device {
-    val queue = NotebookTranscriptions(ledger, { TranscriptionPreferences(paired = home != null) }, { !it.locked })
+    val queue = NotebookTranscriptions(ledger, { TranscriptionPreferences(paired = home != null) }, { !it.locked && it.trashedAt == null })
     return Device(NotebookStore(root, queue), queue).also { it.store.catalog() }
   }
 
   private var closed = object : OpenNote {
     override fun isOpen(noteId: String) = false
-    override suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion): Boolean? = null
+    override suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion): NotebookSession.Reception? = null
+  }
+
+  /** The note on the screen, which can be too busy to listen. */
+  private class Screen(val session: NotebookSession) : OpenNote {
+    var free = true
+    override fun isOpen(noteId: String) = noteId == session.noteId
+    override suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion): NotebookSession.Reception? = when {
+      !isOpen(noteId) -> null
+      !free -> NotebookSession.Reception.LATER
+      else -> session.receiveTranscript(recordingId, parts, version).let { if (session.flush()) it else NotebookSession.Reception.LATER }
+    }
   }
 
   private fun transcriber(device: Device, open: OpenNote = closed) =
@@ -151,10 +162,80 @@ class ComputerTranscriberTest {
         else -> words("Bene.")
       }
     }
-    transcriber(device).run()
+    val hears = transcriber(device)
+    hears.run()
+    // The good one does not wait for it, and it is not sent again at once.
+    assertEquals("Bene.", device.store.versions(good).single().text)
+    assertEquals(1, sent.get())
+    assertEquals(ComputerState.Away(1), hears.state.value)
+    repeat(3) { hears.run() }
     assertEquals(ComputerTranscriber.MAX_LOSSES, sent.get())
     assertEquals(broken.info.id, device.queue.waiting().single { it.failed }.noteId)
-    assertEquals("Bene.", device.store.versions(good).single().text)
+    assertEquals(ComputerState.Idle, hears.state.value)
+  }
+
+  @Test fun aNoteWhichIsProtectedOrChangedInTheMeantimeTakesNothing() = runBlocking {
+    answering()
+    for (change in listOf<suspend (NotebookSession) -> Unit>(
+      { it.changeLock(true) { true } },
+      { it.trimRecordingPart(it.state.value.document.recordings.single().id, it.state.value.document.recordings.single().parts.single().id, 100, 800) },
+      { it.removeRecording(it.state.value.document.recordings.single().id) },
+      { ledger.update { queue -> queue.cancel(queue.jobs.keys) } },
+    )) {
+      val device = device()
+      val note = device.lesson("uno${sent.get()}")
+      val session = NotebookSession(device.store.load(note.info.id), device.store::save)
+      val screen = Screen(session)
+      answer = { runBlocking { change(session); session.flush() }; words("Troppo tardi.") }
+      val hears = transcriber(device, screen)
+      withTimeout(20_000) { hears.run() }
+      assertTrue(session.state.value.document.recordings.all { it.versions.isEmpty() })
+      assertTrue(device.store.load(note.info.id).recordings.all { it.versions.isEmpty() })
+      assertTrue("nobody waits for it", device.queue.waiting().isEmpty())
+      hears.run()
+      assertTrue(kept.list()!!.isEmpty() && arrived.isEmpty())
+    }
+  }
+
+  @Test fun anotherComputerDoesNotGetWhatWasBegunWithTheFirst() = runBlocking {
+    answering()
+    val device = device()
+    val note = device.lesson("uno", "due")
+    val first = server.url("")
+    val other = TinyHttpServer()
+    other.respond { if (it.path == "/health") TinyHttpServer.Response(200, """{"features":[]}""") else if (it.method == "POST") words("Dall'altro.") else TinyHttpServer.Response(200, "{}") }
+    answer = { home = HomeComputer(other.url(""), code = "altro"); Thread.sleep(400); words("Dal primo.") }
+    transcriber(device).run()
+    assertEquals("only what was on its way", 1, server.requests.count { it.path == "/v1/audio/transcriptions" })
+    assertTrue(other.requests.none { it.header("Authorization") == "Bearer segreto" })
+    assertTrue(first != other.url(""))
+    assertEquals("Dall'altro.\n\nDall'altro.", device.store.versions(note).single().text)
+    other.close()
+  }
+
+  @Test fun wordsWhichCannotBeWrittenOnTheDiskAreNotAskedForTwice() = runBlocking {
+    answering()
+    val device = device()
+    val note = device.lesson("uno")
+    // A file is where the folder should be: nothing can be written in it.
+    val blocked = folder.newFile()
+    val session = NotebookSession(device.store.load(note.info.id), device.store::save)
+    val screen = Screen(session).also { it.free = false }
+    val hears = ComputerTranscriber(device.store, device.queue, blocked, cache, { home }, screen, { "" }, arrived::add, reachable = { there }, pollMs = 40)
+    hears.run()
+    assertTrue(hears.holding)
+    screen.free = true
+    hears.run()
+    assertEquals(1, sent.get())
+    assertEquals("Ciao a tutti.", session.state.value.document.recordings.single().versions.single().text)
+    assertFalse(hears.holding)
+    // And without room for the audio nothing is sent, and nothing is said to be broken.
+    device.lesson("due")
+    val full = ComputerTranscriber(device.store, device.queue, kept, blocked, { home }, closed, { "" }, arrived::add, reachable = { there }, pollMs = 40)
+    full.run()
+    assertEquals(ComputerState.NoRoom, full.state.value)
+    assertEquals(1, sent.get())
+    assertFalse(device.queue.waiting().single().failed)
   }
 
   @Test fun aRecordingWithoutWordsWaitsForWhoeverAsksAgain() = runBlocking {
@@ -188,12 +269,7 @@ class ComputerTranscriberTest {
     val device = device()
     val note = device.lesson("uno")
     val session = NotebookSession(device.store.load(note.info.id), device.store::save)
-    val open = object : OpenNote {
-      var free = false
-      override fun isOpen(noteId: String) = noteId == session.noteId
-      override suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion): Boolean? =
-        if (!isOpen(noteId)) null else free && session.receiveTranscript(recordingId, parts, version) && session.flush()
-    }
+    val open = Screen(session).also { it.free = false }
     val hears = transcriber(device, open)
     hears.run()
     assertEquals("the words wait here", 1, kept.list()!!.size)

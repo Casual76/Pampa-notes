@@ -71,6 +71,7 @@ import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
 import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.transcription.LocalMode
 import dev.pampa.pampanotes.quaderno.diagnostics.ObserveEditorFrameMetrics
 import dev.pampa.pampanotes.quaderno.editor.BesideWords
 import dev.pampa.pampanotes.quaderno.editor.FullScreenBars
@@ -606,9 +607,10 @@ private fun NotebookPages(
         computerStatus = { computerStatus(model.computerLink.linked, model.computerWork.state.collectAsState().value) },
         onComputer = if (model.computerLink.possible) ({ model.showComputer(true) }) else null,
         transcribeLocalMode = model.device.transcribeLocalMode,
-        onTranscribeLocalMode = model.device::chooseTranscribeLocalMode,
+        // Nothing on the device can transcribe yet. Whoever had asked for it can still take it back.
+        onTranscribeLocalMode = (model.device::chooseTranscribeLocalMode).takeUnless { model.computerLink.possible && model.device.transcribeLocalMode == LocalMode.OFF },
         transcribeOnPc = model.device.transcribeOnPc,
-        onTranscribeOnPc = model.device::chooseTranscribeOnPc,
+        onTranscribeOnPc = (model.device::chooseTranscribeOnPc).takeUnless { model.computerLink.possible },
         readPurgedCount = model::readPurgedCount,
         onCompactPurged = model::compactPurgedTombstones,
         onRebuildSearchIndex = model::rebuildSearchIndex,

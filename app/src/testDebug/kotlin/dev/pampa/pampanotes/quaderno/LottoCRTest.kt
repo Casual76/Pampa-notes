@@ -12,8 +12,11 @@ import dev.pampa.pampanotes.core.quaderno.storage.BatchAction
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.transcription.ComputerState
+import dev.pampa.pampanotes.core.quaderno.transcription.Hearing
+import dev.pampa.pampanotes.core.quaderno.transcription.HearingStage
 import dev.pampa.pampanotes.core.transcription.TranscriptionError
 import dev.pampa.pampanotes.quaderno.computer.ComputerLink
+import dev.pampa.pampanotes.quaderno.computer.ComputerWorkService
 import java.io.DataInputStream
 import java.io.File
 import java.net.InetAddress
@@ -125,7 +128,8 @@ class LottoCRTest {
   @Test fun anAddressIsWhatOneTypes() {
     assertEquals("http://192.168.1.20:8765", ComputerLink.addressOf(" 192.168.1.20:8765/ "))
     assertEquals("https://casa.ts.net", ComputerLink.addressOf("https://casa.ts.net/v1"))
-    for (wrong in listOf("", "  ", "casa mia", "ftp://casa", "http://chi:segreto@casa", "casa?x=1")) assertNull(wrong, ComputerLink.addressOf(wrong))
+    assertEquals("http://casa:1", ComputerLink.addressOf("HTTP://Casa:1"))
+    for (wrong in listOf("", "  ", "casa mia", "ftp://casa", "http://chi:segreto@casa", "casa?x=1", "casa:70000", "casa/altro/..")) assertNull(wrong, ComputerLink.addressOf(wrong))
   }
 
   @Test fun itIsKeptOnlyWhenItAnswersAndItsCodeIsClosed() = runBlocking {
@@ -148,11 +152,18 @@ class LottoCRTest {
     val again = link()
     assertEquals("segreto", again.computer()!!.code)
     assertTrue(again.computer()!!.voices && again.linked!!.tellsVoices)
-    // The code of before is not asked for again, but another computer does not get it.
+    // The code of before is not asked for again, but another computer does not get it: not even as the address away from home.
     asked.clear()
-    link.link("spento:1", "vicino:1", "")
+    link.link("spento:1", "lontano:1", "")
+    link.link("spento:1", "ostile:1", "")
     link.link("altrove:1", "", "")
-    assertEquals(listOf("segreto", "segreto", ""), asked.map { it.second })
+    assertEquals(listOf("http://spento:1" to "segreto", "http://lontano:1" to "segreto", "http://spento:1" to "", "http://ostile:1" to "", "http://altrove:1" to ""), asked)
+    // The new code takes the place of the old one at once.
+    link.link("altrove:1", "", "nuovo")
+    assertEquals("nuovo", link.computer()!!.code)
+    assertFalse("nuovo" in link.computer().toString())
+    val broken = ComputerLink(app, object : SecretCipher { override fun encrypt(plain: String) = error("no key"); override fun decrypt(blob: String): String? = null }) { _, _ -> emptySet() }
+    assertEquals(ComputerLink.Answer.NOT_KEPT, broken.link("casa:1", "", "segreto"))
     link.unlink()
     assertNull(link.linked)
     assertNull(link().computer())
@@ -182,6 +193,32 @@ class LottoCRTest {
     assertEquals("the first is not asked for again", 2, computer.heard.get())
     assertEquals("the library knows", "La luce.", words("a"))
     until("at rest") { model.computerWork.state.value == ComputerState.Idle }
+  }
+
+  /** Android closes the app when a service which it has let begin goes away before it says so, and a notice nobody can remove would stay. */
+  @Test fun theServiceLastsAsLongAsTheWork() {
+    val notices = org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+    val shadow = org.robolectric.Shadows.shadowOf(app)
+    fun working(fraction: Float) = ComputerState.Working(Hearing("n", "r", HearingStage.LISTENING, fraction))
+    rule.runOnUiThread {
+      // It has not begun yet, and it is already over: nobody stops it, and it ends by itself.
+      ComputerWorkService.follow(app, working(.1f))
+      ComputerWorkService.follow(app, working(.5f))
+      assertEquals("no notice without it", 0, notices.size())
+      ComputerWorkService.follow(app, ComputerState.Idle)
+      assertNull(shadow.nextStoppedService)
+      val service = org.robolectric.Robolectric.buildService(ComputerWorkService::class.java).create()
+      service.get().onStartCommand(android.content.Intent(), 0, 1)
+      assertTrue(org.robolectric.Shadows.shadowOf(service.get()).isStoppedBySelf)
+      ComputerWorkService.follow(app, working(.1f))
+      val second = org.robolectric.Robolectric.buildService(ComputerWorkService::class.java).create()
+      second.get().onStartCommand(android.content.Intent(), 0, 2)
+      assertFalse(org.robolectric.Shadows.shadowOf(second.get()).isStoppedBySelf)
+      assertEquals(0x5150, org.robolectric.Shadows.shadowOf(second.get()).lastForegroundNotificationId)
+      ComputerWorkService.follow(app, ComputerState.Idle)
+      assertTrue(org.robolectric.Shadows.shadowOf(second.get()).isStoppedBySelf)
+      second.destroy()
+    }
   }
 
   @Test fun theComputerIsLinkedFromTheSettings() {

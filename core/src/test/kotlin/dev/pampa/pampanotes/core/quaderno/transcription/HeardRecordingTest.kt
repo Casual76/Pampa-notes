@@ -62,6 +62,25 @@ class HeardRecordingTest {
     assertEquals(listOf(2_000L, 3_000L, 9_000L), heard.moments().map { it.third })
   }
 
+  @Test fun aCutLeavesNumbersAndTimesInTheirPlace() {
+    val cut = part("p1", from = 2_000, to = 10_000)
+    // Nobody knows when «3,14» was said, and it is between two words which are kept.
+    val segment = said("ecco vale 3,14 circa", 1_000, 5_000).let { it.copy(words = it.words.filter { word -> word.text != "3,14" }) }
+    val heard = version(HeardPart(cut, listOf(segment, said("poi", 6_500, 7_000))))
+    assertEquals("vale 3,14 circa poi", heard.text)
+    assertEquals(2_000L, heard.anchors.first().audio.startMs)
+    // Who spoke only in what was cut away is not there, and the other one has no number.
+    assertTrue(version(HeardPart(cut, listOf(said("prima", 0, 1_000, "A"), said("dopo", 3_000, 4_000, "B")))).voices.isEmpty())
+  }
+
+  @Test fun aDayOfWordsKeepsAMomentForEverySentence() {
+    val long = RecordingPart("p1", first.asset, 200_000_000)
+    val heard = version(HeardPart(long, List(7_000) { said("uno due tre quattro cinque sei sette otto nove", it * 10_000L, it * 10_000L + 9_000) }))
+    assertEquals(7_000, heard.anchors.size)
+    // Half of a letter cannot be written.
+    assertEquals("a?b", version(HeardPart(first, listOf(said("x", 0, 900, aligned = false).copy(text = "a\uD800b")))).text.replace('\uFFFD', '?'))
+  }
+
   @Test fun theVoicesAreNamedPartByPart() {
     val heard = version(
       HeardPart(first, listOf(said("Chi sa?", 0, 1_000, "A"), said("Dica.", 1_000, 2_000, "A"), said("Io.", 2_000, 3_000, "B"))),

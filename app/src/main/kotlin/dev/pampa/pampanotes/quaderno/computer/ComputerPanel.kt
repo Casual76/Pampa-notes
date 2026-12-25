@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.quaderno.computer
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
@@ -12,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
@@ -30,6 +32,7 @@ internal fun computerStatus(link: ComputerLink.Linked?, state: ComputerState): S
   link == null -> stringResource(R.string.qlottocr_none)
   state is ComputerState.Away -> pluralStringResource(R.plurals.qlottocr_away, state.waiting, state.waiting)
   state is ComputerState.Refused -> stringResource(R.string.qlottocr_refused)
+  state is ComputerState.NoRoom -> stringResource(R.string.qlottocr_no_room)
   state is ComputerState.Working -> said(LocalContext.current, state)
   else -> stringResource(R.string.qlottocr_ready)
 }
@@ -57,7 +60,7 @@ internal fun ComputerPanel(
     }) {
       FluidListGroup {
         FluidListRow(title = linked.address.substringAfter("://"), subtitle = computerStatus(linked, state), onClick = { changing = true },
-          modifier = Modifier.testTag("qcomputer:address").semantics { liveRegion = LiveRegionMode.Polite })
+          modifier = Modifier.testTag("qcomputer:address").semantics { if (state !is ComputerState.Working) liveRegion = LiveRegionMode.Polite })
         FluidListDivider()
         FluidToggleRow(stringResource(R.string.qlottocr_automatic), automatic, onAutomatic,
           subtitle = stringResource(R.string.qlottocr_automatic_detail), modifier = Modifier.testTag("qcomputer:automatic"))
@@ -67,7 +70,7 @@ internal fun ComputerPanel(
             subtitle = stringResource(R.string.qlottocr_voices_detail), modifier = Modifier.testTag("qcomputer:voices"))
         }
       }
-      if (state is ComputerState.Away || state is ComputerState.Refused) {
+      if (state is ComputerState.Away || state is ComputerState.Refused || state is ComputerState.NoRoom) {
         FluidButton(stringResource(R.string.qlottocr_again), onChanged, style = FluidButtonStyle.Tinted, fillWidth = true,
           grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("qcomputer:again"))
       }
@@ -91,13 +94,15 @@ private fun ComputerAddress(title: String, linked: ComputerLink.Linked?, link: C
     val whole = ComputerLink.pasted(text)
     if (whole == null) address = text else {
       address = whole.url
-      whole.remoteUrl?.let { outside = it }
-      whole.token?.let { code = it }
+      // All of it is of this computer: nothing is left of another one.
+      outside = whole.remoteUrl.orEmpty()
+      code = whole.token.orEmpty()
     }
   }
   fun ask() {
-    if (asking) return
+    if (asking || address.isBlank()) return
     asking = true
+    answer = null
     scope.launch {
       try {
         val said = link.link(address, outside, code)
@@ -111,20 +116,22 @@ private fun ComputerAddress(title: String, linked: ComputerLink.Linked?, link: C
       fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("qcomputer:link"))
     FluidButton(stringResource(R.string.qn_cancel), onCancel, style = FluidButtonStyle.Plain, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
   }) {
-    val plain = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false)
+    val plain = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next)
     FluidTextField(address, ::typed, label = stringResource(R.string.qlottocr_address), singleLine = true, keyboardOptions = plain,
       modifier = Modifier.fillMaxWidth().testTag("qcomputer:home"))
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
       FluidTextField(code, { code = it; answer = null }, label = stringResource(if (linked == null) R.string.qlottocr_code else R.string.qlottocr_code_same),
-        singleLine = true, secret = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        singleLine = true, secret = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Next),
         modifier = Modifier.fillMaxWidth().testTag("qcomputer:code"))
     }
-    FluidTextField(outside, { outside = it; answer = null }, label = stringResource(R.string.qlottocr_outside), singleLine = true, keyboardOptions = plain,
+    FluidTextField(outside, { outside = it; answer = null }, label = stringResource(R.string.qlottocr_outside), singleLine = true, keyboardOptions = plain.copy(imeAction = ImeAction.Done),
+      keyboardActions = KeyboardActions(onDone = { ask() }),
       modifier = Modifier.fillMaxWidth().testTag("qcomputer:outside"))
     val wrong = when (answer) {
       ComputerLink.Answer.SILENT -> R.string.qlottocr_silent
       ComputerLink.Answer.REFUSED -> R.string.qlottocr_wrong_code
       ComputerLink.Answer.WRONG_ADDRESS -> R.string.qlottocr_wrong_address
+      ComputerLink.Answer.NOT_KEPT -> R.string.qlottocr_not_kept
       else -> null
     }
     if (wrong != null) FluidInlineMessage(message = stringResource(wrong), tone = FluidTone.Danger,

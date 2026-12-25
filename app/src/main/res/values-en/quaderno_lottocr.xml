@@ -34,4 +34,7 @@
   <string name="qlottocr_arrived">The recording has become text</string>
   <string name="qlottocr_arrived_beside">Another transcript has arrived. The one you had chosen stays.</string>
   <string name="qlottocr_voice">Voice %1$d</string>
+  <string name="qlottocr_no_room">There is no room to prepare the audio to send</string>
+  <string name="qlottocr_not_kept">This device cannot keep the code safe. Try again after restarting it.</string>
+  <string name="qlottocr_waits_code">The computer wants another code</string>
 </resources>
