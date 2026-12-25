@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
@@ -152,6 +153,52 @@ class LottoCWTest {
     assertEquals(69_000L, ListeningPlaces(preferences).newest().single().positionMs)
   }
 
+  /** A recording is moved, and what the player says a moment later is still of the note of before. */
+  @Test fun aRecordingWhichIsMovedGoesOnFromThere() {
+    val store = NotebookStore(directory)
+    val a = store.save(lesson("a", words = "Qui"), mapOf(NotebookArchive.sha256(sound) to sound))
+    store.save(NotebookDocument(NoteInfo("b", "Altra"), pages = listOf(NotePage(text = PageText("Là")))), emptyMap())
+    ListeningPlaces(preferences).follow(a, playing("p2-a", 60_000))
+    start()
+    rule.runOnUiThread { model.open("a") }
+    ready()
+    model.listeningPlaces.follow(lesson("z").copy(recordings = a.recordings), playing("p2-a", 90_000).copy(noteId = "a"))
+    rule.runOnUiThread { model.moveRecording("r-a", "b") }
+    ready()
+    rule.runOnUiThread { model.close() }
+    ready()
+    val b = store.load("b")
+    val place = model.listeningPlaces.newest().single()
+    assertEquals(listOf("b", b.recordings.single().id, 60_000L), place.run { listOf(noteId, recordingId, positionMs) })
+    assertNotNull(model.listeningPlaces.of(b, b.recordings.single()))
+  }
+
+  /** What was changed here was thrown away: on the disk the recording is whole. */
+  @Test fun aConflictDoesNotForgetAVoiceWhichIsStillThere() {
+    val store = NotebookStore(directory)
+    val a = store.save(lesson("a", words = "Qui"), mapOf(NotebookArchive.sha256(sound) to sound))
+    ListeningPlaces(preferences).follow(a, playing("p1-a", 300_000))
+    start()
+    rule.runOnUiThread { model.open("a") }
+    ready()
+    store.save(a.copy(pages = listOf(NotePage(text = PageText("Dal disco")))), emptyMap())
+    rule.runOnUiThread { model.session!!.removeRecording("r-a") }
+    rule.waitUntil(20_000L) { ShadowLooper.idleMainLooper(); model.session?.state?.value?.save == SaveState.CONFLICT }
+    rule.runOnUiThread { model.resolveConflictUseDisk() }
+    ready()
+    val now = model.session!!.state.value.document
+    assertNotNull(model.listeningPlaces.of(now, now.recordings.single()))
+  }
+
+  @Test fun aNoteWhichCannotBeReadTodayIsNotForgotten() {
+    val store = NotebookStore(directory)
+    val a = store.save(lesson("a"), mapOf(NotebookArchive.sha256(sound) to sound))
+    ListeningPlaces(preferences).follow(a, playing("p1-a", 300_000))
+    File(directory, "a.pn").writeText("illeggibile")
+    start()
+    assertEquals(1, ListeningPlaces(preferences).newest().size)
+  }
+
   @Test fun aLessonWhichIsOverIsNotOffered() {
     val note = lesson()
     val voice = note.recordings.single()
@@ -180,8 +227,16 @@ class LottoCWTest {
     assertNull(places.of(note, voice.copy(parts = listOf(voice.parts[0], voice.parts[1].copy(trimEndMs = 65_000)))))
     places.settle(note.copy(recordings = listOf(voice.copy(parts = listOf(voice.parts[0].copy(trimEndMs = 300_000), voice.parts[1])))))
     assertEquals(360_000L, ListeningPlaces(preferences).newest().single().heardMs)
-    places.moved("r-a", "b", locked = false)
-    assertEquals("b", ListeningPlaces(preferences).newest().single().noteId)
+    // In another note it has another name, and so have its parts.
+    val there = lesson("b").let { it.copy(recordings = listOf(Recording("altra", "Altra", emptyList()), voice.copy(id = "nuova", parts = voice.parts.map { part -> part.copy(id = "n-${part.id}") }))) }
+    places.moved(voice, there)
+    assertEquals(listOf("b", "nuova", "n-p2-a"), ListeningPlaces(preferences).newest().single().run { listOf(noteId, recordingId, partId) })
+    assertNotNull(places.of(there, there.recordings.last()))
+    // Its file is away: it is not offered, and it is not forgotten.
+    places.settle(there.copy(missingMedia = setOf(voice.parts[0].asset.sha256)))
+    assertTrue(ListeningPlaces(preferences).newest().single().away)
+    places.settle(there)
+    assertFalse(ListeningPlaces(preferences).newest().single().away)
     places.settle(note.copy(recordings = emptyList()))
     assertEquals("it is of another note", 1, places.newest().size)
     places.keepOnly(setOf("a"))
@@ -190,12 +245,13 @@ class LottoCWTest {
 
   @Test fun aDamagedPreferenceIsOnlyForgotten() {
     for (row in listOf("""["a","r","p",60000,60000]""", """[null,"r","p",60000,60000,1]""", """["a","r","p","x",60000,1]""", """["a","r","p",-5,60000,1]""", """["a","r","p",60000,0,1]""",
-      """["a","r","p",60000,60000,9223372036854775807]""", """{"a":1}""")) {
+      """["a","r","p",60000,60000,9223372036854775807]""", """["a","r","p",60000,60000,1,true,2]""", """{"a":1}""")) {
       preferences.edit().putString("listening", "[$row]").commit()
       assertTrue(row, ListeningPlaces(preferences).newest().isEmpty())
     }
-    preferences.edit().putString("listening", """[["a","r","p",60000,60000,1]]""").commit()
-    assertEquals(1, ListeningPlaces(preferences).newest().size)
+    preferences.edit().putString("listening", """[["a","r","p",60000,60000,5000000000]]""").commit()
+    // The clock of a tablet which was off for months goes back for a moment.
+    assertEquals(1, ListeningPlaces(preferences) { 1_000L }.newest().size)
   }
 
   @Test fun aNoteWhichIsOnlyAVoiceOpensOnIt() {

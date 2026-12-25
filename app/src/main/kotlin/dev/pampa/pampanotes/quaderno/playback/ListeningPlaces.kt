@@ -11,8 +11,11 @@ import dev.pampa.pampanotes.core.quaderno.model.Recording
 import dev.pampa.pampanotes.quaderno.editor.heardTime
 import org.json.JSONArray
 
-/** Where a recording was left: a part, and a point of its file. [heardMs] is the same point in the time of all of it, and [at] when it was. */
-internal data class ListeningPlace(val noteId: String, val recordingId: String, val partId: String, val positionMs: Long, val heardMs: Long, val at: Long)
+/**
+ * Where a recording was left: a part, and a point of its file. [heardMs] is the same point in the time of all of it, and [at] when it was. [away]: its file
+ * is not on this device now, and can come back.
+ */
+internal data class ListeningPlace(val noteId: String, val recordingId: String, val partId: String, val positionMs: Long, val heardMs: Long, val at: Long, val away: Boolean = false)
 
 /**
  * Lotto CW · Where each recording was left, on this device: a lesson which was interrupted on the bus goes on from there. A note which is protected is
@@ -34,17 +37,19 @@ internal class ListeningPlaces(private val preferences: SharedPreferences, priva
     // A damaged preference is a place which was forgotten, and nothing more.
     val rows = runCatching { preferences.getString(KEY, null)?.takeIf { it.length <= 64 * 1024 }?.let(::JSONArray) }.getOrNull()
     if (rows != null) for (i in maxOf(0, rows.length() - CAPACITY) until rows.length()) {
-      val row = rows.optJSONArray(i)?.takeIf { it.length() == 6 } ?: continue
+      val row = rows.optJSONArray(i)?.takeIf { it.length() in 6..7 } ?: continue
       val ids = List(3) { row.opt(it) as? String }.filterNotNull().filter(NotebookDocument::validId)
       val times = List(3) { row.opt(3 + it) as? Number }.filterNotNull().map { it.toLong() }
-      if (ids.size != 3 || times.size != 3 || times[0] < 0 || times[1] < LEAST_MS || times[2] !in 1..now() + 86_400_000L) continue
-      places[ids[1]] = ListeningPlace(ids[0], ids[1], ids[2], times[0], times[1], times[2])
+      if (ids.size != 3 || times.size != 3 || times[0] < 0 || times[1] < LEAST_MS || times[2] !in 1..LATEST) continue
+      places[ids[1]] = ListeningPlace(ids[0], ids[1], ids[2], times[0], times[1], times[2], away = row.optBoolean(6))
     }
   }
 
   /** What the player says, many times in a second. It is written now and then, and when the voice stops. */
   fun follow(note: NotebookDocument, playback: Playback) {
     val partId = playback.partId ?: return flush()
+    // It is still what was heard a moment ago in the note of before, and two notes can have the same parts.
+    if (playback.noteId != null && playback.noteId != note.info.id) return
     if (playback.loading || playback.failed) return
     val recording = note.recordings.firstOrNull { voice -> voice.parts.any { it.id == partId } } ?: return
     val part = recording.parts.first { it.id == partId }
@@ -71,15 +76,23 @@ internal class ListeningPlaces(private val preferences: SharedPreferences, priva
     }
     unwritten = unwritten || before?.positionMs != place.positionMs || before.partId != partId
     val last = written
-    if (before == null || last?.recordingId != recording.id || last.partId != partId || kotlin.math.abs(last.positionMs - place.positionMs) >= EVERY_MS || !playback.playing) flush()
+    if (before == null || last?.recordingId != recording.id || last.partId != partId || kotlin.math.abs(last.positionMs - place.positionMs) >= EVERY_MS || !playback.playing) {
+      // While it is heard nobody looks at where it was left: it is only written.
+      if (before == null || !playback.playing) version++
+      keep()
+    }
   }
 
   /** The voice has stopped, or the app may be closed from here on. */
   fun flush() {
     if (!unwritten) return
-    written = places.values.lastOrNull()
     version++
-    write()
+    keep()
+  }
+
+  private fun keep() {
+    written = places.values.lastOrNull()
+    if (unwritten) write()
   }
 
   /** Null when there is nothing to go back to: it was never begun, it is over, or that part is not there any more. */
@@ -95,21 +108,29 @@ internal class ListeningPlaces(private val preferences: SharedPreferences, priva
   /** From the last one which was heard. None of a protected note. */
   fun newest(): List<ListeningPlace> = places.values.toList().asReversed()
 
-  /** The note as it is left: since they were heard, its recordings can be cut or gone. */
+  /** The note as it is on the disk: since they were heard, its recordings can be cut or gone. */
   fun settle(note: NotebookDocument) = change { kept ->
     for (place in kept.values.filter { it.noteId == note.info.id }) {
-      val now = note.recordings.firstOrNull { it.id == place.recordingId }?.let { of(note, it) }
+      val recording = note.recordings.firstOrNull { it.id == place.recordingId }
+      val part = recording?.parts?.firstOrNull { it.id == place.partId }
+      val now = when {
+        part == null -> null
+        part.needsReview || part.asset.sha256 in note.missingMedia -> place.copy(away = true)
+        else -> of(note, recording)?.copy(away = false)
+      }
       if (now == null) kept.remove(place.recordingId) else kept[place.recordingId] = now
     }
   }
 
-  /** A recording is in another note now. */
-  fun moved(recordingId: String, noteId: String, locked: Boolean) {
-    val place = (places[recordingId] ?: secret[recordingId])?.copy(noteId = noteId) ?: return
-    if (locked) hidden += noteId
+  /** [before] is in [target] now, the last one of its recordings, and there it has another name, and its parts too. */
+  fun moved(before: Recording, target: NotebookDocument) {
+    val old = places[before.id] ?: secret[before.id] ?: return
+    val locked = target.info.locked
+    val part = target.recordings.lastOrNull()?.parts?.getOrNull(before.parts.indexOfFirst { it.id == old.partId })
+    if (locked) hidden += target.info.id
     change { kept ->
-      kept.remove(recordingId)
-      if ((kept === secret) == locked) kept.add(place)
+      kept.remove(before.id)
+      if (part != null && (kept === secret) == locked) kept.add(old.copy(noteId = target.info.id, recordingId = target.recordings.last().id, partId = part.id))
     }
   }
 
@@ -159,7 +180,7 @@ internal class ListeningPlaces(private val preferences: SharedPreferences, priva
   private fun write() {
     unwritten = false
     val rows = JSONArray()
-    for (place in places.values) rows.put(JSONArray().put(place.noteId).put(place.recordingId).put(place.partId).put(place.positionMs).put(place.heardMs).put(place.at))
+    for (place in places.values) rows.put(JSONArray().put(place.noteId).put(place.recordingId).put(place.partId).put(place.positionMs).put(place.heardMs).put(place.at).apply { if (place.away) put(true) })
     preferences.edit { putString(KEY, rows.toString()) }
   }
 
@@ -169,5 +190,7 @@ internal class ListeningPlaces(private val preferences: SharedPreferences, priva
     /** Nearer than this to the beginning or to the end it is not in the middle. */
     const val LEAST_MS = 15_000L
     const val EVERY_MS = 10_000L
+    /** The clock of a device can be wrong for a while, but not by a century. */
+    const val LATEST = 4_102_444_800_000L
   }
 }

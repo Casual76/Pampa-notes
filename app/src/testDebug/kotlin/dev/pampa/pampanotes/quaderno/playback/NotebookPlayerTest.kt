@@ -41,7 +41,8 @@ class NotebookPlayerTest {
     NotebookPlayer(store, { cache }, { worker.also { startups++ } },
       StandardTestDispatcher(copies), { FakeTrack().also(tracks::add) }, { shutdowns++ }, route)
   }
-  private val state get() = player.state.value
+  /** The note is always the one which was asked for. */
+  private val state get() = player.state.value.copy(noteId = null)
   private val note by lazy {
     val sources = listOf("prima", "seconda", "altra").map { id ->
       files.newFile(id).apply { writeText(id) }
@@ -1525,6 +1526,29 @@ class NotebookPlayerTest {
     drain()
     assertFalse(state.preview)
     assertEquals(Rest.Never, state.rest)
+  }
+
+  /** A cut which was tried to its end is still a try for whoever asks to hear it again from the headphones. */
+  @Test fun aTryWhichIsOverIsStillATry() {
+    player.play(note, "seconda", preview = true)
+    drain()
+    tracks.last().ready(1000)
+    assertEquals(note.info.id, player.state.value.noteId)
+    tracks.last().listener.completed()
+    drain()
+    assertTrue(state.preview)
+    player.resume()
+    drain()
+    assertTrue(state.preview)
+    tracks.last().ready(1000)
+    tracks.last().listener.completed()
+    drain()
+    player.seek(200)
+    drain()
+    assertTrue(state.preview)
+    player.play(note, "seconda")
+    drain()
+    assertFalse(state.preview)
   }
 
   @Test fun theVoiceStopsByItself() {
