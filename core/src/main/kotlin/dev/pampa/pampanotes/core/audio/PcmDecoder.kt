@@ -204,6 +204,8 @@ object PcmDecoder {
               buffer.position(bufferInfo.offset)
               buffer.limit(bufferInfo.offset + bufferInfo.size)
               sink(PcmFrames.toMono16(buffer.order(ByteOrder.nativeOrder()), outEncoding, outChannels), outRate)
+              // Chi riceve i campioni puo' metterci del suo: quel tempo non e' silenzio del decoder.
+              lastNews = System.nanoTime()
             }
             decoder.releaseOutputBuffer(outputIndex, false)
             if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) sawOutputEnd = true

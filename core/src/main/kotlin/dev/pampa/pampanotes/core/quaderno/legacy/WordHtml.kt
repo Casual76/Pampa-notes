@@ -245,7 +245,12 @@ object WordHtml {
       when (localName) {
         "p" -> paragraphs.removeLastOrNull()?.let { ended ->
           val around = paragraphs.lastOrNull()
-          if (around == null) place(ended) else { around.boxes += ended; around.boxes += ended.boxes }
+          // The words of a cell are of that cell, also in a table which is in a box.
+          if (around == null || cell != null) place(ended) else {
+            around.boxes += ended
+            around.boxes += ended.boxes
+            ended.boxes.clear()
+          }
         }
         "r" -> looks[looks.lastIndex] = null
         "txbxContent" -> if (looks.size > 1) looks.removeAt(looks.lastIndex)
@@ -356,7 +361,7 @@ object WordHtml {
     val at = code?.and(0xFF) ?: return ""
     if (font.equals("Symbol", true)) return SYMBOLS.getOrNull(at)?.takeIf { it != ' ' }?.toString() ?: SIGNS[at].orEmpty()
     if (font?.startsWith("Wingdings", true) == true) return when (at) { 0xFC -> "✓"; 0xFB -> "✗"; 0xFE -> "☑"; 0xA8, 0x6F -> "☐"; 0xE0, 0xE8, 0xF0 -> "→"; else -> "•" }
-    return if (code >= 0xF000) "•" else String(Character.toChars(code))
+    return if (code in 0x20 until 0xD800) String(Character.toChars(code)) else "•"
   }
   private val SYMBOLS = " ".repeat(0x41) + "ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_ αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}~"
   private val SIGNS = mapOf(0x22 to "∀", 0x24 to "∃", 0xA3 to "≤", 0xA5 to "∞", 0xAB to "↔", 0xAC to "←", 0xAE to "→", 0xB0 to "°", 0xB1 to "±", 0xB3 to "≥", 0xB4 to "×",

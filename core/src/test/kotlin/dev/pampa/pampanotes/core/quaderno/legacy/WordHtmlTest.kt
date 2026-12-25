@@ -102,6 +102,14 @@ class WordHtmlTest {
     val text = read("<w:p>${run("Prima ", "<w:b/>")}$box${run("e dopo", "<w:b/>")}</w:p>" + p("") + p("") + p("Fine"))
     assertEquals(listOf("Prima e dopo", "Nel riquadro", "", "Fine"), text.lines())
     assertEquals(listOf("Prima e dopo"), text.spans.filter { it.style.bold }.map { text.value.substring(it.start, it.end) })
+    // A box in a box, and a table in a box: each of their words once.
+    fun box(inside: String) = "<w:r><w:txbxContent>$inside</w:txbxContent></w:r>"
+    val inner = read("<w:p>${run("Uno")}${box("<w:p>${run("Due")}${box("<w:p>${run("Tre")}${box(p("Quattro"))}</w:p>")}</w:p>")}</w:p>")
+    assertEquals(listOf("Uno", "Due", "Tre", "Quattro"), inner.lines())
+    val table = read("<w:p>${run("Prima")}${box("<w:tbl><w:tr><w:tc>${p("a")}</w:tc><w:tc>${p("b")}</w:tc></w:tr></w:tbl>")}</w:p>")
+    assertEquals(listOf("a", "b"), table.tables.single().rows.single())
+    // Small to write, and it does not take for ever to read.
+    read("<w:p>".repeat(60) + "</w:p>".repeat(60) + p("Fine"))
     // How it was before the last change is not how it is.
     val changed = read("<w:p><w:pPr><w:jc w:val=\"center\"/><w:pPrChange><w:pPr><w:jc w:val=\"right\"/></w:pPr></w:pPrChange></w:pPr>${run("Al centro", "<w:rPrChange><w:rPr><w:b/></w:rPr></w:rPrChange>")}</w:p>")
     assertEquals(dev.pampa.pampanotes.core.quaderno.model.ParagraphAlignment.CENTER, changed.paragraphs.single().style.alignment)
