@@ -4,7 +4,7 @@
     "name": "Pampa Notes",
     "description": "Appunti, documenti e registrazioni organizzati. Trascrivi sul computer o con servizi cloud, trasferisci note complete in .pn ed esporta fonti per Claude, ChatGPT e Gemini.",
     "packageName": "dev.pampa.pampanotes",
-    "iconUrl": "",
+    "iconUrl": "https://raw.githubusercontent.com/Casual76/Pampa-notes/main/store/icon.png?v=f70a44ed",
     "category": "Produttività",
     "developer": "Antigravity",
     "screenshots": [],
