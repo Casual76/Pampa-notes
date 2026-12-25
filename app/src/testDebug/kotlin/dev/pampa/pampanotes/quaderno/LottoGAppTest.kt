@@ -958,6 +958,52 @@ class LottoGWaveformLockAppTest {
     awaitIdle()
   }
 
+  /** Lotto CY · The shape stays for the note which is open and which anybody may see, and for no other. */
+  @Test fun afterALookAtAnotherAppOnlyTheOpenNoteIsStillDrawn() {
+    val store = NotebookStore(File(app.filesDir, "quaderno"))
+    val files = List(3) { i -> temp.newFile().apply { writeBytes(ByteArray(128) { i.toByte() }) } }
+    val parts = files.map { RecordingPart(asset = Asset(NotebookArchive.sha256(it), it.length(), "audio/mp4"), durationMs = 1000) }
+    val assets = parts.map { it.asset.sha256 }.zip(files).toMap()
+    fun note(title: String, part: RecordingPart, locked: Boolean = false) =
+      store.save(NotebookDocument(info = NoteInfo(title = title, locked = locked), recordings = listOf(Recording(parts = listOf(part)))), assets)
+    val lesson = note("Lezione", parts[0])
+    val other = note("Altra", parts[1])
+    val secret = note("Diario", parts[2], locked = true)
+    val copy = note("Copia della lezione", parts[0], locked = true)
+    launch()
+    fun away() = rule.runOnUiThread { model.onAppBackground(); model.onAppResume() }
+    rule.runOnUiThread { model.open(lesson.info.id, auth) }
+    awaitIdle()
+    parts.forEach(::cache)
+    away()
+    assertEquals(values, cached(parts[0]))
+    assertNull(cached(parts[1]))
+    assertNull(cached(parts[2]))
+    // Beside it a protected note with the same voice: when that one goes, its shape goes too.
+    rule.runOnUiThread { model.openReference(copy.info.id, auth) }
+    awaitIdle()
+    assertEquals(copy.info.id, model.referenceDoc?.info?.id)
+    cache(parts[0])
+    away()
+    assertNull(model.referenceDoc)
+    assertNull(cached(parts[0]))
+    rule.runOnUiThread { model.close() }
+    awaitIdle()
+
+    // Protected by somebody else, who does not tell this screen.
+    cache(parts[1])
+    NotebookStore(File(app.filesDir, "quaderno")).updateInfo(other.info.id) { it.copy(locked = true) }
+    rule.runOnUiThread { model.renameNote(lesson.info.id, "Lezione 2") }
+    awaitIdle()
+    assertNull(cached(parts[1]))
+    cache(parts[2])
+    rule.runOnUiThread { model.open(secret.info.id, auth) }
+    awaitIdle()
+    assertNull(cached(parts[2]))
+    rule.runOnUiThread { model.close() }
+    awaitIdle()
+  }
+
   private fun prepareLockedBatch(): RecordingPart {
     val file = temp.newFile().also(::writeQuietWav)
     val asset = Asset(NotebookArchive.sha256(file), file.length(), "audio/wav")

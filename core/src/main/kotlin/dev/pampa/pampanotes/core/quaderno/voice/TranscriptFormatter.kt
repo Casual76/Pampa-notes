@@ -51,7 +51,8 @@ object TranscriptFormatter {
     // The passages are asked for from the first to the last: what ended before one of them is never looked at again. A
     // lesson of four hours has forty thousand words and two thousand turns, and going back to the first word at each of
     // them stopped the app for seconds.
-    val anchors = version.anchors.sortedBy { it.start }
+    val written = version.anchors
+    val anchors = if ((1 until written.size).all { written[it - 1].start <= written[it].start }) written else written.sortedBy { it.start }
     var past = 0
     fun earliestTimestampMs(start: Int, end: Int): Long? {
       while (past < anchors.size && anchors[past].end <= start) past++

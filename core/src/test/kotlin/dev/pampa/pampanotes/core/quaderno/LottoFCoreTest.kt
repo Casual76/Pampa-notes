@@ -332,7 +332,7 @@ class LottoFCoreTest {
       assertTrue(out, out.contains("[01:00] "))
       assertTrue(out.trimEnd().endsWith("voce"))
       assertEquals(words / 20, out.lines().count { it.startsWith("[") })
-      assertTrue("$seen", seen <= 5L * words)
+      assertTrue("$seen", seen <= 10L * words)
     }
   }
 

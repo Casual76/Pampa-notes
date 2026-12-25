@@ -1414,8 +1414,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private suspend fun refresh() {
+    val before = catalog.notes.mapNotNullTo(hashSetOf()) { info -> info.id.takeIf { info.locked } }
     catalog = withContext(Dispatchers.IO) { store.catalog() }
     val (locked, open) = catalog.notes.partition { it.locked }
+    // Protected from somewhere else: nobody has said what is recorded in it.
+    if (locked.any { it.id !in before }) WaveformCache.clear()
     reading.protect(locked.mapTo(hashSetOf()) { it.id }, open.mapTo(hashSetOf()) { it.id })
     listeningPlaces.protect(locked.mapTo(hashSetOf()) { it.id }, open.mapTo(hashSetOf()) { it.id })
     // D54 · The pane still holds the copy read before the note was protected.
@@ -1667,8 +1670,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     saved.remove<String>("unsupported")
     previousNotes = returnTo
     // M5-a / H9 · Chiave dedicata (`autoTitleNote`); mai estrarre o salvare la prima riga di una nota bloccata in SavedStateHandle.
-    if (document.info.locked) forgetOpenedTitle()
-    else if (saved.get<String>("autoTitleNote") != document.info.id) {
+    if (document.info.locked) {
+      forgetOpenedTitle()
+      WaveformCache.forget(document.audioDigests())
+    } else if (saved.get<String>("autoTitleNote") != document.info.id) {
       saved["autoTitleNote"] = document.info.id
       openedWithoutTitle = document.info.title.isBlank()
       openedFirstLine = AutoTitle.derive(document)
@@ -2629,6 +2634,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private fun clearReference() {
     val previous = referenceDoc ?: return
+    if (previous.info.locked) WaveformCache.forget(previous.audioDigests())
     showReference(null)
     referenceDark = null
     saved.remove<Boolean>("referenceDark")
@@ -2947,10 +2953,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (noteDetails?.first?.info?.locked == true && noteDetails?.first?.contentProtected == false) {
       noteDetails = null
     }
+    // What a protected note sounds like is never kept (D54). Only of the open one, which anybody may see, the shape stays: a
+    // lesson of four hours took half a minute to be read again after every look at another app.
+    val heard = session?.takeUnless { activeLocked || relocked || closingLocked }?.state?.value?.document
+    if (heard == null || heard.info.locked) WaveformCache.clear() else WaveformCache.keepOnly(heard.audioDigests())
     if (activeLocked) {
-      // What a protected note sounds like is never kept (D54), and whoever protects a note forgets it. Of the others the
-      // shape stays: a lesson of four hours took half a minute to be read again after every look at another app.
-      WaveformCache.clear()
       // H7 / H1 / H2 / L4 · Chiude modali/anteprime sensibili e rimuove eventuali cache e bozze in chiaro della nota bloccata.
       savingIds = null
       transcriptionReview = null
@@ -4853,7 +4860,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     context.notebookFolders().requireFolder(pending.folder)
     if (transcribe && (route == null || route != transcriptionRoute)) throw ChangedTranscriptionRoute()
     check(!transcribe || pending.documents.any { it.recordings.any { voice -> voice.canTranscribe } })
-    val created = withContext(Dispatchers.IO) { files.confirm(pending, transcribe, route) }
+    val created = try {
+      withContext(Dispatchers.IO) { files.confirm(pending, transcribe, route) }
+    } finally {
+      // They can be there even if something went wrong after, and then nobody says so.
+      for (note in pending.documents) if (note.info.locked) WaveformCache.forget(note.audioDigests())
+    }
     cancelImport()
     refresh()
     created.singleOrNull()?.let(::activate)
