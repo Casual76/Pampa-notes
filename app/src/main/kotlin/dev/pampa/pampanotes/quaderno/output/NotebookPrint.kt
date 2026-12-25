@@ -276,7 +276,7 @@ class NotebookPrint internal constructor(
                 canvas.translate(0f, -slice.top)
                 check(canvas.clipRect(0f, slice.top, page.width, slice.bottom))
               }
-              graphics.drawPdf(canvas, layer)
+              graphics.drawPdf(canvas, layer, searchable = true)
               text?.draw(canvas)
               layer.foreground?.let { graphics.drawTape(canvas, it) }
             } finally {
