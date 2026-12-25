@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
@@ -130,6 +131,22 @@ class LottoCJTest {
     ready()
     assertFalse(requireNotNull(model.session).state.value.document.info.locked)
     assertEquals(before, text)
+  }
+
+  /** Here the note is not protected, but who has written it in the meantime did it: with what is written here goes also what was cut. */
+  @Test fun whatWasCutIsInTheVersionWhichIsKeptInAConflict() {
+    val before = PageText("primo\nsecondo paragrafo\nterzo")
+    open(before)
+    val seen = store.load("n")
+    store.save(seen.copy(info = seen.info.copy(locked = true), pages = listOf(seen.pages.single().copy(text = PageText("dal telefono")))))
+    select(6, 24)
+    press(KeyEvent.KEYCODE_X)
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); requireNotNull(model.session).state.value.save == SaveState.CONFLICT }
+    rule.runOnUiThread { model.resolveConflictKeepLocal(yes) }
+    ready()
+    val kept = store.load("n")
+    assertTrue(kept.info.locked)
+    assertEquals(before, kept.pages.single().text)
   }
 
   /** Cut, taken elsewhere, and the first note is protected later: they have changed note, and do not come back. */
