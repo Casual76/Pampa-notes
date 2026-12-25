@@ -25,10 +25,18 @@ object HtmlText {
     val from = html.indexOf("<!--StartFragment").let { if (it < 0) 0 else html.indexOf("-->", it).let { end -> if (end < 0) 0 else end + 3 } }
     val to = html.lastIndexOf("<!--EndFragment").let { if (it < from) html.length else it }
     return try {
-      Reader(html, from, to).read()
+      Reader(html, from, to, MAX_TEXT).read()
     } catch (_: IllegalArgumentException) {
       null
     }
+  }
+
+  class TooLong : IllegalArgumentException("More text than a note takes")
+
+  /** All of a document which is read on purpose, and not only pasted. @throws TooLong rather than stopping in the middle. */
+  fun readAll(html: String, limit: Int): PageText {
+    if (html.length > limit * 16L) throw TooLong()
+    return Reader(html, 0, html.length, limit).read() ?: PageText()
   }
 
   private class Element(val name: String, val style: TextStyle, val hidden: Boolean, val pre: Boolean) {
@@ -56,7 +64,7 @@ object HtmlText {
     }
   }
 
-  private class Reader(private val html: String, private var at: Int, private val end: Int) {
+  private class Reader(private val html: String, private var at: Int, private val end: Int, private val limit: Int) {
     private val out = StringBuilder()
     private val spans = ArrayList<TextSpan>()
     private val lines = ArrayList<ParagraphSpan>()
@@ -168,7 +176,7 @@ object HtmlText {
         return
       }
       if (out.isEmpty() || out.last() == '\n') beginLine()
-      require(out.length < MAX_TEXT)
+      if (out.length >= limit) throw TooLong()
       val start = out.length
       out.append(c)
       val style = element?.style ?: TextStyle()
@@ -208,7 +216,7 @@ object HtmlText {
       space = false
       val cell = grid?.cell
       if (grid != null) { if (cell != null && cell.length < TextTable.MAX_CELL_CHARS) cell.append('\n'); return }
-      if (out.isNotEmpty() && out.length < MAX_TEXT) out.append('\n')
+      if (out.isNotEmpty() && out.length < limit) out.append('\n')
     }
 
     // ── Marks ──────────────────────────────────────────────────────────────────────────────────────────────
