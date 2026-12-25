@@ -39,6 +39,9 @@ internal data class LocalBackupMeta(
   val saltHex: String,
 )
 
+/** Not enough room on the device to bring a copy back: at least [bytes] have to be free. */
+internal class BackupNeedsSpace(val bytes: Long) : IOException()
+
 internal data class LocalBackupVerifyResult(
   val catalog: BackupCatalog,
   val latest: BackupVersion,
@@ -311,7 +314,8 @@ internal object LocalBackupManager {
     val repo = File(work, "repo").apply { mkdirs() }
     val parent = File(work, "parent").apply { mkdirs() }
     try {
-      pullExistingBackupFromTree(context, tree, repo)
+      // What did not change since the last copy is not written again, but the new one is read whole before it is trusted.
+      pullGenerationFromTree(context, tree, repo, passphrase)
       val version = captureToDirectory(repo, parent, store, folders, passphrase)
       pushBackupToTree(context, repo, tree, version.id)
       return version
@@ -349,8 +353,8 @@ internal object LocalBackupManager {
     val work = File(rootStage, "ver-${UUID.randomUUID()}").apply { mkdirs() }
     val repo = File(work, "repo").apply { mkdirs() }
     try {
-      pullExistingBackupFromTree(context, tree, repo)
-      return verifyDirectory(repo, passphrase, generationId = generationId)
+      val id = pullGenerationFromTree(context, tree, repo, passphrase, generationId) ?: throw IOException("Nessun backup valido trovato")
+      return verifyDirectory(repo, passphrase, generationId = id)
     } finally {
       work.deleteRecursively()
     }
@@ -379,8 +383,9 @@ internal object LocalBackupManager {
         work = staging
         val localRepo = File(staging, "repo").apply { mkdirs() }
         val localParent = File(staging, "parent").apply { mkdirs() }
-        pullExistingBackupFromTree(context, tree, localRepo)
-        Triple(localRepo, localParent, verifyDirectory(localRepo, passphrase, generationId = generationId))
+        // Closed with the key, and then as notes: twice, before they enter the library.
+        val id = pullGenerationFromTree(context, tree, localRepo, passphrase, generationId, alone = true, times = 2) ?: throw IOException("Nessun backup valido trovato")
+        Triple(localRepo, localParent, verifyDirectory(localRepo, passphrase, generationId = id))
       }
       val ready = if (verified.latest.needsProtection) {
         authorizeProtection(verified.latest)
@@ -464,13 +469,9 @@ internal object LocalBackupManager {
    * staccata) lo lascia assente o a metà: quella snapshot si salta, invece di far sembrare sbagliata la frase segreta.
    * Un marcatore che non si riesce a leggere resta un errore: la copia potrebbe essere buona.
    */
-  private fun isWhole(resolver: ContentResolver, snapshot: DocumentFile, entries: Array<DocumentFile>): Boolean {
-    val marker = entries.firstOrNull { it.isFile && it.name == "size" }
-    if (marker == null) {
-      if ("size" in listedNames(resolver, snapshot)) throw IOException("Cartella SAF non leggibile")
-      return false
-    }
-    val input = resolver.openInputStream(marker.uri) ?: throw IOException("Stream SAF non disponibile")
+  private fun isWhole(resolver: ContentResolver, entries: Map<String, Uri>): Boolean {
+    val marker = entries["size"] ?: return false
+    val input = resolver.openInputStream(marker) ?: throw IOException("Stream SAF non disponibile")
     return input.use {
       var length = 0
       while (length <= Long.SIZE_BYTES && it.read() >= 0) length++
@@ -479,94 +480,92 @@ internal object LocalBackupManager {
   }
 
   /**
-   * `DocumentFile` risponde «vuota» e «senza nome» anche quando la lettura non riesce (chiavetta staccata, cartella in rete
-   * ancora in caricamento). Prima di dire che un file manca lo si richiede, e un errore resta un errore.
+   * What is in a folder, by name, in one question: asked one by one, the names of thousands of objects take minutes. `DocumentFile` says
+   * «empty» also when it could not read (a stick which was taken away, a folder on the net which is still loading): here it is an error.
    */
-  private fun listedNames(resolver: ContentResolver, directory: DocumentFile): Set<String> {
-    if (directory.uri.scheme != ContentResolver.SCHEME_CONTENT) return emptySet()
-    val children = DocumentsContract.buildChildDocumentsUriUsingTree(directory.uri, DocumentsContract.getDocumentId(directory.uri))
-    val cursor = try {
-      resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+  private fun inside(resolver: ContentResolver, directory: Uri): Map<String, Uri> {
+    if (directory.scheme != ContentResolver.SCHEME_CONTENT) {
+      return File(requireNotNull(directory.path)).listFiles()?.associate { it.name to Uri.fromFile(it) } ?: throw IOException("Cartella non leggibile")
+    }
+    val children = DocumentsContract.buildChildDocumentsUriUsingTree(directory, DocumentsContract.getDocumentId(directory))
+    try {
+      val cursor = resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+        ?: throw IOException("Cartella SAF non leggibile")
+      return cursor.use { rows ->
+        if (rows.extras.getBoolean(DocumentsContract.EXTRA_LOADING)) throw IOException("Cartella SAF ancora in caricamento")
+        val id = rows.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        val name = rows.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        buildMap { while (rows.moveToNext()) rows.getString(name)?.let { put(it, DocumentsContract.buildDocumentUriUsingTree(directory, rows.getString(id))) } }
+      }
     } catch (failure: RuntimeException) {
       throw IOException("Cartella SAF non leggibile", failure)
-    } ?: throw IOException("Cartella SAF non leggibile")
-    return cursor.use {
-      if (it.extras.getBoolean(DocumentsContract.EXTRA_LOADING)) throw IOException("Cartella SAF ancora in caricamento")
-      buildSet { while (it.moveToNext()) it.getString(0)?.let(::add) }
     }
   }
 
-  /** Lotto F · Pull leggero dei soli metadati e manifest delle snapshot (salta i blob pesanti di allegati/note). */
-  internal fun pullManifestsFromTree(context: Context, tree: DocumentFile, localRepo: File) {
+  /** The lists of what is in the copies, without their objects. [only]: of this copy. */
+  internal fun pullManifestsFromTree(context: Context, tree: DocumentFile, localRepo: File, only: UUID? = null) {
     val resolver = context.contentResolver
     val repoCanonical = localRepo.canonicalFile.toPath()
-    val children = tree.listFiles()
-    children.firstOrNull { it.isFile && it.name == META_FILE }?.let { metaDoc ->
-      val metaOut = safeChild(localRepo, repoCanonical, META_FILE)
-      resolver.openInputStream(metaDoc.uri)?.use { input ->
-        copyBounded(input, metaOut, MAX_META_BYTES)
+    val children = inside(resolver, tree.uri)
+    children[META_FILE]?.let { meta ->
+      resolver.openInputStream(meta)?.use { input ->
+        copyBounded(input, safeChild(localRepo, repoCanonical, META_FILE), MAX_META_BYTES)
       } ?: throw IOException("Impossibile leggere $META_FILE")
     }
-    for (child in children) {
-      val name = child.name ?: continue
-      if (!child.isDirectory || !name.endsWith(".snapshot")) continue
+    for ((name, uri) in children) {
+      if (!name.endsWith(".snapshot")) continue
       val snapUuid = name.removeSuffix(".snapshot")
-      if (!isCanonicalUuid(snapUuid)) continue
-      val entries = child.listFiles()
-      if (!isWhole(resolver, child, entries)) continue
+      if (!isCanonicalUuid(snapUuid) || only != null && snapUuid != only.toString()) continue
+      val entries = inside(resolver, uri)
+      if (!isWhole(resolver, entries)) continue
       val snapDir = safeChild(localRepo, repoCanonical, name).apply { mkdirs() }
       val snapCanonical = snapDir.canonicalFile.toPath()
-      val manifestName = "$snapUuid.obj"
-      for (entry in entries) {
-        val entryName = entry.name ?: continue
-        if (!entry.isFile) continue
-        val limit = when (entryName) {
-          "size" -> SIZE_FILE_BYTES
-          manifestName -> BackupObjects.MAX_MANIFEST_FILE
-          else -> continue
-        }
-        val outFile = safeChild(snapDir, snapCanonical, entryName)
-        resolver.openInputStream(entry.uri)?.use { input ->
-          copyBounded(input, outFile, limit)
-        } ?: throw IOException("Impossibile leggere $entryName")
+      for ((file, limit) in listOf("size" to SIZE_FILE_BYTES, "$snapUuid.obj" to BackupObjects.MAX_MANIFEST_FILE)) {
+        val entry = entries[file] ?: continue
+        resolver.openInputStream(entry)?.use { input -> copyBounded(input, safeChild(snapDir, snapCanonical, file), limit) }
+          ?: throw IOException("Impossibile leggere $file")
       }
     }
   }
 
-  internal fun pullExistingBackupFromTree(context: Context, tree: DocumentFile, localRepo: File) {
+  /**
+   * What the copy [generationId] needs, or the newest one: the lists of what is in the copies, and then only its objects, wherever they are.
+   * [alone]: not even the lists of the others, so that one which cannot be read does not stop this one. [times]: how many times it will be
+   * written here before it ends. Null when there is no copy yet.
+   */
+  internal fun pullGenerationFromTree(
+    context: Context, tree: DocumentFile, localRepo: File, passphrase: CharArray, generationId: UUID? = null, alone: Boolean = false, times: Int = 1,
+  ): UUID? {
+    pullManifestsFromTree(context, tree, localRepo, only = generationId.takeIf { alone })
+    val meta = readMetaStrict(localRepo) ?: return null
+    val backup = NotebookBackup(BackupObjects(localRepo, UUID.fromString(meta.account), UUID.fromString(meta.library), deriveKey(passphrase, meta.saltHex)) { true })
+    val catalog = backup.catalog()
+    if (catalog.versions.isEmpty()) {
+      if (catalog.unreadable > 0) throw IOException("Backup esistente non leggibile con questa frase segreta")
+      if (generationId != null) throw IOException("Generazione di backup non trovata")
+      return null
+    }
+    val id = generationId ?: catalog.versions.first().id
+    val needs = backup.requiredObjects(id)
+    // Better now than after half an hour, with the device full.
+    if (localRepo.usableSpace < needs.bytes * times) throw BackupNeedsSpace(needs.bytes * times)
     val resolver = context.contentResolver
     val repoCanonical = localRepo.canonicalFile.toPath()
-    val children = tree.listFiles()
-    children.firstOrNull { it.isFile && it.name == META_FILE }?.let { metaDoc ->
-      val metaOut = safeChild(localRepo, repoCanonical, META_FILE)
-      resolver.openInputStream(metaDoc.uri)?.use { input ->
-        copyBounded(input, metaOut, MAX_META_BYTES)
-      } ?: throw IOException("Impossibile leggere $META_FILE")
-    }
-    for (child in children) {
-      val name = child.name ?: continue
-      if (!child.isDirectory || !name.endsWith(".snapshot")) continue
-      val snapUuid = name.removeSuffix(".snapshot")
-      if (!isCanonicalUuid(snapUuid)) continue
-      val entries = child.listFiles()
-      if (!isWhole(resolver, child, entries)) continue
+    val snapshots = inside(resolver, tree.uri)
+    for ((generation, objects) in needs.objects) {
+      val name = "$generation.snapshot"
+      val there = inside(resolver, snapshots[name] ?: throw IOException("Manca $name"))
       val snapDir = safeChild(localRepo, repoCanonical, name).apply { mkdirs() }
       val snapCanonical = snapDir.canonicalFile.toPath()
-      for (entry in entries) {
-        val entryName = entry.name ?: continue
-        if (!entry.isFile) continue
-        val limit = when {
-          entryName == "size" -> SIZE_FILE_BYTES
-          entryName == "$snapUuid.obj" -> BackupObjects.MAX_MANIFEST_FILE
-          entryName.endsWith(".obj") && isCanonicalUuid(entryName.removeSuffix(".obj")) -> MAX_OBJECT_BYTES
-          else -> continue
-        }
-        val outFile = safeChild(snapDir, snapCanonical, entryName)
-        resolver.openInputStream(entry.uri)?.use { input ->
-          copyBounded(input, outFile, limit)
-        } ?: throw IOException("Impossibile leggere $entryName")
+      for (needed in objects) {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        val file = "$needed.obj"
+        val source = there[file] ?: throw IOException("Manca $file")
+        resolver.openInputStream(source)?.use { copyBounded(it, safeChild(snapDir, snapCanonical, file), MAX_OBJECT_BYTES) }
+          ?: throw IOException("Impossibile leggere $file")
       }
     }
+    return id
   }
 
   private fun pushBackupToTree(context: Context, localRepo: File, tree: DocumentFile, generationId: UUID) {

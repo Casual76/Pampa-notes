@@ -4195,6 +4195,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val note = waiting.info
         message = if (note.locked) context.getString(R.string.qn_record_backup_locked)
           else context.getString(R.string.qn_record_backup, note.title.ifBlank { context.getString(R.string.note_untitled) })
+      } catch (full: BackupNeedsSpace) {
+        message = context.getString(R.string.qlottocp_backup_space, android.text.format.Formatter.formatShortFileSize(context, full.bytes))
       } finally {
         passphrase.fill('\u0000')
       }

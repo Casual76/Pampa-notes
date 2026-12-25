@@ -125,14 +125,10 @@ class NotebookBackup(
 
   fun confirmCapture(id: UUID): BackupVersion = verify(id).also { BackupStage.sync(root) }
 
-  /** Q9c · Restituisce tutte le generazioni `.snapshot` referenziate dalla generazione [id] (inclusa se stessa). */
-  fun requiredGenerations(id: UUID): Set<UUID> {
-    val manifest = read(id)
-    val ids = linkedSetOf(id)
-    for (note in manifest.notes) {
-      for (item in note.entries.values) ids += UUID.fromString(item.generation)
-    }
-    return ids
+  /** What has to be there to read the generation [id]: also what an older one had written and this one did not write again. */
+  fun requiredObjects(id: UUID): BackupNeeds {
+    val items = read(id).notes.flatMap { it.entries.values }.distinctBy { it.id }
+    return BackupNeeds(items.groupBy({ UUID.fromString(it.generation) }, { UUID.fromString(it.id) }).mapValues { it.value.toSet() }, items.sumOf { it.size })
   }
 
   private fun checkContent(manifest: BackupManifest, pending: BackupObjects? = null): Int {

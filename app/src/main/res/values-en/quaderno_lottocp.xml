@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocp_backup_space">This copy needs at least %1$s free on the device. Make room and try again: nothing has changed.</string>
+</resources>

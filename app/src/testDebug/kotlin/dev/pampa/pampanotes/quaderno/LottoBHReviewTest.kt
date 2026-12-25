@@ -23,11 +23,13 @@ import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -152,6 +154,42 @@ class LottoBHReviewTest {
     provider.silent = null
     assertTrue(File(provider.root, "${recent.id}.snapshot/size").delete())
     assertEquals(listOf(old.id), listed().versions.map { it.id })
+  }
+
+  /** Lotto CP · Yesterday's copy does not depend on the ones of other months, and does not read them. */
+  @Test fun onlyTheChosenCopyIsReadAndAnotherOneCanBeBroken() {
+    val provider = Robolectric.buildContentProvider(BackupStick::class.java).create(BackupStick.AUTHORITY).get()
+    provider.root = temp.newFolder("chiavetta")
+    val source = NotebookStore(temp.newFolder("origine"))
+    val fixed = source.save(note("ferma", "Sempre uguale"))
+    val lesson = source.save(note("lezione", "Lunedì"))
+    val october = capture(source, provider.root)
+    val changed = source.save(lesson.copy(pages = listOf(lesson.pages.single().copy(text = PageText("Venerdì")))))
+    val november = capture(source, provider.root)
+    source.save(changed.copy(pages = listOf(changed.pages.single().copy(text = PageText("Sabato")))))
+    source.save(note("nuova", "Solo di dicembre"))
+    val december = capture(source, provider.root)
+    val tree = DocumentsContract.buildTreeDocumentUri(BackupStick.AUTHORITY, provider.root.name)
+    fun bring(id: UUID?, into: NotebookStore) = runBlocking {
+      LocalBackupManager.restoreFromTree(app, tree, into, pass.toCharArray(), generationId = id) { true }
+    }
+
+    // The last one cannot be read at all: the one before comes back whole, also with what October had written.
+    provider.broken = setOf("${december.id}.snapshot")
+    val local = NotebookStore(temp.newFolder("dispositivo"))
+    assertEquals(2, bring(november.id, local).restoredNotes)
+    assertEquals(setOf("Sempre uguale", "Venerdì"), local.list().mapTo(hashSetOf()) { local.load(it.id).pages.single().text.value })
+    assertEquals(fixed.info.id, local.list().single { local.load(it.id).pages.single().text.value == "Sempre uguale" }.id)
+    val read = provider.opened.toSet()
+    assertTrue(read.none { it.startsWith("${december.id}") })
+    val octobers = File(provider.root, "${october.id}.snapshot").list()!!.count { it.endsWith(".obj") }
+    assertTrue("$read", read.count { it.startsWith("${october.id}") } in 1 until octobers)
+    assertThrows(IOException::class.java) { bring(december.id, NotebookStore(temp.newFolder("altro"))) }
+
+    provider.broken = emptySet()
+    val newest = NotebookStore(temp.newFolder("ultimo"))
+    assertEquals("without a choice it is the last one", 3, bring(null, newest).restoredNotes)
+    assertThrows(IOException::class.java) { runBlocking { LocalBackupManager.restoreFromTree(app, tree, newest, "un'altra frase".toCharArray()) { true } } }
   }
 
   // ---------- Foto condivise ----------
@@ -321,6 +359,9 @@ class LottoBHReviewTest {
 internal class BackupStick : ContentProvider() {
   lateinit var root: File
   var silent: String? = null
+  /** What was read of it, and what cannot be. */
+  val opened = mutableListOf<String>()
+  var broken: Set<String> = emptySet()
 
   override fun onCreate() = true
   override fun getType(uri: Uri): String? = null
@@ -330,8 +371,12 @@ internal class BackupStick : ContentProvider() {
 
   private fun file(uri: Uri) = File(root.parentFile, DocumentsContract.getDocumentId(uri))
 
-  override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
-    ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY)
+  override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+    val file = file(uri)
+    if (file.parentFile!!.name in broken) throw java.io.FileNotFoundException("settore rovinato")
+    synchronized(opened) { opened += file.relativeTo(root).path }
+    return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+  }
 
   override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor {
     val target = file(uri)
