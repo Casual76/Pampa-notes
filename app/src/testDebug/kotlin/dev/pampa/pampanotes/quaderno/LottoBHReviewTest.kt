@@ -23,11 +23,13 @@ import dev.pampa.pampanotes.core.quaderno.model.PageText
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -144,14 +146,113 @@ class LottoBHReviewTest {
     fun listed() = LocalBackupManager.listGenerationsTree(app, tree, pass.toCharArray())
     assertEquals(setOf(old.id, recent.id), listed().versions.mapTo(hashSetOf()) { it.id })
 
+    // It is said, and the other one can still be chosen. Without a choice the newest one is not taken to be another.
     provider.silent = "${recent.id}.snapshot"
-    assertThrows(IOException::class.java) { listed() }
+    assertEquals(listOf(old.id) to 1, listed().let { found -> found.versions.map { it.id } to found.unreadable })
+    assertEquals(old.id, LocalBackupManager.verifyTree(app, tree, pass.toCharArray(), generationId = old.id).latest.id)
     assertThrows(IOException::class.java) { LocalBackupManager.verifyTree(app, tree, pass.toCharArray()) }
 
     // Una cartella davvero interrotta, che risponde e non ha `size`, si salta come prima.
     provider.silent = null
     assertTrue(File(provider.root, "${recent.id}.snapshot/size").delete())
     assertEquals(listOf(old.id), listed().versions.map { it.id })
+  }
+
+  /** Lotto CP · Yesterday's copy does not depend on the ones of other months, and does not read them. */
+  @Test fun onlyTheChosenCopyIsReadAndAnotherOneCanBeBroken() {
+    val provider = Robolectric.buildContentProvider(BackupStick::class.java).create(BackupStick.AUTHORITY).get()
+    provider.root = temp.newFolder("chiavetta")
+    val source = NotebookStore(temp.newFolder("origine"))
+    val fixed = source.save(note("ferma", "Sempre uguale"))
+    val lesson = source.save(note("lezione", "Lunedì"))
+    val october = capture(source, provider.root)
+    val changed = source.save(lesson.copy(pages = listOf(lesson.pages.single().copy(text = PageText("Venerdì")))))
+    val november = capture(source, provider.root)
+    source.save(changed.copy(pages = listOf(changed.pages.single().copy(text = PageText("Sabato")))))
+    source.save(note("nuova", "Solo di dicembre"))
+    val december = capture(source, provider.root)
+    val tree = DocumentsContract.buildTreeDocumentUri(BackupStick.AUTHORITY, provider.root.name)
+    fun bring(id: UUID?, into: NotebookStore) = runBlocking {
+      LocalBackupManager.restoreFromTree(app, tree, into, pass.toCharArray(), generationId = id) { true }
+    }
+
+    // The last one cannot be read at all: the one before comes back whole, also with what October had written.
+    provider.broken = setOf("${december.id}.snapshot")
+    val local = NotebookStore(temp.newFolder("dispositivo"))
+    assertEquals(2, bring(november.id, local).restoredNotes)
+    assertEquals(setOf("Sempre uguale", "Venerdì"), local.list().mapTo(hashSetOf()) { local.load(it.id).pages.single().text.value })
+    assertEquals(fixed.info.id, local.list().single { local.load(it.id).pages.single().text.value == "Sempre uguale" }.id)
+    val read = provider.opened.toSet()
+    assertTrue(read.none { it.startsWith("${december.id}") })
+    val octobers = File(provider.root, "${october.id}.snapshot").list()!!.count { it.endsWith(".obj") }
+    assertTrue("$read", read.count { it.startsWith("${october.id}") } in 1 until octobers)
+    assertThrows(IOException::class.java) { bring(december.id, NotebookStore(temp.newFolder("altro"))) }
+
+    provider.broken = emptySet()
+    val newest = NotebookStore(temp.newFolder("ultimo"))
+    assertEquals("without a choice it is the last one", 3, bring(null, newest).restoredNotes)
+    assertThrows(IOException::class.java) { runBlocking { LocalBackupManager.restoreFromTree(app, tree, newest, "un'altra frase".toCharArray()) { true } } }
+  }
+
+  @Test fun strangeThingsInTheFolderDoNotHideACopy() {
+    val provider = Robolectric.buildContentProvider(BackupStick::class.java).create(BackupStick.AUTHORITY).get()
+    provider.root = temp.newFolder("chiavetta")
+    val source = NotebookStore(temp.newFolder("origine"))
+    source.save(note("lezione", "Lunedì"))
+    val copy = capture(source, provider.root)
+    val folder = File(provider.root, "${copy.id}.snapshot")
+    // Two uploads with the same name, and the first one never ended. A file and a folder called as something else.
+    File(folder, "size-interrotto").writeBytes(ByteArray(0))
+    val data = folder.listFiles()!!.first { it.name.endsWith(".obj") && it.name != "${copy.id}.obj" }
+    File(folder, "oggetto-interrotto").writeBytes(ByteArray(3))
+    File(provider.root, "copia-interrotta/${data.name}").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(3)) }
+    provider.called = mapOf("size-interrotto" to "size", "oggetto-interrotto" to data.name, "copia-interrotta" to folder.name)
+    File(provider.root, "${UUID.randomUUID()}.snapshot").writeText("un file")
+    File(folder, "${UUID.randomUUID()}.obj").mkdirs()
+    File(provider.root, "senza identità").writeText("x")
+    provider.nameless = "senza identità"
+    // This one does not say how big anything is.
+    provider.unsaid = Document.COLUMN_SIZE
+    File(folder, "size-interrotto").writeBytes(ByteArray(12))
+    val tree = DocumentsContract.buildTreeDocumentUri(BackupStick.AUTHORITY, provider.root.name)
+    assertEquals(listOf(copy.id) to 0, LocalBackupManager.listGenerationsTree(app, tree, pass.toCharArray()).let { found -> found.versions.map { it.id } to found.unreadable })
+    provider.unsaid = null
+    val local = NotebookStore(temp.newFolder("dispositivo"))
+    assertEquals(1, runBlocking { LocalBackupManager.restoreFromTree(app, tree, local, pass.toCharArray()) { true } }.restoredNotes)
+    assertEquals("Lunedì", local.load("lezione").pages.single().text.value)
+  }
+
+  /** «Empty» would be wrong: the next copy would begin as the first one. */
+  @Test fun aFolderWhichDoesNotSayWhatIsInItIsNotEmpty() {
+    val provider = Robolectric.buildContentProvider(BackupStick::class.java).create(BackupStick.AUTHORITY).get()
+    provider.root = temp.newFolder("chiavetta")
+    val source = NotebookStore(temp.newFolder("origine"))
+    source.save(note("lezione", "Lunedì"))
+    capture(source, provider.root)
+    val tree = DocumentsContract.buildTreeDocumentUri(BackupStick.AUTHORITY, provider.root.name)
+    for (column in listOf(Document.COLUMN_MIME_TYPE, Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME)) {
+      provider.unsaid = column
+      assertThrows(column, IOException::class.java) { LocalBackupManager.listGenerationsTree(app, tree, pass.toCharArray()) }
+    }
+  }
+
+  /** A new copy is not begun next to one which cannot be read, and nothing is brought here to find it out. Who stops waiting is heard. */
+  @Test fun aNewCopyLooksAtTheOthersFirst() {
+    val provider = Robolectric.buildContentProvider(BackupStick::class.java).create(BackupStick.AUTHORITY).get()
+    provider.root = temp.newFolder("chiavetta")
+    val source = NotebookStore(temp.newFolder("origine"))
+    source.save(note("lezione", "Lunedì"))
+    val first = capture(source, provider.root)
+    source.save(note("altra", "Martedì"))
+    val second = capture(source, provider.root)
+    val tree = DocumentsContract.buildTreeDocumentUri(BackupStick.AUTHORITY, provider.root.name)
+    File(provider.root, "${first.id}.snapshot/${first.id}.obj").apply { writeBytes(readBytes().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() }) }
+    assertThrows(IOException::class.java) { LocalBackupManager.captureToTree(app, tree, source, LibraryPreferences(), pass.toCharArray()) }
+    assertTrue("${provider.opened}", provider.opened.none { it.endsWith(".obj") && !it.endsWith("${first.id}.obj") && !it.endsWith("${second.id}.obj") })
+    var asked = 0
+    assertThrows(java.util.concurrent.CancellationException::class.java) {
+      LocalBackupManager.verifyTree(app, tree, pass.toCharArray(), second.id) { if (++asked > 4) throw java.util.concurrent.CancellationException("via") }
+    }
   }
 
   // ---------- Foto condivise ----------
@@ -321,6 +422,15 @@ class LottoBHReviewTest {
 internal class BackupStick : ContentProvider() {
   lateinit var root: File
   var silent: String? = null
+  /** What was read of it, and what cannot be. */
+  val opened = mutableListOf<String>()
+  var broken: Set<String> = emptySet()
+  /** How some files are called, when it is not their name: on some disks two can have the same one. */
+  var called: Map<String, String> = emptyMap()
+  /** A row without its identifier. */
+  var nameless: String? = null
+  /** A column which it does not know. */
+  var unsaid: String? = null
 
   override fun onCreate() = true
   override fun getType(uri: Uri): String? = null
@@ -330,19 +440,27 @@ internal class BackupStick : ContentProvider() {
 
   private fun file(uri: Uri) = File(root.parentFile, DocumentsContract.getDocumentId(uri))
 
-  override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
-    ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY)
+  override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+    val file = file(uri)
+    if (file.parentFile!!.name in broken) throw java.io.FileNotFoundException("settore rovinato")
+    synchronized(opened) { opened += file.relativeTo(root).path }
+    return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+  }
 
   override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor {
     val target = file(uri)
     val children = uri.lastPathSegment == "children"
     check(!children || target.name != silent) { "La chiavetta non risponde" }
-    val columns = projection ?: arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
-    return MatrixCursor(columns).apply {
-      for (item in if (children) target.listFiles()!!.toList() else listOf(target)) addRow(columns.map { column ->
+    val columns = (projection ?: arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE))
+      .filter { !children || it != unsaid }
+    return MatrixCursor(columns.toTypedArray()).apply {
+      // What is left of an upload comes first.
+      val all = if (children) target.listFiles()!!.sortedByDescending { it.name in called } else listOf(target)
+      for (item in all) addRow(columns.map { column ->
         when (column) {
-          Document.COLUMN_DOCUMENT_ID -> item.relativeTo(root.parentFile!!).path
-          Document.COLUMN_DISPLAY_NAME -> item.name
+          Document.COLUMN_DOCUMENT_ID -> item.relativeTo(root.parentFile!!).path.takeIf { item.name != nameless }
+          Document.COLUMN_DISPLAY_NAME -> called[item.name] ?: item.name
+          Document.COLUMN_SIZE -> item.length()
           Document.COLUMN_MIME_TYPE -> if (item.isDirectory) Document.MIME_TYPE_DIR else "application/octet-stream"
           else -> null
         }

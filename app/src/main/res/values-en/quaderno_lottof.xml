@@ -41,7 +41,7 @@
   <string name="qlottof_backup_list_generations">List generations</string>
   <string name="qlottof_backup_generations_title">Available generations (%1$d)</string>
   <string name="qlottof_backup_generations_empty">No backup generations found in this folder.</string>
-  <string name="qlottof_backup_generations_unreadable">Some generations (%1$d) could not be read with this passphrase.</string>
+  <string name="qlottof_backup_generations_unreadable">Some copies (%1$d) cannot be read: they have another secret phrase, or the storage does not answer.</string>
   <plurals name="qlottof_backup_generation_detail">
     <item quantity="one">%1$d note · %2$d new / %3$d reused</item>
     <item quantity="other">%1$d notes · %2$d new / %3$d reused</item>
