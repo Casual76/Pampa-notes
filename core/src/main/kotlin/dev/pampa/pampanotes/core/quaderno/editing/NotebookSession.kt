@@ -1346,12 +1346,16 @@ class NotebookSession private constructor(
       if (words != page.text) renewed[first + n] = placement.position(page.copy(text = words), document.paginated, page).onItsPaper(page, document.paginated)
     }
     val last = text.parts.last().index
-    val pages = renewed.withLineBegun(last, document.pages[last].text).withNumbersBelow(last, document.pages[last].text)
+    // Only another look: a line which began on the page before is all like that.
+    val styled = if (now.value == text.whole.value && renewed[first].text.paragraphs != document.pages[first].text.paragraphs) renewed.withParagraphAsIn(first) else renewed
+    val pages = styled.withLineBegun(last, document.pages[last].text).withNumbersBelow(last, text.whole, now, first)
     val updated = document.copy(pages = pages)
     if (!updated.canBeKept()) return null
     lastGroup = null
-    replace(updated, index = if (now.value == text.whole.value) old.index else first, sameAssets = true)
-    lastGroup = null
+    val time = System.nanoTime() / 1_000_000
+    replace(updated, now = time, index = if (now.value == text.whole.value) old.index else first, sameAssets = true)
+    // The words are gone and nothing is there yet: the letters which take their place are the same step.
+    lastGroup = pages[first].id.takeIf { now.value.length == text.whole.value.length - (text.end - text.start) }
     return stretch.copy(end = stretch.end + now.value.length - text.whole.value.length)
   }
 

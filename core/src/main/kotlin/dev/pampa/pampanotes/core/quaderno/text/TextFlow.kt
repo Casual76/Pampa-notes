@@ -355,9 +355,10 @@ private const val MORE_LINKS = 20_000L
 
 /**
  * [page] was [before], and a list went on from it in the next one, where its items say their number by themselves. They
- * count from what is above now: without the first item of a list the second one is the first.
+ * count from what is above now: without the first item of a list the second one is the first. [here] and [before] can also be more pages
+ * as one text, from [first] down to [page].
  */
-internal fun List<NotePage>.withNumbersBelow(page: Int, before: PageText): List<NotePage> {
+internal fun List<NotePage>.withNumbersBelow(page: Int, before: PageText, here: PageText = this[page].text, first: Int = page): List<NotePage> {
   // Only the lines count, and how they are.
   fun PageText.lines() = PageText(value, paragraphs = paragraphs)
   fun PageText.items(): List<ParagraphSpan> {
@@ -368,11 +369,14 @@ internal fun List<NotePage>.withNumbersBelow(page: Int, before: PageText): List<
       span.copy(start = line)
     }
   }
-  val here = this[page].text
   if (getOrNull(page + 1)?.continuesText(this[page]) != true || here.items() == before.items() && here.value.count { it == '\n' } == before.value.count { it == '\n' }) return this
   var pages = this
-  var was = listOf(before.lines())
-  var now = listOf(here.lines())
+  // With nothing left here the list goes on from the page above.
+  var from = first
+  if (here.value.isEmpty()) while (from > 0 && this[from].continuesText(this[from - 1])) { from--; if (this[from].text.value.isNotEmpty()) break }
+  val above = (from until first).map { this[it].text.lines() }
+  var was = above + before.lines()
+  var now = above + here.lines()
   var at = page + 1
   while (pages.getOrNull(at)?.continuesText(pages[at - 1]) == true) {
     val old = pages[at].text.lines()

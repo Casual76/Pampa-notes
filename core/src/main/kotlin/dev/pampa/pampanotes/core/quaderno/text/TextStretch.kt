@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.text
 
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PageText
+import dev.pampa.pampanotes.core.quaderno.search.SearchText
 
 /**
  * D79 · Words chosen in a text which goes through more pages, counted from the beginning of its first page, [text]. Where the pages are
@@ -66,17 +67,11 @@ internal class StretchText(val parts: List<StretchPart>, val whole: PageText, va
   fun cutAgain(now: PageText): List<PageText> {
     val grown = now.value.length - whole.value.length
     val same = now.value == whole.value
-    var rest = now
-    val texts = ArrayList<PageText>(lengths.size)
-    for (n in lengths.lastIndex downTo 1) {
-      val was = lengths.take(n).sum()
-      val at = if (same || was <= start) was else end + grown
-      val parts = rest.cutAt(at)
-      texts += parts.tail
-      rest = if (at == 0) PageText() else parts.head
-    }
-    texts += rest
-    return texts.asReversed()
+    var was = 0
+    return now.cutIn(lengths.dropLast(1).map { length ->
+      was += length
+      if (same || was <= start) was else end + grown
+    })
   }
 }
 
@@ -92,6 +87,11 @@ fun NotebookDocument.cutOf(stretch: TextStretch): CutWords? = textOf(stretch)?.l
   CutWords(text.start, text.end, text.whole, PageTextEditor(text.whole).run { replace(text.start, text.end, ""); page })
 }
 
+/** How the text of the page where [stretch] begins would be after a [change] to those words. */
+fun NotebookDocument.textAfter(stretch: TextStretch, change: PageTextEditor.() -> Unit): PageText? = textOf(stretch)?.let { text ->
+  text.cutAgain(PageTextEditor(text.whole).apply { select(text.start, text.end); change() }.page).first()
+}
+
 /** The words of [stretch] as they are copied, with their look. A photo is not one of them. */
 fun NotebookDocument.wordsOf(stretch: TextStretch): PageText? = textOf(stretch)?.let { it.whole.clipboardSlice(it.start, it.end) }
 
@@ -102,16 +102,18 @@ fun NotebookDocument.wordsOf(stretch: TextStretch): PageText? = textOf(stretch)?
 fun NotebookDocument.wordsOfPage(index: Int): String {
   val value = pages[index].text.value
   var at = index + 1
-  if (value.isEmpty() || value.last().isWhitespace() || pages.getOrNull(at)?.continuesText(pages[index]) != true) return value
+  if (value.isEmpty() || value.last().endsAWord() || pages.getOrNull(at)?.continuesText(pages[index]) != true) return value
   return buildString {
     append(value)
     while (length < value.length + LONGEST_WORD && at < pages.size && pages[at].continuesText(pages[at - 1])) {
-      val rest = pages[at].text.value.takeWhile { !it.isWhitespace() }.take(value.length + LONGEST_WORD - length)
+      val rest = pages[at].text.value.takeWhile { !it.endsAWord() }.take(value.length + LONGEST_WORD - length)
       append(if (rest.lastOrNull()?.isHighSurrogate() == true) rest.dropLast(1) else rest)
       if (rest.length < pages[at].text.value.length) break
       at++
     }
   }
 }
+
+private fun Char.endsAWord() = SearchText.isSearchSpace(code)
 
 private const val LONGEST_WORD = 256

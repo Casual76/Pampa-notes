@@ -483,7 +483,17 @@ internal open class NotebookSheet(
     if (target == activeIndex) return true
     if (strip.continuous) return activatePage(target, layoutTextNow = true)
     onActivePage(target)
-    return page.id == id
+    if (page.id != id) return false
+    layOutText(page)
+    requestLayout()
+    return true
+  }
+
+  /** The lines of [target] now, and not when the screen is drawn. */
+  private fun layOutText(target: NotePage) {
+    editor.measure(MeasureSpec.makeMeasureSpec(target.width.roundToInt(), MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+    editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
   }
 
   /** D79 · Words of the same text on more pages than this one. */
@@ -1012,6 +1022,7 @@ internal open class NotebookSheet(
     if (this.tools.drawWithFinger && !tools.drawWithFinger) touch.cancelFingerDrawing()
     val switched = this.tools.selected != tools.selected
     val leavingText = switched && this.tools.selected == EditorTool.TEXT
+    if (leavingText) across.leave()
     if (replaced || switched || page.pdf != oldPage.pdf) {
       pdfNavigation.clear()
       printed.clear()
@@ -1212,11 +1223,7 @@ internal open class NotebookSheet(
     if (editor.isFocused) {
       context.getSystemService(InputMethodManager::class.java)?.restartInput(editor)
     }
-    if (layoutTextNow) {
-      editor.measure(MeasureSpec.makeMeasureSpec(target.width.roundToInt(), MeasureSpec.EXACTLY),
-        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-      editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
-    }
+    if (layoutTextNow) layOutText(target)
     transform?.let { view ->
       placeActive(view)
       writeLastView(view)
@@ -1316,6 +1323,7 @@ internal open class NotebookSheet(
   }
 
   fun clearSelection() {
+    if (!across.moving) across.clear()
     retirePendingSelection()
     selection.clear()
     printed.clear()
@@ -2220,6 +2228,7 @@ internal open class NotebookSheet(
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
     super.onWindowFocusChanged(hasWindowFocus)
     commands.windowFocusChanged(hasWindowFocus)
+    across.covered(!hasWindowFocus)
     if (!hasWindowFocus) {
       scroll.reset()
       cancelTextContact()
@@ -2235,6 +2244,7 @@ internal open class NotebookSheet(
   override fun onVisibilityAggregated(isVisible: Boolean) {
     super.onVisibilityAggregated(isVisible)
     if (!isVisible) {
+      across.covered(true)
       scroll.reset()
       commands.invalidateAccess()
       cancelTextContact()
@@ -2270,6 +2280,7 @@ internal open class NotebookSheet(
   }
 
   override fun onDetachedFromWindow() {
+    across.leave()
     commands.invalidateAccess()
     wet.detach()
     readingMark.clear()

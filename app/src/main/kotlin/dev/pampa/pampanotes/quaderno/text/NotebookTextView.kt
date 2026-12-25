@@ -10,6 +10,7 @@ import android.os.Build
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.text.method.MetaKeyKeyListener
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -358,6 +359,13 @@ class NotebookTextView(context: Context) : EditText(context) {
     return tableProblem(next.page, next.page.tables.filter { it.id !in before })
   }
 
+  /** As [pasteProblem], where [clip] takes the place of words which are on more pages. */
+  internal fun pasteProblem(clip: PageText, words: TextBeyond): Int? {
+    val next = words.after { pasteClipboard(clip) } ?: return null
+    val before = words.whole()?.before?.tables.orEmpty().mapTo(HashSet()) { it.id }
+    return tableProblem(next, next.tables.filter { it.id !in before })
+  }
+
   internal fun replaceSelection(fragment: PageText?, rejoin: Boolean = false, moved: Boolean = false): Boolean {
     finishEditing()
     val previous = editor.page
@@ -521,6 +529,8 @@ class NotebookTextView(context: Context) : EditText(context) {
     }
     val handled = super.onTouchEvent(event)
     if (event.actionMasked == MotionEvent.ACTION_UP) {
+      // Also where the words which are chosen on this page end: a touch there is not one end which moves.
+      if (!pressMoved && selectionStart == selectionEnd) across?.clear()
       val url = pressedLink
       pressedLink = null
       if (url != null && !pressMoved && event.eventTime - pressDownTime <= 350L &&
@@ -532,8 +542,13 @@ class NotebookTextView(context: Context) : EditText(context) {
     return handled
   }
 
-  override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-    shortcut(keyCode, event) || super.onKeyDown(keyCode, event)
+  override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+    if (shortcut(keyCode, event)) return true
+    // Android writes in the text itself that Shift is held down, and another page is another text: it goes on choosing there too.
+    val forgotten = event.isShiftPressed && keyCode in CARET_KEYS && MetaKeyKeyListener.getMetaState(text, KeyEvent.META_SHIFT_ON) == 0
+    if (forgotten) keyListener?.onKeyDown(this, text, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT))
+    return super.onKeyDown(keyCode, event).also { if (forgotten) MetaKeyKeyListener.resetMetaState(text) }
+  }
 
   override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean =
     shortcut(keyCode, event) || super.onKeyShortcut(keyCode, event)
@@ -612,17 +627,31 @@ class NotebookTextView(context: Context) : EditText(context) {
     return true
   }
 
+  /** The words which are chosen on this page, and with them the other ones. */
+  internal fun choosesBeyond(start: Int, end: Int) = across != null && hasSelection() &&
+    minOf(start, end) == minOf(selectionStart, selectionEnd) && maxOf(start, end) == maxOf(selectionStart, selectionEnd)
+
   private fun acrossPages(keyCode: Int, event: KeyEvent): Boolean {
-    if (event.isShiftPressed && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && extends(keyCode)) return true
+    val alone = !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+    if (event.isShiftPressed) {
+      if (keyCode in CARET_KEYS) across?.toMovingEnd()
+      if (alone && extends(keyCode)) return true
+    }
     val words = across ?: return false
-    if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
     when (keyCode) {
-      KeyEvent.KEYCODE_ESCAPE -> words.clear()
-      KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL -> if (event.repeatCount == 0) eraseBeyond()
-      KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_LEFT -> { if (event.isShiftPressed) return false; words.collapse(toStart = true) }
-      KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT -> { if (event.isShiftPressed) return false; words.collapse(toStart = false) }
+      KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL -> if (event.repeatCount == 0) {
+        if (keyCode == KeyEvent.KEYCODE_FORWARD_DEL && event.isShiftPressed) onTextContextMenuItem(android.R.id.cut) else eraseBeyond()
+      }
+      KeyEvent.KEYCODE_ESCAPE -> if (alone) words.clear() else return false
+      // In more lines it moves them, and does not take their place.
+      KeyEvent.KEYCODE_TAB -> if (alone) changeIndent(if (event.isShiftPressed) -1 else 1) else return false
+      KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+        if (!alone || event.isShiftPressed) return false
+        words.collapse(toStart = keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_LEFT)
+      }
       else -> {
-        if (keyCode == KeyEvent.KEYCODE_TAB || event.unicodeChar == 0) return false
+        // With the Alt on the right «@» and «€» are letters like the others.
+        if (event.isCtrlPressed || event.isMetaPressed || event.unicodeChar == 0) return false
         eraseBeyond()
         // The key goes on, and writes where they were. A photo between them has stopped it.
         return across != null
@@ -695,7 +724,7 @@ class NotebookTextView(context: Context) : EditText(context) {
   override fun onTextContextMenuItem(id: Int): Boolean {
     if (!isEnabled) return false
     // Once it is the page, and the second time all the text which goes through it.
-    if (id == android.R.id.selectAll && length() > 0 && minOf(selectionStart, selectionEnd) == 0 && maxOf(selectionStart, selectionEnd) >= shownEnd &&
+    if (id == android.R.id.selectAll && minOf(selectionStart, selectionEnd) == 0 && maxOf(selectionStart, selectionEnd) >= shownEnd &&
       beyond?.everything() == true) return true
     when {
       id == android.R.id.undo -> history(false)
@@ -860,5 +889,7 @@ class NotebookTextView(context: Context) : EditText(context) {
   companion object {
     const val BASE_SIZE = BODY_SIZE
     const val MARGIN = 64
+    private val CARET_KEYS = setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+      KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.KEYCODE_MOVE_END, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN)
   }
 }

@@ -54,6 +54,20 @@ class SearchPositionTest {
     assertFalse("the other half has changed", target.appliesTo(note("MAT/05 lunedì")))
     val seen = requireNotNull(doc.textMatchAt(0, target.start, target.end))
     assertEquals(listOf(6, 10, listOf(1 to 6)), listOf(seen.start, seen.end, seen.rests.map { it.index to it.end }))
+    // Its second half alone is on the page where it is written.
+    for (half in listOf("inf/05", "05", "lunedi")) {
+      val there = hit(doc, half)
+      assertEquals(half, "b", there.pageId)
+      val place = requireNotNull(there.position)
+      assertTrue(place.appliesTo(doc))
+      assertNotNull(doc.textMatchAt(1, place.start, place.end))
+    }
+    assertEquals(listOf("a", 6), hit(doc, "ing").let { listOf(it.pageId, it.matchStart) })
+    // A space which does not break is still one.
+    assertEquals("Corso\u00A0", doc.copy(pages = listOf(doc.pages[0].copy(text = PageText("Corso\u00A0")), doc.pages[1])).wordsOfPage(0))
+    // Too long a note is cut short: the letters of the next page go first, and what is written down can be read again.
+    val cut = IndexedSegment(SearchFieldKind.TEXT, "Corso ING-INF/05", pageIndex = 0, pageId = "a", part = IndexedPart.Words(10))
+    assertEquals(listOf(IndexedPart.Words(10), null, null), listOf(12, 10, 4).map { cut.prefix(it).part })
     // Two pages which are not one text do not make a word.
     val apart = doc.copy(pages = doc.pages.map { it.withTextJoint(null)!! })
     NotebookSearchIndex(folder.newFolder()).use { index -> index.upsert(apart); assertTrue(index.search("ing-inf/05").isEmpty) }
