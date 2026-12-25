@@ -33,7 +33,9 @@ import kotlinx.coroutines.withContext
 internal sealed interface Rest {
   data object Never : Rest
   /** [at] is in the time of [now]. */
-  data class Later(val minutes: Int, val at: Long) : Rest
+  data class Later(val minutes: Int, val at: Long) : Rest {
+    fun minutesLeft(): Int = ((at - now() + 59_999L) / 60_000L).coerceIn(1L, minutes.toLong()).toInt()
+  }
   data object AfterThisPart : Rest
 
   companion object { fun now() = System.nanoTime() / 1_000_000 }
@@ -140,6 +142,10 @@ internal class NotebookPlayer internal constructor(
   @Volatile var passSilences = false
   /** One for each part of the recording which is heard, as its words were when it began. */
   private var silences: Map<String, SilenceSkipper> = emptyMap()
+  /** What [silences] was made of. A version never changes: another one takes its place. */
+  private var silencesOf: Pair<List<RecordingPart>, List<String>>? = null
+  /** The point which was chosen, until it is heard: before it there can be a few seconds of lead, or the end of a silence. */
+  private var chosen = -1L
   private var resting: Job? = null
   private var selected: Source? = null
   private var active: Session? = null
@@ -188,9 +194,15 @@ internal class NotebookPlayer internal constructor(
           if (trying === attempt) trying = null
           return@trySend
         }
-        silences = recording.parts.associate { it.id to SilenceSkipper(recording.silences(it)) }
+        val made = recording.parts to recording.versions.map { it.id }
+        if (silencesOf != made) {
+          silences = recording.parts.associate { it.id to SilenceSkipper(recording.silences(it)) }
+          silencesOf = made
+        }
         // Whoever goes to a point which is silent wants to hear it. The beginning is not chosen.
-        if (positionMs > source.part.effectiveStartMs) silences[partId]?.onUserSeek(positionMs)
+        chosen = if (positionMs > source.part.effectiveStartMs) positionMs else -1L
+        // «At the end of this part» was said of another one.
+        if (selected?.part?.id != partId && state.value.rest == Rest.AfterThisPart) status.value = state.value.copy(rest = Rest.Never)
         val cue = if (leadSeconds != null || source.part.isTrimmed) Cue(positionMs, leadSeconds) else null
         val current = active
         if (current != null && selected == source) {
@@ -212,7 +224,7 @@ internal class NotebookPlayer internal constructor(
   fun seek(positionMs: Long) {
     command {
       val source = selected ?: return@command
-      silences[source.part.id]?.onUserSeek(positionMs)
+      chosen = positionMs
       active?.request(positionMs) ?: open(source, positionMs, false)
     }
   }
@@ -232,7 +244,7 @@ internal class NotebookPlayer internal constructor(
     resting?.cancel()
     status.value = state.value.copy(rest = when (minutes) {
       null -> Rest.Never
-      0 -> Rest.AfterThisPart
+      in Int.MIN_VALUE..0 -> Rest.AfterThisPart
       else -> Rest.Later(minutes, Rest.now() + minutes * 60_000L)
     })
     if (minutes != null && minutes > 0) resting = scope.launch {
@@ -294,6 +306,8 @@ internal class NotebookPlayer internal constructor(
     active?.release()
     selected = null
     resting?.cancel()
+    silences = emptyMap()
+    silencesOf = null
     status.value = Playback()
   }
 
@@ -426,7 +440,7 @@ internal class NotebookPlayer internal constructor(
       progress?.cancel()
       track.pause()
       val now = track.positionMs
-      status.value = at(now).copy(playing = false)
+      status.value = at(now).copy(playing = false, skippedMs = 0L)
       if (over(now)) ended = true
     }
 
@@ -513,7 +527,7 @@ internal class NotebookPlayer internal constructor(
       again = false
       pendingCue = if (ready) null else cue
       status.value = at(positionMs).forCue(cue).copy(playing = false, loading = true, wanted = play,
-        waiting = play && !canPlay)
+        waiting = play && !canPlay, skippedMs = 0L)
       if (ready && seeking == null) seekTo(state.value.positionMs)
     }
 
@@ -612,9 +626,16 @@ internal class NotebookPlayer internal constructor(
     }
 
     private fun heard(positionMs: Long) {
-      status.value = at(positionMs).let { if (it.skippedMs > 0 && positionMs !in landed..landed + SAID_MS) it.copy(skippedMs = 0L) else it }
-      val jump = silences[source.part.id]?.onTick(positionMs, playing = true) ?: return
-      if (!passSilences || jump.skippedMs < WORTH_MS) return
+      status.value = at(positionMs).let { if (it.skippedMs > 0 && positionMs - landed > SAID_MS * it.speed) it.copy(skippedMs = 0L) else it }
+      val skipper = silences[source.part.id] ?: return
+      if (chosen >= 0L) {
+        if (positionMs < chosen) return
+        skipper.onUserSeek(chosen)
+        chosen = -1L
+      }
+      val jump = skipper.onTick(positionMs, playing = true) ?: return
+      // Whoever tries a cut listens to what is there.
+      if (!passSilences || trying != null || jump.skippedMs < WORTH_MS) return
       landed = jump.toMs
       request(jump.toMs, play = true)
       status.value = state.value.copy(skippedMs = jump.skippedMs)
@@ -629,11 +650,12 @@ internal class NotebookPlayer internal constructor(
 
     private fun next() {
       val next = following
+      chosen = -1L
       if (next != null && state.value.rest == Rest.AfterThisPart) {
         // The next one is ready, for the day after.
         release()
-        open(next, next.part.effectiveStartMs, false)
         status.value = state.value.copy(rest = Rest.Never)
+        open(next, next.part.effectiveStartMs, false)
       } else if (next != null) {
         open(next, next.part.effectiveStartMs, true, turn = handOver())
       } else {
@@ -641,14 +663,15 @@ internal class NotebookPlayer internal constructor(
         val end = maxPos.takeIf { it > 0 } ?: maxOf(state.value.positionMs, track.positionMs)
         release()
         resting?.cancel()
-        status.value = state.value.copy(positionMs = end, playing = false, wanted = false, rest = Rest.Never)
+        status.value = state.value.copy(positionMs = end, playing = false, wanted = false, rest = Rest.Never, skippedMs = 0L)
       }
     }
 
     override fun failed() {
       if (active !== this) return
       release()
-      status.value = state.value.copy(playing = false, loading = false, failed = true, waiting = false, wanted = false)
+      resting?.cancel()
+      status.value = state.value.copy(playing = false, loading = false, failed = true, waiting = false, wanted = false, rest = Rest.Never, skippedMs = 0L)
     }
 
     private fun bounds(): Pair<Long, Long> {

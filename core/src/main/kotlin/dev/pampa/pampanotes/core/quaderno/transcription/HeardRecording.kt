@@ -82,10 +82,13 @@ private fun RecordingPart.keep(segment: RawSegment): RawSegment? {
 private fun String.placeOf(words: List<RawWord>, index: Int): Int {
   var at = 0
   for (i in 0..index) {
-    val found = indexOf(words[i].text, at)
+    val word = words[i].text
+    var found = indexOf(word, at)
+    // «in» is not the one inside of «fino».
+    while (found >= 0 && !(found == 0 || this[found - 1] == ' ') || found >= 0 && found + word.length < length && this[found + word.length] != ' ') found = indexOf(word, found + 1)
     if (found < 0) return -1
     if (i == index) return found
-    at = found + words[i].text.length
+    at = found + word.length
   }
   return -1
 }

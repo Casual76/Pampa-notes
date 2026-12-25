@@ -9,9 +9,8 @@
   <string name="qlottocs_rest_after">Fra %1$d minuti</string>
   <string name="qlottocs_rest_part">Alla fine di questa parte</string>
   <string name="qlottocs_rest_in">ancora %1$d min</string>
-  <string name="qlottocs_rest_here">fino a fine parte</string>
   <string name="qlottocs_skipped">Saltati %1$s</string>
-  <string name="qlottocs_find_in">Registrazioni</string>
+  <string name="qlottocs_find_in">Audio</string>
   <string name="qlottocs_find_there">Cerca nelle registrazioni</string>
   <string name="qlottocs_find_hint">Scrivi una parola che è stata detta in una registrazione di questa nota.</string>
   <string name="qlottocs_find_none">Nelle registrazioni di questa nota non si dice.</string>

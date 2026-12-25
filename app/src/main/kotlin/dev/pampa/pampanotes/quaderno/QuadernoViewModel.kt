@@ -180,7 +180,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     // With a computer the choice is only whether every recording is asked for by itself.
     preferences = { device.transcriptionPreferences(paired = computerLink.isLinked).let { if (it.paired) it.copy(pc = true) else it } },
     authorized = { info -> !info.locked && info.trashedAt == null },
-  ).also { it.automatic = { device.transcriptionPreferences().pc } }
+  ).also { it.automatic = { !computerLink.isLinked || device.transcriptionPreferences().pc } }
   private val libraryDirectory = File(application.filesDir, "quaderno")
   val store = libraryDirectory.let { location ->
     if (transcriptions == null) NotebookStore(location, activeTranscriptions, scoped = false)
@@ -499,15 +499,18 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private val openNote = object : OpenNote {
     override fun isOpen(noteId: String) = busyNow || openNow == noteId
 
-    override suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion): NotebookSession.Reception? {
+    override suspend fun receive(
+      noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion, wanted: () -> Boolean,
+    ): NotebookSession.Reception? {
       // One which has just been closed may still be on its way to the disk.
       ClosingNotebooks.await(libraryDirectory)
       return withContext(Dispatchers.Main.immediate) {
         val active = session
         // Something is moving notes or recordings, or this one is covered: later.
-        if (busy || active?.noteId == noteId && (activeLocked || relocked)) NotebookSession.Reception.LATER
+        fun free() = !busy && !activeLocked && !relocked && session === active
+        if (busy) NotebookSession.Reception.LATER
         else if (active?.noteId != noteId) null
-        else active.receiveTranscript(recordingId, parts, version).let { if (active.flush()) it else NotebookSession.Reception.LATER }
+        else active.receiveTranscript(recordingId, parts, version, allowed = ::free, wanted = wanted).let { if (active.flush()) it else NotebookSession.Reception.LATER }
       }
     }
   }
@@ -519,7 +522,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun wordsHaveCome(words: HeardWords) {
     viewModelScope.launch {
       transcriptionQueueVersion++
-      refresh()
+      try { refresh() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { /* The next read of the library shows them. */ }
       say(if (words.compare) R.string.qlottocr_arrived_beside else R.string.qlottocr_arrived)
     }
   }

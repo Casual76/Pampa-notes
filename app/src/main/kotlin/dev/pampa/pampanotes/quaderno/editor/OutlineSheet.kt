@@ -74,7 +74,7 @@ internal fun OutlineSheet(
     val spoken by produceState(emptyList<Pair<Recording, List<SpokenChapter>>>(), note.recordings) {
       value = withContext(Dispatchers.Default) { note.recordings.map { it to it.chapters() }.filter { it.second.isNotEmpty() } }
     }
-    val empty = spoken.isEmpty() && nav.headings.isEmpty() && !showBookmarks && !showTapes && !showVoice && handouts.isEmpty()
+    val empty = (spoken.isEmpty() || onJumpVoice == null) && nav.headings.isEmpty() && !showBookmarks && !showTapes && !showVoice && handouts.isEmpty()
     FluidSheetScaffold(
       title = title,
       message = if (empty) stringResource(R.string.qlottoe_nav_empty) else null,
@@ -164,7 +164,7 @@ internal fun OutlineSheet(
           item { FluidSectionHeader(chapters.first.title.ifBlank { stringResource(R.string.qlottocs_chapters) }, modifier = Modifier.semantics { heading() }) }
           fluidGroupedItems(chapters.second, animateItems = false) { chapter ->
             FluidListRow(
-              title = "“${chapter.quote}”",
+              title = "“\u2068${chapter.quote}\u2069”",
               subtitle = elapsedLabel(note.heardTime(chapters.first, chapter.at)) + " · " +
                 stringResource(R.string.qlottocs_spoken, TranscriptParagraphs.silenceDuration(chapter.speechMs)),
               leading = { Icon(FluidIcons.GraphicEq, contentDescription = null) },

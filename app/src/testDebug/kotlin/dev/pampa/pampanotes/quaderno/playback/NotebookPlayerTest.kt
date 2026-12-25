@@ -1431,6 +1431,44 @@ class NotebookPlayerTest {
     assertEquals("it is a choice", 3_100L, state.positionMs)
   }
 
+  @Test fun theLeadBeforeAWordIsNotASilenceToPass() {
+    player.passSilences = true
+    val note = withSilence()
+    // A mark in the silence, listened to from two seconds before.
+    player.playLinked(note, AudioAnchor("prima", 12_000), 2)
+    drain()
+    val track = tracks.single()
+    track.ready(60_000)
+    track.sought()
+    assertEquals(listOf(10_000L), track.seeks)
+    track.tick(10_500)
+    track.tick(12_100)
+    assertEquals("what was chosen is heard", listOf(10_000L), track.seeks)
+    // Paused while it is said that a silence was passed over: it is not said for ever.
+    player.play(note, "prima")
+    drain()
+    track.sought()
+    track.tick(500)
+    track.tick(3_100)
+    track.sought()
+    assertTrue(state.skippedMs > 0)
+    player.pause()
+    drain()
+    assertEquals(0L, state.skippedMs)
+    // Who tries a cut listens to what is there.
+    player.play(note, "prima", preview = true)
+    drain()
+    track.sought()
+    val before = track.seeks.size
+    track.tick(3_100)
+    assertEquals(before, track.seeks.size)
+    // «At the end of this part» was said of this one.
+    player.restAfter(0)
+    player.play(note, "seconda")
+    drain()
+    assertEquals(Rest.Never, state.rest)
+  }
+
   @Test fun theVoiceStopsByItself() {
     player.play(note, "prima")
     drain()

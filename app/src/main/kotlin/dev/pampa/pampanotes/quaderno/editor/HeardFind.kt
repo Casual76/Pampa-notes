@@ -50,7 +50,7 @@ internal fun HeardResults(note: NotebookDocument, query: String, listen: (AudioA
   }
   val index = selected.coerceIn(found.matches.indices)
   val hit = found.matches[index]
-  val moment = remember(hit) { hit.at }
+  val moment = hit.at
   val part = moment?.let { at -> hit.recording.parts.firstOrNull { it.id == at.partId } }
   val issue = part?.playbackIssue(note)
   val minute = if (moment == null || part == null) null else elapsedLabel(note.heardTime(hit.recording, moment))
@@ -63,7 +63,7 @@ internal fun HeardResults(note: NotebookDocument, query: String, listen: (AudioA
       { selected = (index + 1) % found.matches.size }, enabled = found.matches.size > 1)
   }
   if (hit.recording.title.isNotBlank()) Text(hit.recording.title, style = MaterialTheme.typography.labelMedium)
-  SensitiveSelectionContainer(note.info.locked, note.info.id) { Text(hit.snippet, style = MaterialTheme.typography.bodyMedium) }
+  SensitiveSelectionContainer(true, note.info.id) { Text(hit.snippet, style = MaterialTheme.typography.bodyMedium) }
   when {
     issue != null -> Text(stringResource(issue), style = MaterialTheme.typography.bodySmall)
     moment == null || minute == null -> Text(stringResource(R.string.qlottocs_find_no_minute), style = MaterialTheme.typography.bodySmall)
