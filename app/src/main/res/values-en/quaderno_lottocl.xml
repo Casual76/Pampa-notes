@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocl_import_folder">Import a folder</string>
+  <string name="qlottocl_folder_large">This folder has more than %1$d files. Choose one inside of it.</string>
+  <string name="qlottocl_folder_empty">This folder has no files which can become notes.</string>
+  <string name="qlottocl_folder_many">This folder has too many folders inside. Choose one of them.</string>
+  <string name="qlottocl_folder_unread">What is in this folder cannot be read. Try with one inside of it.</string>
+  <string name="qlottocl_folder_closed">This folder cannot be read. The rest can be imported.</string>
+  <string name="qlottocl_closed">Folders which stay out</string>
+  <string name="qlottocl_folder_deep">This folder is too far inside. Import it on its own.</string>
+  <string name="qlottocl_where">Where they go</string>
+  <string name="qlottocl_only_to_check">Show only the copies to check (%1$d)</string>
+  <string name="qlottocl_join_detail">The pages follow each other in this order. The original notes stay, with their recordings.</string>
+  <string name="qlottocl_join_where">The new note goes in “%1$s”, like the first note.</string>
+  <string name="qlottocl_join_up">Move “%1$s” up</string>
+  <string name="qlottocl_join_down">Move “%1$s” down</string>
+  <string name="qlottocl_page_gone">This page is not there any more</string>
+  <string name="qlottocl_page_now">Now it is page %1$d</string>
+  <plurals name="qlottocl_notes">
+    <item quantity="one">%1$d note</item>
+    <item quantity="other">%1$d notes</item>
+  </plurals>
+  <plurals name="qlottocl_others">
+    <item quantity="one">%1$d file of the folder cannot become a note, and stays where it is.</item>
+    <item quantity="other">%1$d files of the folder cannot become notes, and stay where they are.</item>
+  </plurals>
+</resources>

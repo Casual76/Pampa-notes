@@ -58,7 +58,7 @@ import dev.pampa.pampanotes.core.quaderno.text.PageTextEditor
 import dev.pampa.pampanotes.core.quaderno.text.TextAttribute
 import dev.pampa.pampanotes.core.quaderno.text.TextFormatting
 import dev.pampa.pampanotes.core.quaderno.text.held
-import dev.pampa.pampanotes.core.quaderno.text.placeOfOriginal
+import dev.pampa.pampanotes.core.quaderno.text.placeOfSourcePage
 import dev.pampa.pampanotes.core.quaderno.text.voiceLengths
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.quaderno.noteTextCopy
@@ -2003,13 +2003,13 @@ internal fun NotebookEditor(
       hasSource = note.originals.any { it.mime == "application/sdocx" && it.sha256 !in note.missingMedia },
       readingOnly = readingOnly,
       locked = info.locked,
-      pageCount = note.pages.size,
+      placeOf = note::placeOfSourcePage,
       onGoToPage = { idx ->
         finish()
         focus.clearFocus()
         follow = false
         // Of the file it comes from: other pages can have been born for its text.
-        val place = session.state.value.document.placeOfOriginal(idx)
+        val place = session.state.value.document.placeOfSourcePage(idx) ?: return@SamsungConversionReportSheet
         session.showPage(place)
         canvas?.scrollToPage(place)
       },

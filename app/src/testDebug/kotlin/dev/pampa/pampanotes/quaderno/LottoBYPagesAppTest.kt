@@ -407,6 +407,28 @@ class LottoBYPagesAppTest {
     assertEquals(listOf("Seconda lezione 1"), words("a"))
   }
 
+  /** Lotto CL · The dates can be the ones of an import: the order is the one which is chosen, and the first says where the new note goes. */
+  @Test fun theOrderOfTheNotesCanBeChanged() {
+    note("a", "Venerdì", 1) { copy(createdAt = 10L) }
+    note("b", "Lunedì", 1) { copy(createdAt = 20L) }
+    launch()
+    tap(R.string.qnav_all)
+    rule.onAllNodesWithText("Venerdì").onFirst().performTouchInput { longClick() }
+    ready()
+    rule.onAllNodesWithText("Lunedì").onFirst().performClick()
+    ready()
+    tap(R.string.qlibrary_more)
+    tap(R.string.qlottobz_join)
+    rule.onNodeWithContentDescription(text(R.string.qlottocl_join_up, "Lunedì")).performClick()
+    ready()
+    assertTrue(exists("1. Lunedì") && exists("2. Venerdì"))
+    rule.onNodeWithContentDescription(text(R.string.qlottocl_join_up, "Lunedì")).assertIsNotEnabled()
+    rule.onAllNodes(hasText(text(R.string.qlottobz_join)) and hasClickAction()).onLast().performClick()
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); !model.busy && model.session != null }
+    assertEquals(listOf("Lunedì 1", "Venerdì 1"), model.session!!.state.value.document.pages.map { it.text.value })
+    assertEquals("Lunedì e un’altra", model.session!!.state.value.document.info.title)
+  }
+
   @Test fun pagesAreCountedLikePeopleDo() {
     assertEquals("3", numberRanges(listOf(3)))
     assertEquals("2, 3", numberRanges(listOf(2, 3)))

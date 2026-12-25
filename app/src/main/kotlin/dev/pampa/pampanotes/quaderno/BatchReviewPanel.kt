@@ -11,8 +11,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.theme.FluidInlineMessage
@@ -40,6 +42,10 @@ internal fun BatchReviewPanel(
   var transcribe by remember(review, offerTranscription, route) { mutableStateOf(false) }
   val conversions = remember(review) { review.notes.count { it.conversion != null } }
   val warnings = remember(review) { review.legacy.filterNot { it == LegacyWarning.SECTION_UNKNOWN } }
+  val toCheck = remember(review) { review.toCheck }
+  var onlyToCheck by rememberSaveable(review.notes.firstOrNull()?.id) { mutableStateOf(false) }
+  // How many notes go in each folder, in the order in which they were found.
+  val places = remember(review) { if (review.folders == null) emptyList() else review.notes.groupingBy { it.folderId }.eachCount().map { (id, notes) -> review.names[id].orEmpty() to notes } }
 
   FluidGlassModalPortal(visible = true, onDismissRequest = dismiss,
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
@@ -75,6 +81,9 @@ internal fun BatchReviewPanel(
           Text(stringResource(R.string.qn_batch_summary, review.sourceCount, count, review.failures.size),
             style = MaterialTheme.typography.bodyLarge)
         }
+        if (review.others > 0) item {
+          Text(pluralStringResource(R.plurals.qlottocl_others, review.others, review.others), style = MaterialTheme.typography.bodyMedium)
+        }
         if (count == 0) item {
           Text(stringResource(R.string.qn_batch_empty), style = MaterialTheme.typography.titleMedium)
         }
@@ -109,12 +118,30 @@ internal fun BatchReviewPanel(
             FluidListRow(title = it.name, subtitle = stringResource(it.reason))
           }
         }
+        if (review.closed.isNotEmpty()) {
+          item { FluidSectionHeader(stringResource(R.string.qlottocl_closed)) }
+          fluidGroupedItems(review.closed, material = FluidGroupedMaterial.Tinted, animateItems = false) {
+            FluidListRow(title = it.name, subtitle = stringResource(it.reason))
+          }
+        }
+        if (places.isNotEmpty()) {
+          item { FluidSectionHeader(stringResource(R.string.qlottocl_where)) }
+          fluidGroupedItems(places, material = FluidGroupedMaterial.Tinted, animateItems = false) { (path, notes) ->
+            FluidListRow(title = path.ifBlank { stringResource(R.string.qlibrary_root) }, subtitle = pluralStringResource(R.plurals.qlottocl_notes, notes, notes))
+          }
+        }
+        if (toCheck.isNotEmpty()) item {
+          FluidListGroup {
+            FluidToggleRow(stringResource(R.string.qlottocl_only_to_check, toCheck.size), onlyToCheck, { onlyToCheck = it })
+          }
+        }
         if (count > 0) {
           item { FluidSectionHeader(stringResource(R.string.qn_batch_ready)) }
-          fluidGroupedItems(review.notes, key = { it.id }, material = FluidGroupedMaterial.Tinted,
+          fluidGroupedItems(if (onlyToCheck) toCheck else review.notes, key = { it.id }, material = FluidGroupedMaterial.Tinted,
             animateItems = false) { note ->
             FluidListRow(
               title = note.title.ifBlank { stringResource(R.string.qn_untitled) },
+              eyebrow = if (review.folders == null) null else review.names[note.folderId].orEmpty().ifBlank { stringResource(R.string.qlibrary_root) },
               subtitle = listOfNotNull(note.conversion?.let { conversionDetails(it) },
                 if (note.id in review.unverifiedVoice) stringResource(R.string.qn_part_check) else null).joinToString("\n"),
             )

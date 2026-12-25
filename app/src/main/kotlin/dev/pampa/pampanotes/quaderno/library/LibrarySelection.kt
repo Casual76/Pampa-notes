@@ -9,7 +9,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationDialog
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
@@ -48,6 +47,7 @@ internal fun librarySelectionToolbar(
   onBatchTags: (() -> Unit)? = null,
   onDetails: ((String) -> Unit)? = null,
   onRename: ((String) -> Unit)? = null,
+  folderName: (String) -> String = { "" },
 ): FluidToolbarScope.() -> Unit {
   val count = chosen.size
   val hasUnsupported = chosen.any { it.id in unsupportedIds || !DocumentKind.isSupported(it.kind) }
@@ -85,19 +85,10 @@ internal fun librarySelectionToolbar(
   var joining by rememberSaveable { mutableStateOf(emptyList<String>()) }
   val asked = chosen.map { it.id }
   LaunchedEffect(asked) { if (joining.isNotEmpty() && asked.isNotEmpty() && joining.toSet() != asked.toSet()) joining = emptyList() }
-  if (onJoin != null && joining.isNotEmpty() && joining.toSet() == asked.toSet()) FluidAlert(
-    onDismissRequest = { joining = emptyList() },
-    title = pluralStringResource(R.plurals.qlottobz_question, count, count),
-    message = stringResource(R.string.qlottobz_detail),
-    actions = listOf(
-      FluidAlertAction(label = labels.done, onClick = { joining = emptyList() }),
-      FluidAlertAction(label = join, emphasis = FluidAlertAction.Emphasis.Preferred, onClick = {
-        val notes = joining
-        joining = emptyList()
-        if (notes.isNotEmpty()) onJoin(notes)
-      }),
-    ),
-  )
+  if (onJoin != null && joining.isNotEmpty() && joining.toSet() == asked.toSet()) JoinNotesSheet(chosen, folderName, onJoin = { notes ->
+    joining = emptyList()
+    onJoin(notes)
+  }, onDismiss = { joining = emptyList() })
   var confirming by rememberSaveable { mutableStateOf(false) }
   val purge = stringResource(R.string.qnav_purge)
   if (onManage != null && inTrash) {

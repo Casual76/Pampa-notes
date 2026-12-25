@@ -316,7 +316,7 @@ class LottoBGVisualRefinementsTest {
           hasSource = true,
           readingOnly = false,
           locked = false,
-          pageCount = 2,
+          placeOf = { page -> page.takeIf { it < 2 } },
           onGoToPage = {},
           onDismiss = {},
         )
@@ -440,7 +440,7 @@ class LottoBGVisualRefinementsTest {
           hasSource = true,
           readingOnly = false,
           locked = false,
-          pageCount = 2,
+          placeOf = { page -> page.takeIf { it < 2 } },
           onGoToPage = {},
           onDismiss = {},
         )

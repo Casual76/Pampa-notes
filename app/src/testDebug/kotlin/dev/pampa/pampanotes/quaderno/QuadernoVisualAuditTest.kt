@@ -787,7 +787,7 @@ class QuadernoVisualAuditTest {
         hasSource = true,
         readingOnly = false,
         locked = false,
-        pageCount = 6,
+        placeOf = { page -> page.takeIf { it < 6 } },
         onGoToPage = {},
         onRetryConversion = {},
         onAttachImage = {},
