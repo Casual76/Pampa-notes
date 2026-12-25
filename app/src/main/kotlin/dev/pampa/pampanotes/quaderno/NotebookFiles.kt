@@ -20,6 +20,7 @@ import dev.pampa.pampanotes.core.quaderno.text.HtmlText
 import dev.pampa.pampanotes.core.quaderno.word.NotebookWord
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.media.LockedPdf
+import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryImport
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.text.withFlowingText
@@ -31,7 +32,6 @@ import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
 import dev.pampa.pampanotes.core.quaderno.conversion.PreparedSamsung
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyNotebookImport
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
-import dev.pampa.pampanotes.core.quaderno.legacy.OldLibrary
 import dev.pampa.pampanotes.core.quaderno.legacy.OldLibraryDamaged
 import dev.pampa.pampanotes.core.quaderno.legacy.MarkdownImportWarning
 import dev.pampa.pampanotes.core.quaderno.legacy.NotebookMarkdownImport
@@ -313,6 +313,8 @@ internal class NotebookFiles(
       return ImportPreview(temp, folder, listOf(store.saveNew(note, assets) { task.ensureActive() }), emptyMap(), IncomingKind.PUBLISHED)
     }
     try {
+      // It can be as large as the whole device: it is not copied only to say no.
+      if (OldLibraryImport.recognizes(context, uri)) throw OldLibraryAlone()
       val source = File(temp, "selected")
       receive(uri, source, 256L shl 30)
       val prefix = source.inputStream().use { input ->
@@ -337,7 +339,6 @@ internal class NotebookFiles(
           return ImportPreview(temp, folder, listOf(converted.document.withFlowingText(context, imported = true)), converted.assets, IncomingKind.SAMSUNG,
             samsungCheckFailed = uncertain, samsung = if (knownSamsung == null) converted else null)
         }
-        if (source.inputStream().use(OldLibrary::recognizes)) throw OldLibraryAlone()
         if (NotebookArchive.isNativeVersionTwoOrNewer(source)) {
           val prepared = PreparedCurrent.read(source).reviewAudio(scratch, { task.ensureActive() }) { asset, file ->
             VoiceImport.acceptableTimes(asset, file, scratch) { task.ensureActive() }

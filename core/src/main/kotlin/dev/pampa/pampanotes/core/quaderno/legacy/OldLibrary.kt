@@ -24,6 +24,7 @@ import java.io.IOException
 import java.nio.channels.FileChannel
 import java.security.DigestOutputStream
 import java.security.MessageDigest
+import java.text.Normalizer
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -35,6 +36,8 @@ import kotlinx.serialization.json.Json
 interface OldSurfaces {
   /** Null when it cannot be opened, because it has a password or it is broken. */
   suspend fun pdf(file: File, asset: Asset): List<NotePage>?
+  /** The words of a PDF, as the old app took them out of it. Null when they cannot be read. */
+  suspend fun words(file: File): String?
   /** Its size, as it is seen. Null when it is not a photo which can be shown. */
   suspend fun photo(file: File): Triple<String, Int, Int>?
   /** Each text on as many pages as it needs. [whole]: the pages are the ones of the file it comes from. */
@@ -46,13 +49,14 @@ interface OldSurfaces {
 /** One note as it is in the backup, before anybody reads it. */
 class OldNote internal constructor(
   val id: String, val folderId: String, val title: String, val recordings: Int, val recordedMs: Long,
-  /** The weight of what comes with it, and how many of its files are not in the backup: they were only on the computer, or left out. */
-  val audioBytes: Long, val otherBytes: Long, val missingAudio: Int, val missingFiles: Int,
+  val audioBytes: Long, val otherBytes: Long,
+  /** Its files and its voices which are in this backup, and the ones which are not: they were only on the computer, or left out. */
+  val files: Set<String>, val missingFiles: Set<String>, val sounds: Set<String>,
+  /** With their digest. */
+  val missingSounds: Map<String, String>,
   /** It changes when something of the note does. */
-  val print: String, private val sounds: String, private val files: String,
+  val print: String,
 ) {
-  /** It changes when the backup holds a file which another one did not. */
-  fun files(withAudio: Boolean): String = files + if (withAudio) sounds else ""
   fun bytes(withAudio: Boolean): Long = otherBytes + if (withAudio) audioBytes else 0
   /** Always the same one for the same note, however many times it comes. */
   val newId: String = oldId("note", id)
@@ -81,7 +85,7 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
     notes = rows.values.sortedWith(compareBy({ folderOrder[it.folderId] }, { it.createdAt }, { it.id })).map { note ->
       val voices = sessions[note.id].orEmpty()
       val sounds = voices.flatMap { parts[it.id].orEmpty() }
-      val files = sources[note.id].orEmpty().filter { it.storedFileName != null }
+      val (recorded, files) = sources[note.id].orEmpty().filter { it.storedFileName != null }.partition { it.kind == SourceKind.AUDIO }
       val seen = buildString {
         append(note.updatedAt).append('|').append(note.folderId).append('|').append(note.title)
         for (it in voices) append("|s").append(it.id).append(it.position).append(it.updatedAt).append(it.activeTranscriptId)
@@ -89,9 +93,10 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
         for (it in voices) for (text in transcripts[it.id].orEmpty()) append("|t").append(text.id)
         for (it in sources[note.id].orEmpty()) append("|f").append(it.id)
       }
-      OldNote(note.id, note.folderId, note.title, voices.size, sounds.sumOf { it.durationMs }, sounds.sumOf { entry(it)?.size ?: 0L }, files.sumOf { entry(it)?.size ?: 0L },
-        sounds.count { entry(it) == null }, files.count { entry(it) == null }, digest(seen),
-        digest(sounds.filter { entry(it) != null }.joinToString("|") { it.id }).take(16), digest(files.filter { entry(it) != null }.joinToString("|") { it.id }).take(16))
+      val (here, away) = sounds.partition { entry(it) != null }
+      val (shown, left) = files.partition { entry(it) != null }
+      OldNote(note.id, note.folderId, note.title, voices.size, sounds.sumOf { it.durationMs.coerceAtLeast(0) }, here.sumOf { entry(it)!!.size } + recorded.sumOf { entry(it)?.size ?: 0L },
+        shown.sumOf { entry(it)!!.size }, shown.mapTo(hashSetOf()) { it.id }, left.mapTo(hashSetOf()) { it.id }, here.mapTo(hashSetOf()) { it.id }, away.associate { it.id to it.sha256.lowercase() }, digest(seen))
     }
   }
 
@@ -101,24 +106,25 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
   override fun close() = database.close()
 
   /** All of a note as it is in the database, with the words of what was said and their times. */
-  private fun graph(id: String): PampaBundleNote {
+  private fun graph(id: String, check: () -> Unit): PampaBundleNote {
     val note = rows.getValue(id)
     val voices = sessions[id].orEmpty()
-    val texts = voices.flatMap { transcripts[it.id].orEmpty() }.map { it.copy(text = database.words(it.id), cloudSourceJson = database.cloudSource(it.id)) }
+    val texts = voices.flatMap { transcripts[it.id].orEmpty() }.map { it.copy(text = database.words(it.id, check), cloudSourceJson = database.cloudSource(it.id, check)) }
     val sounds = voices.flatMap { parts[it.id].orEmpty() }
     val files = sources[id].orEmpty()
-    return PampaBundleNote(note.copy(body = database.body(id)), tags[id].orEmpty(), voices, sounds, texts, texts.flatMap { database.segments(it.id) }, files,
+    return PampaBundleNote(note.copy(body = database.body(id, check)), tags[id].orEmpty(), voices, sounds, texts, texts.flatMap { database.segments(it.id) }, files,
       sounds.map { PampaBundleAttachment(it.id, audio = true, path = entry(it)?.name, bytes = it.sizeBytes, sha256 = it.sha256) } +
         files.map { PampaBundleAttachment(it.id, audio = false, path = entry(it)?.name, bytes = it.sizeBytes, sha256 = it.sha256, fileless = it.storedFileName == null) })
   }
 
   /**
    * The note as it is here. Its files are in [scratch], an empty directory, until they have been copied in the library. Without [audio] the voices
-   * are waited for, as the ones which are not in the backup: the words are there, and when they were said.
+   * are waited for, as the ones which are not in the backup: the words are there, and when they were said. [have]: the files, by their digest, which
+   * the note has already here. They are not taken again, and they are not missing.
    */
-  suspend fun convert(old: OldNote, id: String, folderId: String, audio: Boolean, scratch: File, surfaces: OldSurfaces, check: () -> Unit): OldConversion {
+  suspend fun convert(old: OldNote, id: String, folderId: String, audio: Boolean, scratch: File, surfaces: OldSurfaces, check: () -> Unit, have: Map<String, Asset> = emptyMap()): OldConversion {
     require(scratch.list()?.isEmpty() == true)
-    val graph = graph(old.id)
+    val graph = graph(old.id, check)
     val assets = LinkedHashMap<String, File>()
     fun take(entry: SeekableZip.Entry, mime: String): Asset {
       check()
@@ -152,7 +158,7 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
     val files = graph.sources.sortedWith(compareBy({ it.derivedFromId != null }, { it.importedAt }, { it.id }))
     for (source in files) {
       // A page drawn out of a Samsung note is only a picture of the one which is already here.
-      if (source.kind == SourceKind.IMAGE && source.derivedFromId in drawn) continue
+      if (source.kind == SourceKind.IMAGE && source.derivedFromId in drawn || source.kind == SourceKind.AUDIO && !audio) continue
       val entry = entry(source) ?: continue
       check()
       val bytes = take(entry, source.mime.takeIf { it.length in 1..160 } ?: "application/octet-stream")
@@ -171,14 +177,15 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
           notice = read.document.info.conversion?.let { (notice ?: ConversionNotice()).and(it, first) } ?: notice
           drawn += source.id
           // The text of the file is on its pages, unless somebody has corrected it since.
-          body = body.without(source, page = here.pages.joinToString("\n") { it.text.value })
+          body = body.without(body.placeOf(source), here.pages.joinToString("\n") { it.text.value })
         }
         SourceKind.PDF -> {
           val asset = bytes.copy(mime = "application/pdf")
           val read = surfaces.pdf(file, asset)
           if (read == null) { unreadable++; originals[asset.sha256] = asset } else {
             pages += read
-            body = body.without(source, page = null)
+            // It always came under the name of the file.
+            body.placeOf(source, named = true)?.let { place -> surfaces.words(file)?.let { body = body.without(place, it) } }
           }
         }
         SourceKind.IMAGE -> {
@@ -190,7 +197,7 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
       }
     }
     val shown = pages.joinToString("\n") { it.text.value }
-    if (body.isNotBlank() && !(pages.isNotEmpty() && squash(shown).contains(squash(body)))) {
+    if (body.isNotBlank() && squash(body) != squash(shown)) {
       val text = NotePage(text = markdown(body, graph.note.title))
       if (pages.isEmpty()) pages += text else pages.addAll(0, surfaces.flow(NotebookDocument(pages = listOf(text), paginated = true), whole = false).pages)
     }
@@ -200,16 +207,19 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
 
     val missing = hashSetOf<String>()
     val media = HashMap<String, RecordingPart>()
-    for (part in graph.parts) {
+    val taken = HashMap<String, Asset>()
+    // The ones which are there come first: the same voice, in another place, is not missing.
+    for (part in graph.parts.sortedByDescending { entry(it) != null }) {
       val mime = part.mime.takeIf { it.startsWith("audio/") && it.length in 7..160 } ?: "audio/mp4"
       val known = part.sha256.lowercase().takeIf { it.matches(HASH) }
       val entry = entry(part)?.takeIf { audio }
-      val asset = when {
+      val asset = known?.let { taken[it] ?: have[it] } ?: when {
         entry != null -> take(entry, mime)
         // The file of Samsung Notes has it inside.
         known != null && known in assets -> Asset(known, assets.getValue(known).length(), mime)
         else -> Asset(known ?: digest("missing|${part.id}"), part.sizeBytes.coerceIn(1, NotebookDocument.MAX_ASSET), mime).also { missing += it.sha256 }
       }
+      taken.putIfAbsent(asset.sha256, asset)
       media[part.id] = RecordingPart(oldId("part", part.id), asset, part.durationMs.coerceAtLeast(0))
     }
     val placed = media.values.associateBy { it.asset.sha256 }
@@ -254,6 +264,9 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
     val here = assets.filterKeys { it in used }
     return OldConversion(note.copy(missingMedia = note.missingMedia - here.keys), here, unreadable)
   }
+
+  /** The digests of the voices of a note which are in this backup. */
+  fun voices(old: OldNote): Set<String> = sessions[old.id].orEmpty().flatMap { parts[it.id].orEmpty() }.filter { it.id in old.sounds }.mapTo(hashSetOf()) { it.sha256.lowercase() }
 
   /** The voices of a note which has already come in, by their digest: for the ones it is still waiting for. */
   fun audio(old: OldNote, wanted: Set<String>, scratch: File, check: () -> Unit): Map<String, File> = buildMap {
@@ -326,22 +339,38 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
     private const val MAX_DATABASE = 4L shl 30
     private const val LEAST_SPACE = 32L shl 20
     private const val SOURCE_PAGE = "source.page"
+    /** Where the manifest of a backup ends, and its database begins. */
+    private const val HEAD = 64 shl 10
     private val HASH = Regex("[0-9a-f]{64}")
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Whether it begins as a backup of the app which came before. [head] can be only the first part of it. */
     fun recognizes(head: java.io.InputStream): Boolean = try {
-      java.util.zip.ZipInputStream(head).use { zip ->
+      // Only the beginning: a file made on purpose would be read for hours before saying what comes second.
+      java.util.zip.ZipInputStream(head.use { input ->
+        val first = ByteArray(HEAD)
+        var count = 0
+        while (count < HEAD) { val n = input.read(first, count, HEAD - count); if (n < 0) break; count += n }
+        first.inputStream(0, count)
+      }).use { zip ->
         zip.nextEntry?.name == BackupEntries.MANIFEST && zip.nextEntry?.name == BackupEntries.DATABASE
       }
-    } catch (_: IOException) { false }
+    } catch (_: IOException) { false } catch (_: IllegalArgumentException) { false }
 
     /**
      * [work] is where its database goes, in an empty directory. The channel is of whoever calls, and stays open as long as the library.
      * @throws BackupFailure when it is of a newer app. @throws OldLibraryDamaged when a part of it is missing.
      */
-    fun open(channel: FileChannel, work: File, check: () -> Unit): OldLibrary {
-      val zip = try { SeekableZip(channel) } catch (broken: IOException) { throw OldLibraryDamaged(broken) }
+    fun open(channel: FileChannel, work: File, check: () -> Unit): OldLibrary = try {
+      read(SeekableZip(channel), work, check)
+    } catch (broken: IOException) {
+      // It is not the backup which is damaged when it cannot be reached, or when there is no room for its database.
+      throw if (broken is OldLibraryDamaged || broken is BackupFailure || broken is SeekableZip.Lost || work.usableSpace < LEAST_SPACE) broken else OldLibraryDamaged(broken)
+    } catch (broken: android.database.sqlite.SQLiteException) {
+      throw OldLibraryDamaged(broken)
+    }
+
+    private fun read(zip: SeekableZip, work: File, check: () -> Unit): OldLibrary {
       fun entry(name: String) = zip.entries[name] ?: throw OldLibraryDamaged()
       val manifest = try {
         json.decodeFromString(BackupManifest.serializer(), text(zip, entry(BackupEntries.MANIFEST)))
@@ -357,18 +386,14 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
       val file = File(work, "old.db")
       val packed = entry(BackupEntries.DATABASE)
       if (packed.size !in 1..MAX_DATABASE) throw OldLibraryDamaged()
+      zip.open(packed).use { input -> file.outputStream().use { output ->
+        val buffer = ByteArray(1 shl 16)
+        while (true) { check(); val n = input.read(buffer); if (n < 0) break; output.write(buffer, 0, n) }
+      } }
+      val database = OldDatabase(file)
       try {
-        zip.open(packed).use { input -> file.outputStream().use { output ->
-          val buffer = ByteArray(1 shl 16)
-          while (true) { check(); val n = input.read(buffer); if (n < 0) break; output.write(buffer, 0, n) }
-        } }
-        val database = OldDatabase(file)
-        try {
-          return OldLibrary(zip, manifest, database)
-        } catch (failure: Throwable) { database.close(); throw failure }
-      } catch (broken: android.database.sqlite.SQLiteException) {
-        throw OldLibraryDamaged(broken)
-      }
+        return OldLibrary(zip, manifest, database)
+      } catch (failure: Throwable) { database.close(); throw failure }
     }
 
     private fun text(zip: SeekableZip, entry: SeekableZip.Entry): String {
@@ -381,23 +406,36 @@ class OldLibrary private constructor(private val zip: SeekableZip, val manifest:
 /** The same thing has always the same name here, whatever it was called there. */
 internal fun oldId(kind: String, id: String): String = UUID.nameUUIDFromBytes("pampa-notes-1/$kind/$id".encodeToByteArray()).toString()
 
-/** The one which has changed there and here, beside the other: the same version of it comes only once. */
-fun oldCopyId(note: OldNote): String = oldId("copy", "${note.id}/${note.print}")
+/** The one which has changed there and here, beside the other: the same version of it, with the same files, comes only once. */
+fun oldCopyId(note: OldNote): String = oldId("copy", "${note.id}/${note.print}/${note.files.sorted().joinToString("|")}")
+
+/** What is in a note, wherever it is kept and whatever it is called. A voice which it was waiting for is the same one when it has come. */
+fun NotebookDocument.contentPrint(): String = hex(MessageDigest.getInstance("SHA-256").apply {
+  val bare = copy(info = NoteInfo(id = info.id, createdAt = 0), revision = 0, missingMedia = emptySet())
+  update(NotebookArchive.Plan(listOf(bare), NotebookArchive.Profile.PRIVATE, replica = true).replicaContent())
+})
 
 private fun hex(digest: MessageDigest): String = digest.digest().toHexString()
 private fun digest(text: String): String = hex(MessageDigest.getInstance("SHA-256").apply { update(text.encodeToByteArray()) })
 private fun cut(text: String, most: Int): String = text.take(most).trimEnd { it.isHighSurrogate() }
 
 /** Only its words, one after the other: a line which ends somewhere else says the same. */
-private fun squash(text: String): String = text.filterNot { it.isWhitespace() || it == '\uFFFC' || it == '\u00A0' }
+private fun squash(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC).filterNot { it.isWhitespace() || it.isISOControl() || it in "\uFFFC\u00A0\u00AD\uFEFF\uFFFE" }
+
+/** Whether everything which is in [text] is in [page] too, also in another order: what somebody has written since is not. */
+private fun says(page: String, text: String): Boolean {
+  val whole = squash(page)
+  if (squash(text) in whole) return true
+  val lines = page.lineSequence().mapTo(hashSetOf(), ::squash)
+  return text.lineSequence().map(::squash).all { it.isEmpty() || it in lines || it.length >= 12 && it in whole }
+}
 
 /**
- * The words which a file brought into the note are taken away when the file itself is shown. The old app put them there under the title of the
- * file, and wrote down how many they were: when they are not as many any more somebody has changed them, and they stay.
- * [page]: what the file says here. When something of them is not in it, they stay too.
+ * Where the words are which a file brought into the note. The old app put them there under the title of the file, and wrote down how many they were:
+ * when they are not as many any more somebody has changed them, and they stay. [named]: only under the name of the file.
  */
-internal fun String.without(source: SourceEntity, page: String?): String {
-  if (source.extractedChars <= 0) return this
+internal fun String.placeOf(source: SourceEntity, named: Boolean = false): IntRange? {
+  if (source.extractedChars <= 0) return null
   val headings = Regex("(?m)^## .*\n\n").findAll(this).map { it.range.first to it.range.last + 1 }
   val found = (sequenceOf(0 to 0) + headings).mapNotNull { (from, start) ->
     // The spaces around the text of a PDF were counted, and not written.
@@ -406,10 +444,13 @@ internal fun String.without(source: SourceEntity, page: String?): String {
       (from until end).takeIf { end > start && (end == length || end < length && startsWith("\n\n", end)) }
     }
   }.toList()
-  val named = found.filter { startsWith("## ${source.originalName}\n", it.first) }
-  val place = named.singleOrNull() ?: found.singleOrNull() ?: return this
-  val text = substring(place).let { if (it.startsWith("## ")) it.substringAfter("\n\n") else it }
-  if (page != null && squash(text) !in squash(page)) return this
+  return found.filter { startsWith("## ${source.originalName}\n", it.first) }.singleOrNull() ?: if (named) null else found.singleOrNull()
+}
+
+/** They are taken away only when the file, which is shown, says all of them: as many as before can be others. */
+internal fun String.without(place: IntRange?, page: String): String {
+  val text = substring(place ?: return this).let { if (it.startsWith("## ")) it.substringAfter("\n\n") else it }
+  if (!says(page, text)) return this
   return (substring(0, place.first).trimEnd() + "\n\n" + substring(place.last + 1).trimStart()).trim()
 }
 
@@ -434,4 +475,4 @@ private fun photoPage(asset: Asset, width: Int, height: Int, whole: Boolean): No
 
 /** What was said of two files, in one note: [first] is the place of the first page of the second one. */
 private fun ConversionNotice.and(other: ConversionNotice, first: Int) = ConversionNotice(missingImages + other.missingImages, skippedObjects + other.skippedObjects,
-  uncertainTiming || other.uncertainTiming, (pages + other.pages.map { it.copy(pageIndex = it.pageIndex + first) }).filter { it.pageIndex < NotebookDocument.MAX_PAGES }.take(ConversionNotice.MAX_REPORTED_PAGES))
+  uncertainTiming || other.uncertainTiming, (pages + other.pages.filter { it.pageIndex + first < NotebookDocument.MAX_PAGES }.map { it.copy(pageIndex = it.pageIndex + first) }).take(ConversionNotice.MAX_REPORTED_PAGES))

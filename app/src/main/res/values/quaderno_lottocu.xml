@@ -10,21 +10,26 @@
     <item quantity="other">%1$d cartelle</item>
   </plurals>
   <plurals name="qlottocu_recordings">
-    <item quantity="one">%1$d registrazione, %2$s</item>
-    <item quantity="other">%1$d registrazioni, %2$s</item>
+    <item quantity="one">%1$d registrazione</item>
+    <item quantity="other">%1$d registrazioni</item>
   </plurals>
   <string name="qlottocu_new">Da portare qui</string>
   <string name="qlottocu_changed">Cambiate nella vecchia app</string>
   <string name="qlottocu_changed_detail">Prendono il posto di quelle arrivate prima</string>
-  <string name="qlottocu_beside">Cambiate anche qui</string>
-  <string name="qlottocu_beside_detail">Entrano accanto alle tue, niente va perso</string>
+  <string name="qlottocu_beside">Accanto alle tue</string>
+  <string name="qlottocu_beside_detail">Sono cambiate anche qui, o a questo backup mancano i loro file: niente va perso</string>
   <string name="qlottocu_here">Già qui</string>
+  <string name="qlottocu_gone">Riporta anche quelle eliminate qui</string>
+  <plurals name="qlottocu_gone_detail">
+    <item quantity="one">%1$d nota tolta per sempre da questa app</item>
+    <item quantity="other">%1$d note tolte per sempre da questa app</item>
+  </plurals>
   <string name="qlottocu_audio">Porta anche le registrazioni</string>
   <string name="qlottocu_audio_size">%1$s. Senza, le parole arrivano lo stesso</string>
   <string name="qlottocu_audio_none">In questo backup non ci sono: arrivano le parole</string>
   <plurals name="qlottocu_missing_audio">
     <item quantity="one">La voce di %1$d file non è in questo backup. Le parole ci sono; quando avrai un backup con la voce, sceglilo e si aggiunge.</item>
-    <item quantity="other">La voce di %1$d file non è in questo backup. Le parole ci sono; quando avrai un backup con la voce, sceglilo e si aggiunge.</item>
+    <item quantity="other">Le voci di %1$d file non sono in questo backup. Le parole ci sono; quando avrai un backup con le voci, sceglilo e si aggiungono.</item>
   </plurals>
   <plurals name="qlottocu_missing_files">
     <item quantity="one">Di %1$d documento c’è solo il testo: il file non è nel backup.</item>
@@ -47,6 +52,7 @@
     <item quantity="one">È arrivata %1$d nota.</item>
     <item quantity="other">Sono arrivate %1$d note.</item>
   </plurals>
+  <string name="qlottocu_none_came">Non è arrivata nessuna nota.</string>
   <string name="qlottocu_not_come">Non sono arrivate</string>
   <string name="qlottocu_note_failed">Questa nota non si riesce a leggere. Resta nella vecchia app.</string>
   <string name="qlottocu_personal">Registrazioni personali</string>

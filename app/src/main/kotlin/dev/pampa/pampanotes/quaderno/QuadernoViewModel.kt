@@ -3035,6 +3035,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     aria.dismiss()
     cancelImport()
     cancelBatch()
+    closeOldLibrary()
+    closeOldLibraryResult()
     noteDetails = null
     transcriptionReview = null
     savingIds = null
@@ -4668,7 +4670,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun closeOldLibraryResult() { oldLibraryResult = null }
 
   /** Lotto CU · A note at a time. «Annulla», and also the end of the app, leave here the ones which have come. */
-  fun bringOldLibrary(audio: Boolean) {
+  fun bringOldLibrary(audio: Boolean, gone: Boolean = false) {
     if (busy) return
     val open = oldLibrary ?: return
     oldLibrary = null
@@ -4678,7 +4680,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       var result: OldLibraryResult? = null
       try {
         withContext(Dispatchers.IO) {
-          result = open.first.bring(audio) { index, count -> withContext(Dispatchers.Main.immediate) { importProgress = index to count } }
+          result = open.first.bring(audio, gone) { index, count -> withContext(Dispatchers.Main.immediate) { importProgress = index to count } }
         }
       } finally {
         preparing = null

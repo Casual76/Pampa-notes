@@ -237,10 +237,7 @@ object NotebookArchive {
         }
         // Keep private voice history out of the sheet payload read by search and Aria.
         val voice = if (profile == Profile.PRIVATE && !replica && note.recordings.isNotEmpty()) {
-          val encoded = MetadataJson(json, remaining) {
-            if (received != null) throw ReplicaCapacity()
-            throw IllegalArgumentException("Notebook metadata limit")
-          }.bytes(voiceSerializer, note.recordings)
+          val encoded = MetadataJson(json, remaining, ::metadataLimit).bytes(voiceSerializer, note.recordings)
           remaining -= encoded.size
           hash(encoded).also { key -> payloads[key] = encoded.size.toLong() to { encoded.inputStream() } }
         } else null
@@ -635,18 +632,17 @@ object NotebookArchive {
       .also { it.validate() }
   }
 
-  internal fun samsungSource(zip: ZipFile, id: String, checkCancelled: () -> Unit = {}): Asset? {
+  /** One, or more when the note is of the app which came before: there a file could be added to a note which had its own. */
+  internal fun samsungSources(zip: ZipFile, id: String, checkCancelled: () -> Unit = {}): List<Asset> {
     val entry = privateIndexEntry(zip, checkCancelled = checkCancelled)
-    if (!entry.supported) return null
+    if (!entry.supported) return emptyList()
     val index = requireNotNull(entry.indexRecord)
-    if (index.info.id != id || index.info.conversion == null) return null
+    if (index.info.id != id || index.info.conversion == null) return emptyList()
     val body = decodeMetadata(OriginalSources.serializer(), metadataBody(zip, index, checkCancelled), textReader)
-    val sources = body.originals.filter { it.mime == "application/sdocx" }
-    if (sources.isEmpty()) return null
-    val source = sources.single()
-    require(source.sha256.matches(PampaNoteContainer.hashPattern) && source.sha256 !in body.missingMedia &&
-      source.bytes in 1..NotebookDocument.MAX_ASSET && zip.getEntry(blob(source.sha256))?.size == source.bytes)
-    return source
+    return body.originals.filter { it.mime == "application/sdocx" }.onEach { source ->
+      require(source.sha256.matches(PampaNoteContainer.hashPattern) && source.sha256 !in body.missingMedia &&
+        source.bytes in 1..NotebookDocument.MAX_ASSET && zip.getEntry(blob(source.sha256))?.size == source.bytes)
+    }
   }
 
   private fun metadataBody(zip: ZipFile, index: Index, checkCancelled: () -> Unit = {}): ByteArray {

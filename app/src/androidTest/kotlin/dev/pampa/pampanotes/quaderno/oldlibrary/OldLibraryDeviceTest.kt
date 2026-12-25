@@ -71,12 +71,12 @@ class OldLibraryDeviceTest : LongNoteDeviceBench() {
     val media = NotebookMedia(context.baseContext, store)
     suspend fun <T> opened(block: suspend (OldLibraryImport) -> T): T = OldLibraryImport.open(real, store, media, Uri.fromFile(backup)) { fail("it can be read where it is") }.use { block(it) }
     assertTrue(OldLibraryImport.recognizes(real, Uri.fromFile(backup)))
-    assertEquals(NOTES, opened { it.review() }.whole.fresh)
+    assertEquals(NOTES, opened { it.review() }.counts(true).fresh)
     val started = System.nanoTime()
     val result = opened { it.bring(true) { _, _ -> } }
     val took = (System.nanoTime() - started) / 1_000_000
     assertEquals(result.failures.toString(), listOf(NOTES, 0, 0), listOf(result.fresh, result.missingAudio, result.failures.size))
-    assertEquals(0, opened { it.review() }.whole.coming)
+    assertEquals(0, opened { it.review() }.counts(true).coming)
     assertEquals("the backup is as it was", before, sha(backup))
 
     val notes = store.catalog().notes.associateBy { it.title }

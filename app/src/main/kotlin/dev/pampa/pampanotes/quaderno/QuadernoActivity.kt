@@ -1098,7 +1098,8 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
     orders != null -> TranscriptionReviewPanel(orders, model.busy, model::dismissTranscription,
       { model.reviewTranscription(orders.noteIds) }, { model.confirmTranscription(orders, it) })
     progress != null -> FluidAlert(
-      onDismissRequest = model::stopPreparing,
+      // A touch beside it does not stop what has been going on for minutes.
+      onDismissRequest = { if (!model.bringing) model.stopPreparing() },
       title = stringResource(if (model.bringing) R.string.qlottocu_bringing else R.string.qn_batch_check),
       message = stringResource(if (model.bringing) R.string.qlottocu_progress else R.string.qn_batch_progress, progress.first, progress.second),
       actions = listOf(FluidAlertAction(cancel, model::stopPreparing)),

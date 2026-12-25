@@ -26,7 +26,7 @@ fun NotebookStore.samsungTargets(
       info.id in catalog.recordingDrafts || !allowed(info)) return@mapNotNull null
     val revision = catalog.revisions.getValue(info.id)
     samsungSnapshot(info, revision, allowed).use { zip ->
-      val previous = NotebookArchive.samsungSource(zip, info.id, checkCancelled) ?: return@use null
+      val previous = NotebookArchive.samsungSources(zip, info.id, checkCancelled).singleOrNull() ?: return@use null
       SamsungTarget(this, info, revision, previous)
     }
   }
@@ -61,7 +61,7 @@ class SamsungTarget internal constructor(
         val snapshot = File(temp.location, "previous.sdocx")
         val budget = NotebookArchive.ReadBudget()
         val kept = store.samsungSnapshot(info, revision, allowed).use { zip ->
-          require(NotebookArchive.samsungSource(zip, info.id, ::check) == original)
+          require(NotebookArchive.samsungSources(zip, info.id, ::check).singleOrNull() == original)
           snapshot.outputStream().use { NotebookArchive.copyAsset(zip, original, it, ::check) }
           val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, false, budget, ::check).single()
           if (!note.paginated && note.pages.size != pages.size || note.originals.singleOrNull() != original ||

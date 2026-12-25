@@ -22,6 +22,15 @@ class SeekableZip(private val channel: FileChannel) {
   )
 
   private val length = channel.size()
+
+  /** The file cannot be reached any more, or it is shorter than it was: whatever comes after would not be read either. */
+  class Lost(cause: Throwable?) : IOException("The ZIP cannot be read any more", cause)
+
+  private fun fill(buffer: ByteBuffer, position: Long): Int {
+    val n = try { channel.read(buffer, position) } catch (gone: IOException) { throw Lost(gone) }
+    return if (n > 0) n else throw Lost(null)
+  }
+
   val entries: Map<String, Entry> = read()
 
   /** What is read is what was written: a damaged file says so at its end, before anybody keeps it. */
@@ -29,7 +38,7 @@ class SeekableZip(private val channel: FileChannel) {
     val header = at(entry.header, LOCAL_SIZE)
     if (header.getInt(0) != LOCAL) throw IOException("Not a ZIP entry")
     val start = entry.header + LOCAL_SIZE + header.u16(26) + header.u16(28)
-    if (start + entry.packed > length) throw EOFException("Truncated ZIP entry")
+    if (entry.packed > length - start) throw EOFException("Truncated ZIP entry")
     val raw = Slice(start, entry.packed, padded = entry.deflated)
     val inflater = if (entry.deflated) Inflater(true) else null
     val whole = if (inflater == null) raw else object : InflaterInputStream(raw, inflater, 65536) {
@@ -55,7 +64,7 @@ class SeekableZip(private val channel: FileChannel) {
         count = record.getLong(32); bytes = record.getLong(40); offset = record.getLong(48)
       }
     }
-    if (count !in 0..MAX_ENTRIES || bytes !in 0..MAX_DIRECTORY || offset < 0 || offset + bytes > length) throw IOException("Damaged ZIP directory")
+    if (count !in 0..MAX_ENTRIES || bytes !in 0..MAX_DIRECTORY || offset !in 0..length - bytes) throw IOException("Damaged ZIP directory")
     val directory = at(offset, bytes.toInt())
     val found = LinkedHashMap<String, Entry>()
     var i = 0
@@ -69,7 +78,7 @@ class SeekableZip(private val channel: FileChannel) {
       val sizes = longArrayOf(directory.u32(i + 24), directory.u32(i + 20), directory.u32(i + 42))
       extended(directory, i + ENTRY_SIZE + name, extra, sizes)
       if (directory.u16(i + 8) and 1 != 0 || method != 0 && method != 8) throw IOException("Unsupported ZIP entry")
-      if (sizes.any { it < 0 } || method == 0 && sizes[0] != sizes[1] || sizes[2] + LOCAL_SIZE > length) throw IOException("Damaged ZIP directory")
+      if (sizes.any { it < 0 } || method == 0 && sizes[0] != sizes[1] || sizes[2] > length - LOCAL_SIZE) throw IOException("Damaged ZIP directory")
       val called = String(directory.array(), i + ENTRY_SIZE, name, Charsets.UTF_8)
       // Two of them with one name: nobody knows which one is meant.
       if (found.put(called, Entry(called, sizes[0], sizes[1], directory.u32(i + 16), method == 8, sizes[2])) != null) throw IOException("Repeated ZIP entry")
@@ -98,9 +107,9 @@ class SeekableZip(private val channel: FileChannel) {
   }
 
   private fun at(position: Long, size: Int): ByteBuffer {
-    if (position < 0 || position + size > length) throw EOFException("Truncated ZIP")
+    if (position !in 0..length - size) throw EOFException("Truncated ZIP")
     val buffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
-    while (buffer.hasRemaining()) if (channel.read(buffer, position + buffer.position()) < 0) throw EOFException("Truncated ZIP")
+    while (buffer.hasRemaining()) fill(buffer, position + buffer.position())
     return buffer
   }
 
@@ -115,8 +124,7 @@ class SeekableZip(private val channel: FileChannel) {
         bytes[off] = 0
         return 1
       }
-      val n = channel.read(ByteBuffer.wrap(bytes, off, minOf(len.toLong(), left).toInt()), position)
-      if (n <= 0) throw EOFException("Truncated ZIP entry")
+      val n = fill(ByteBuffer.wrap(bytes, off, minOf(len.toLong(), left).toInt()), position)
       position += n
       left -= n
       return n

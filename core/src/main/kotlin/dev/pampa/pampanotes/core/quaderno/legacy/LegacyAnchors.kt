@@ -41,7 +41,7 @@ internal fun legacyAnchors(
         if (label.length <= 256) voices.add(VoiceSpan(start, start + phrase.length, part.id, label))
         else warnings.add(LegacyWarning.TIMINGS_PRIVATE_ONLY)
       }
-      val valid = segment.partStartMs < segment.partEndMs && segment.partEndMs <= part.durationMs
+      val valid = segment.partStartMs in 0 until segment.partEndMs && segment.partEndMs <= part.durationMs
       if (!valid) warnings.add(LegacyWarning.TIMINGS_PRIVATE_ONLY)
       if (!segment.wordsJson.isNullOrBlank()) {
         val words = if (segment.wordsEstimated) null else wordAnchors(segment, phrase, start, part, checkpoint)
@@ -121,7 +121,7 @@ private fun wordAnchors(
     checkpoint()
     while (cursor < phrase.length && phrase[cursor].isWhitespace()) cursor++
     val token = word.text.trim()
-    if (word.startMs >= word.endMs || word.endMs > part.durationMs || !phrase.startsWith(token, cursor)) return null
+    if (word.startMs < 0 || word.startMs >= word.endMs || word.endMs > part.durationMs || !phrase.startsWith(token, cursor)) return null
     val end = cursor + token.length
     if (end < phrase.length && !phrase[end].isWhitespace()) return null
     anchors.add(TextAnchor(start + cursor, start + end, AudioAnchor(part.id, word.startMs, word.endMs)))
