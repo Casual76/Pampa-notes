@@ -2936,8 +2936,6 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private fun clearSensitiveOverlaysAndCaches() {
     dropInkWindow()
-    // Anche la nota di riferimento può essere già stata sganciata. La LRU ha al massimo 256 voci.
-    WaveformCache.clear()
     conflictPromptOpen = false
     conflictDiffJob?.cancel()
     conflictDiffJob = null
@@ -2950,6 +2948,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       noteDetails = null
     }
     if (activeLocked) {
+      // What a protected note sounds like is never kept (D54), and whoever protects a note forgets it. Of the others the
+      // shape stays: a lesson of four hours took half a minute to be read again after every look at another app.
+      WaveformCache.clear()
       // H7 / H1 / H2 / L4 · Chiude modali/anteprime sensibili e rimuove eventuali cache e bozze in chiaro della nota bloccata.
       savingIds = null
       transcriptionReview = null
@@ -6039,9 +6040,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     while (true) {
       val generation = foregroundGeneration.filterNotNull().first()
       if (!canHear(active, part)) return emptyList()
-      val peaks = extract(active.noteId) {
-        foregroundGeneration.value == generation && canHear(active, part) && !activeLocked && !active.state.value.document.info.locked
-      }
+      // Finished behind another app it is good for when one comes back.
+      val peaks = extract(active.noteId) { canHear(active, part) && !activeLocked && !active.state.value.document.info.locked }
       // Un risultato invalidato lascia il produttore sospeso sul segnaposto fino al rientro, anche per stop brevi.
       if (foregroundGeneration.value != generation) continue
       return if (canHear(active, part)) peaks else emptyList()

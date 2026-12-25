@@ -840,7 +840,8 @@ class LottoGWaveformLockAppTest {
             assertEquals(!locked, allowed())
             if (++attempts == 1) {
               release.await()
-              assertFalse(allowed())
+              // Finished behind another app, the shape of an ordinary note is kept, and is there when one comes back.
+              assertEquals(!locked, allowed())
               List(16) { 1f }
             } else values
           }
@@ -858,9 +859,13 @@ class LottoGWaveformLockAppTest {
     }
     interrupt(locked = false)
     assertEquals(AudioWaveform.extractFromFile(file, 1000), runBlocking { model.loadRecordingWaveform(part) })
+    val drawn = WaveformCache.Key(asset.sha256, 64, 1000)
+    rule.runOnUiThread { model.onAppBackground(); model.onAppResume() }
+    assertNotNull("a look at another app does not cost the whole lesson again", WaveformCache.read(drawn) { true })
     rule.runOnUiThread { model.toggleActiveNoteLock(auth) }
     awaitIdle()
     assertTrue(store.inspect(note.info.id).info.locked)
+    assertNull(WaveformCache.read(drawn) { true })
     interrupt(locked = true)
     rule.runOnUiThread { model.close() }
     awaitIdle()

@@ -735,11 +735,15 @@ private fun NotebookPages(
         ?: model.closingUnsupported?.takeIf { key == editorPage(it.info.id) }
       if (sessionForKey != null) {
         val session = sessionForKey
-        val editorState by session.state.collectAsStateWithLifecycle()
+        // Only the lock and the title are wanted here: a stroke changes neither, and must not ask the whole screen, with
+        // the note at its side, to be written again.
+        val editorState = session.state.collectAsStateWithLifecycle()
+        val editorLocked by remember(editorState) { derivedStateOf { editorState.value.document.info.locked } }
+        val editorTitle by remember(editorState) { derivedStateOf { editorState.value.document.info.title } }
         // H2 · Copre la nota bloccata sia da ribloccata sia durante tutta l'animazione di chiusura (`session !== active`).
         val lockedNow = if (session === active) model.relocked
-        else editorState.document.info.locked || model.closingLocked
-        val lockedTitle = editorState.document.info.title.ifBlank { stringResource(R.string.note_untitled) }
+        else editorLocked || model.closingLocked
+        val lockedTitle = editorTitle.ifBlank { stringResource(R.string.note_untitled) }
         // BLOCKER-1 · Usa `visibleReferenceDoc` (verifica `unlockedNoteIds`) + `referenceVisible` reale per inset/chiusura.
         val refDoc = model.visibleReferenceDoc?.takeIf {
           session === active && splitAllowed && !lockedNow && it.info.id != session.noteId
@@ -748,9 +752,9 @@ private fun NotebookPages(
           emptyList(),
           model.catalog,
           session.noteId,
-          editorState.document.info.locked,
+          editorLocked,
         ) {
-          value = model.moveRecordingCandidates(session.noteId, editorState.document.info.locked)
+          value = model.moveRecordingCandidates(session.noteId, editorLocked)
         }
         // A note on its way out keeps its own layout until the animation ends.
         val wholeScreen = remember(session) { booleanArrayOf(model.fullScreen) }
@@ -789,7 +793,7 @@ private fun NotebookPages(
             Box(Modifier.weight(if (refDoc != null) dragRatio.coerceIn(0.35f, 0.65f) else 1f).fillMaxHeight()) {
               NoteClipboardScope(
                 session.noteId, protected = { !model.acceptsClipboard(session, false) },
-                allowed = { model.acceptsClipboard(session, editorState.document.info.locked) },
+                allowed = { model.acceptsClipboard(session, editorLocked) },
               ) {
                 // The page belongs to the note, its editor to one opening of it. A note which returns while its page
                 // still leaves needs a new sheet: the one on screen writes to the session already closed.
