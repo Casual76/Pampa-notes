@@ -60,6 +60,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var downTime = 0L
   private var current = NotebookTools()
   private var drawing: InkPoints.Builder? = null
+  /** When the stroke which is being drawn began: later than the touch, if the pen has been out of the paper. */
+  private var inkTime = 0L
+  /** Where the pen is while it is out of the paper, and how far from it has been. */
+  private var outside: SheetPoint? = null
+  private var strayed = 0.0
   private var live: PenStroke? = null
   private var shape: PenStroke? = null
   private val pause = ShapePause()
@@ -1060,6 +1065,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     } else {
       gestureId = newId()
       drawing = InkPoints.Builder()
+      inkTime = downTime
+      outside = null
       lastSampleTime = 0
       anchor = sheet.recordingTime()
       if (current.selected == EditorTool.PEN) writingChanged = sheet.writing.begin(first, current.pen.width)
@@ -1162,14 +1169,18 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     var writingChanged = false
     if (drawing != null || pointerLight?.drawing == true) {
       val oldCount = drawing?.size ?: 0
+      val oldStroke = gestureId
       writingChanged = sample(event, index)
       // A repeated MOVE at the same position does not change the ordinary pen preview.
       // Keep predictions, guide changes, handoffs and aligned shapes on their own path.
-      if (!wet && !fellBack && !writingChanged && oldCount > 0 && drawing?.size == oldCount &&
+      if (!wet && !fellBack && !writingChanged && oldCount > 0 && drawing?.size == oldCount && gestureId == oldStroke &&
         current.selected == EditorTool.PEN && rulerEdgeLock == null && !palm && !shapeDropped) return
       if (writingChanged) sheet.updateInteracting()
-      if (wet) live()?.let {
-        if (shapeDropped) sheet.wet.replace(it) else sheet.wet.update(it, event)
+      // Out of the paper there is nothing to draw, and nothing to foresee.
+      val again = gestureId != oldStroke
+      if (wet && (outside == null || shapeDropped || again || drawing?.size != oldCount)) live()?.let {
+        // The layer has already heard of this event, when the stroke began with it.
+        if (shapeDropped) sheet.wet.replace(it) else sheet.wet.update(it, event.takeIf { outside == null && !again })
       }
       shapeDropped = false
     } else {
@@ -1233,8 +1244,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
 
   private fun sample(event: MotionEvent, index: Int, pending: MarkPair? = null): Boolean {
     if (sheet.transform == null) return false
-    val points = drawing
+    var points = drawing
     val light = pointerLight?.takeIf { it.drawing }
+    // Tapes are straight, and a finger may still turn out to be a hand, or to have come to zoom: they stop at the edge as they always did.
+    val edges = stylus && pending == null && light == null && rulerEdgeLock == null &&
+      (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER)
+    if (!edges) outside = null
     val recognize = pending == null && points != null && rulerEdgeLock == null && current.shapes &&
       (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER)
     val tolerance = if (recognize) resourcesPx(1.5f) else 0f
@@ -1252,6 +1267,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       val lockedOrigin = rulerSheetOrigin
       val posX: Float
       val posY: Float
+      val time = if (present) event.eventTime else event.getHistoricalEventTime(history)
+      var entry: SheetPoint? = null
       if (lock != null && lockedOrigin != null) {
         val rawPage = sheet.screenToPage(lock.project(screenSample))
         val clipped = RulerEdgeLock.clipToSheetBounds(
@@ -1261,19 +1278,43 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         posX = clipped.x.toFloat()
         posY = clipped.y.toFloat()
       } else {
-        val point = pending?.position(screenSample) ?: sheet.screenToPage(screenSample)
+        var point = pending?.position(screenSample) ?: sheet.screenToPage(screenSample)
         val paper = pending?.page ?: sheet.page
+        if (edges && points != null && points.size > 0) {
+          val away = paper.distanceTo(point)
+          val before = outside
+          if (away > 0.0) {
+            strayed = if (before == null) away else max(strayed, away)
+            outside = point
+            if (before != null) continue
+            // A shape is drawn on the paper.
+            sheet.removeCallbacks(align)
+            pause.clear()
+            if (shape != null) {
+              shape = null
+              shapeDropped = true
+            }
+            point = paper.edgeBetween(SheetPoint(sampleX.toDouble(), sampleY.toDouble()), point)
+          } else if (before != null) {
+            entry = paper.edgeBetween(point, before)
+            outside = null
+            // As far as the tip is wide, or while it is still only a touch, the pen has just gone along the edge.
+            if (strayed > current.activePen.width && travelled > slop) {
+              if (beginAgain(event, entry, time)) writingChanged = true
+              points = drawing
+            }
+          }
+        }
         posX = point.x.coerceIn(0.0, paper.width.toDouble()).toFloat()
         posY = point.y.coerceIn(0.0, paper.height.toDouble()).toFloat()
       }
-      val time = if (present) event.eventTime else event.getHistoricalEventTime(history)
       if (light != null) {
         light.point(posX, posY, time)
         continue
       }
       if (points == null) return writingChanged
       val still = points.size > 0 && posX == sampleX && posY == sampleY
-      if (recognize && pause.moved(screenSample, tolerance, points.size)) {
+      if (recognize && outside == null && pause.moved(screenSample, tolerance, points.size)) {
         restart = true
         if (shape != null) {
           shapeDropped = true
@@ -1281,7 +1322,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         }
       }
       if (still && !stylus) continue
-      lastSampleTime = maxOf(lastSampleTime, (time - downTime).coerceIn(0L, 16_777_215L).toInt())
+      lastSampleTime = maxOf(lastSampleTime, (time - inkTime).coerceIn(0L, 16_777_215L).toInt())
       val pressure = if (stylus) axis(MotionEvent.AXIS_PRESSURE).takeIf { it.isFinite() }?.coerceIn(0f, 1f) else null
       val tilt = if (stylus) axis(MotionEvent.AXIS_TILT).takeIf { it.isFinite() }?.coerceIn(0f, 1.571f) else null
       val orientation = if (stylus) axis(MotionEvent.AXIS_ORIENTATION).takeIf { it.isFinite() }?.coerceIn(-6.284f, 6.284f) else null
@@ -1292,6 +1333,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         val last = seen.size - 1
         if (seen.pressure(last) == pressure && seen.tilt(last) == tilt && seen.orientation(last) == orientation) continue
       }
+      entry?.takeIf { (it.x.toFloat() != posX || it.y.toFloat() != posY) && points.size < InkPoints.MAX_POINTS - 1 }
+        ?.let { points.add(it.x.toFloat(), it.y.toFloat(), lastSampleTime, pressure, tilt, orientation) }
       points.add(posX, posY, lastSampleTime, pressure, tilt, orientation)
       if (pending == null && !still && sheet.writing.sample(posX, posY)) writingChanged = true
       sampleX = posX
@@ -1303,6 +1346,47 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       sheet.postDelayed(align, 500L)
     }
     return writingChanged
+  }
+
+  /**
+   * The stroke ended where it left the paper: it enters the note as when the pen is lifted, and another one begins at [at], where the pen
+   * comes back. A line along the edge is not something which was drawn. True when the guide of the writing has changed.
+   */
+  private fun beginAgain(event: MotionEvent, at: SheetPoint, time: Long): Boolean {
+    val moment = sheet.recordingTime()
+    val before = sheet.page
+    if (!finishInk(before, false, moment)) sheet.invalidate()
+    gestureId = newId()
+    anchor = moment
+    live = null
+    shape = null
+    shapeDropped = false
+    pause.clear()
+    inkTime = time
+    lastSampleTime = 0
+    drawing = InkPoints.Builder()
+    // The note has not taken the first one, and would not take this one either.
+    suppressed = sheet.page === before
+    val pen = current.selected == EditorTool.PEN && !suppressed
+    val line = pen && sheet.writing.begin(at, current.pen.width)
+    val brush = current.activePen.brush
+    wet = pen && brush != Brush.HIGHLIGHTER && brush != Brush.TAPE && sheet.wet.begin(event, pointer, sheet.dark && sheet.page.paperFollowsTheme)
+    sheet.updateInteracting()
+    return line
+  }
+
+  private fun NotePage.distanceTo(at: SheetPoint): Double =
+    maxOf(0.0, maxOf(-at.x, at.x - width), maxOf(-at.y, at.y - height))
+
+  /** Where the way from [from], which is on the paper, to [to] crosses its edge. */
+  private fun NotePage.edgeBetween(from: SheetPoint, to: SheetPoint): SheetPoint {
+    fun part(a: Double, b: Double, most: Double) = when {
+      b < 0.0 -> a / (a - b)
+      b > most -> (most - a) / (b - a)
+      else -> 1.0
+    }
+    val reach = minOf(part(from.x, to.x, width.toDouble()), part(from.y, to.y, height.toDouble())).coerceIn(0.0, 1.0)
+    return SheetPoint((from.x + (to.x - from.x) * reach).coerceIn(0.0, width.toDouble()), (from.y + (to.y - from.y) * reach).coerceIn(0.0, height.toDouble()))
   }
 
   private var sampleX = 0f
@@ -1523,7 +1607,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         else -> {
           // The up event may carry the first turn that gives the writing guide its baseline.
           val guideOnUp = sample(event, index)
-          skipSheetInvalidate = finishInk(previous, guideOnUp, sheet.recordingTime())
+          // Coming back with the last sample the first part of it has already entered: from there on it is another page.
+          skipSheetInvalidate = !suppressed && finishInk(sheet.page, guideOnUp, sheet.recordingTime())
         }
       }
     }
@@ -2110,6 +2195,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     traced = null
     anchor = null
     drawing = null
+    outside = null
     live = null
     shape = null
     pause.clear()
