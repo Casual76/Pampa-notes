@@ -101,13 +101,19 @@ class HtmlTextTest {
     assertEquals("Uno", read("<p>Uno</p><script>alert('no')").value)
   }
 
-  /** Half of a letter is not one: then the plain words are as good. */
+  /** Half of a letter is not one, and the words around it are still words. */
   @Test fun lettersOfTwoHalves() {
-    val long = "a".repeat(TextTable.MAX_CELL_CHARS - 1)
-    assertEquals(long, read("<h1>Titolo</h1><table><tr><td>$long😀</td><td>ok</td></tr></table>").tables.single().rows[0][0])
-    assertNull(HtmlText.read("<b>\uD83D</b>\uDE00"))
-    assertNull(HtmlText.read("x\uD83D"))
-    assertNull(HtmlText.read("<table><tr><td>a\uD83D</td><td>b</td></tr></table>"))
+    val long = "a".repeat(TextTable.MAX_CELL_CHARS - 2)
+    assertEquals("$long😀", read("<h1>Titolo</h1><table><tr><td>$long😀</td><td>ok</td></tr></table>").tables.single().rows[0][0])
+    // One more, and the table cannot hold it: its words go outside of it, all of them.
+    val more = read("<table><tr><td>a$long😀</td><td>ok</td></tr></table>")
+    assertTrue(more.tables.isEmpty())
+    assertEquals("a$long😀\tok", more.value)
+    val half = read("<b>\uD83D</b>\uDE00!")
+    assertEquals("😀!", half.value)
+    assertEquals(listOf(0 to 2), half.spans.map { it.start to it.end })
+    assertEquals("x\uFFFD", read("x\uD83D").value)
+    assertEquals("a\uFFFD", read("<table><tr><td>a\uD83D</td><td>b</td></tr></table>").tables.single().rows[0][0])
   }
 
   @Test(timeout = 20_000) fun nobodyCanStopItWithAPage() {

@@ -145,7 +145,7 @@ class ComputerTranscriber(
       val ready = if (address != null) waiting else waiting.filter { hasWords(it.key) }
       if (ready.isEmpty()) return ComputerState.Away(waiting.size + lost)
       for (next in ready) {
-        if (computer() != home) break
+        if (computer() != home || unwritten.isNotEmpty()) break
         val step = withContext(Dispatchers.IO) { store.nextTranscription(next.key, conditions()) }
         val ticket = step.ticket
         when {

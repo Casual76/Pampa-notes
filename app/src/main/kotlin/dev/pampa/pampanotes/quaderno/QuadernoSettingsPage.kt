@@ -82,6 +82,7 @@ internal fun QuadernoSettingsPage(
   onReducedMotion: ((Boolean) -> Unit)? = null,
   lastBackupLabel: String? = null,
   onOpenBackupFolder: (() -> Unit)? = null,
+  onOpenOldLibrary: (() -> Unit)? = null,
   wheelQuickAction: WheelQuickAction = WheelQuickAction.RULER,
   onWheelQuickAction: ((WheelQuickAction) -> Unit)? = null,
   transcribeLocalMode: LocalMode = LocalMode.OFF,
@@ -351,6 +352,15 @@ internal fun QuadernoSettingsPage(
                       ?: stringResource(R.string.qlottob_backup_subtitle),
                     onClick = onOpenBackupFolder,
                     modifier = Modifier.testTag("qsettings:backup"),
+                  )
+                  FluidListDivider()
+                }
+                if (onOpenOldLibrary != null) {
+                  FluidListRow(
+                    title = stringResource(R.string.qlottocu_open),
+                    subtitle = stringResource(R.string.qlottocu_open_detail),
+                    onClick = onOpenOldLibrary,
+                    modifier = Modifier.testTag("qsettings:old-library"),
                   )
                   FluidListDivider()
                 }

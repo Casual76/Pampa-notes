@@ -20,7 +20,7 @@ class QuadernoManifestTest {
     .onEach { filter -> assertEquals(listOf("android.intent.category.DEFAULT"), filter.all("category").map { it.named() }) }
     .flatMapTo(hashSetOf()) { filter -> filter.all("data").map { it.getAttributeNS(android, "mimeType") }.filter(String::isNotEmpty) }
 
-  private val audio = setOf("audio/mp4", "audio/m4a", "audio/x-m4a", "audio/mpeg", "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave")
+  private val audio = setOf("audio/*", "application/ogg", "video/mp4", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
   private val files = audio + setOf("image/*", "application/pdf", "application/sdoc", "application/sdocx",
     "application/vnd.pampa.notes", "application/zip", "application/x-zip-compressed", "application/octet-stream")
   private val text = setOf("text/plain", "text/markdown", "text/x-markdown")
@@ -28,7 +28,8 @@ class QuadernoManifestTest {
   @Test fun itIsOfferedForWhatItCanReceive() {
     assertEquals(files + "text/*", types("SEND"))
     assertEquals(files + text, types("SEND_MULTIPLE"))
-    assertEquals(files + text, types("VIEW"))
+    // Of a film the voice is taken when it is asked for: whoever opens one wants to see it.
+    assertEquals(files + text - "video/mp4", types("VIEW"))
   }
 
   /** Not the browser, not the file system: a file comes from an app which lends it. */

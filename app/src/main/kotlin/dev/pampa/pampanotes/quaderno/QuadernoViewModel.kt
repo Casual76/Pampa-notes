@@ -46,6 +46,7 @@ import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.search.NotebookSearchIndex
 import dev.pampa.pampanotes.core.quaderno.search.SearchResponse
+import dev.pampa.pampanotes.core.quaderno.storage.MissingMedia
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.InkRecoveryReport
 import dev.pampa.pampanotes.core.quaderno.storage.InkRecoveryPending
@@ -79,6 +80,9 @@ import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOwner
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryImport
+import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryResult
+import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryReview
 import dev.pampa.pampanotes.quaderno.library.canonicalTagKey
 import dev.pampa.pampanotes.quaderno.library.rememberNotebookPaper
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
@@ -478,6 +482,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   var batch by mutableStateOf<BatchReview?>(null)
     private set
   var importProgress by mutableStateOf<Pair<Int, Int>?>(null)
+    private set
+  /** Lotto CU · A backup of the app which came before, open to be looked at. */
+  var oldLibrary by mutableStateOf<Pair<OldLibraryImport, OldLibraryReview>?>(null)
+    private set
+  /** Its notes are coming: until then whoever looks at the screen waits for them. */
+  var bringing by mutableStateOf(false)
+    private set
+  var oldLibraryResult by mutableStateOf<OldLibraryResult?>(null)
     private set
   private var preparing: Job? = null
   val transcriptionRoute: TranscriptionPreferences?
@@ -1281,6 +1293,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     indexSyncJob?.cancel()
     pdfSearch.cancel()
     store.onInkUnavailable = null
+    closeOldLibrary()
     session?.let {
       editorDrafts.finishInput(it)
       editorDrafts.retireInput(it)
@@ -1370,6 +1383,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           (failure == R.string.qn_import_failed || failure == R.string.qn_samsung_mismatch) && error.isNoSpace() -> R.string.qn_import_space
           error is NoRecordingSpace -> R.string.qn_record_space
           error is UnavailableAudio -> R.string.qn_save_error_audio
+          error is MissingMedia -> R.string.qlottocu_share_missing
           error is StaleRevision && failure == R.string.qn_samsung_mismatch -> failure
           error is StaleRevision -> R.string.qn_export_changed
           error is SecurityException && failure == R.string.qn_import_failed -> R.string.qn_import_secure
@@ -3023,6 +3037,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     aria.dismiss()
     cancelImport()
     cancelBatch()
+    closeOldLibrary()
+    closeOldLibraryResult()
     noteDetails = null
     transcriptionReview = null
     savingIds = null
@@ -4195,8 +4211,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             device.recordBackupVerified(formatter.format(java.util.Date(version.createdAt)))
             val waiting = store.notesWithWaitingInk().let { ids -> catalog.notes.filter { it.id in ids } }
             message = context.resources.getQuantityString(R.plurals.qlottobi_backup_created, version.notes, version.notes) +
-              if (waiting.isEmpty()) "" else "\n\n" + context.resources.getQuantityString(R.plurals.qlottoce_backup_ink, waiting.size, waiting.size,
-                waitingNames(waiting))
+              (if (waiting.isEmpty()) "" else "\n\n" + context.resources.getQuantityString(R.plurals.qlottoce_backup_ink, waiting.size, waiting.size,
+                waitingNames(waiting))) +
+              (if (version.waiting == 0) "" else "\n\n" + context.resources.getQuantityString(R.plurals.qlottocu_backup_waiting, version.waiting, version.waiting))
           }
           LocalBackupAction.VERIFY -> {
             val result = withContext(Dispatchers.IO) {
@@ -4571,7 +4588,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   fun choose(uri: Uri?) = whenReady {
-    if (uri == null || session != null || preview != null || batch != null) return@whenReady
+    if (uri == null || session != null || preview != null || batch != null || oldLibrary != null) return@whenReady
     operation(R.string.qn_import_failed) { noticed(1) { importOne(uri, importFolder) } }
   }
 
@@ -4593,13 +4610,32 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     context.notebookFolders().requireFolder(folder)
     val reviewVoice = canTranscribe
     var prepared: ImportPreview? = null
+    var old: Pair<OldLibraryImport, OldLibraryReview>? = null
     try {
       detached {
+        if (OldLibraryImport.recognizes(context, uri)) {
+          val opened = OldLibraryImport.open(context, store, NotebookMedia(context, store), uri) { files.receive(uri, it, 256L shl 30) }
+          try {
+            val review = opened.review { ensureActive() }
+            ensureActive()
+            old = opened to review
+          } finally {
+            if (old == null) opened.close()
+          }
+          return@detached
+        }
         val ready = files.prepare(uri, folder, reviewVoice)
         if (isActive) prepared = ready else {
           ready.directory.deleteRecursively()
           if (ready.published) showImported()
         }
+      }
+      if (old != null) {
+        if (enter()) {
+          oldLibrary = old
+          old = null
+        }
+        return
       }
       val incoming = requireNotNull(prepared)
       if (incoming.published) try {
@@ -4617,6 +4653,46 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
     } finally {
       prepared?.let { withContext(NonCancellable + Dispatchers.IO) { it.directory.deleteRecursively() } }
+      old?.let { withContext(NonCancellable + Dispatchers.IO) { it.first.close() } }
+    }
+  }
+
+  /** From the settings: whatever was open gives its place. */
+  fun chooseOldLibrary(uri: Uri?) = whenReady {
+    if (uri == null || preview != null || batch != null || oldLibrary != null) return@whenReady
+    operation(R.string.qn_import_failed) { noticed(1) { importOne(uri, NoteInfo.ROOT, ::makeRoom) } }
+  }
+
+  fun closeOldLibrary() {
+    val open = oldLibrary ?: return
+    oldLibrary = null
+    CoroutineScope(Dispatchers.IO).launch { open.first.close() }
+  }
+
+  fun closeOldLibraryResult() { oldLibraryResult = null }
+
+  /** Lotto CU · A note at a time. «Annulla», and also the end of the app, leave here the ones which have come. */
+  fun bringOldLibrary(audio: Boolean, gone: Boolean = false) {
+    if (busy) return
+    val open = oldLibrary ?: return
+    oldLibrary = null
+    operation(R.string.qlottocu_failed) {
+      preparing = currentCoroutineContext()[Job]
+      bringing = true
+      var result: OldLibraryResult? = null
+      try {
+        withContext(Dispatchers.IO) {
+          result = open.first.bring(audio, gone) { index, count -> withContext(Dispatchers.Main.immediate) { importProgress = index to count } }
+        }
+      } finally {
+        preparing = null
+        importProgress = null
+        bringing = false
+        withContext(NonCancellable + Dispatchers.IO) { open.first.close() }
+        if (result == null) showImported()
+      }
+      refresh()
+      oldLibraryResult = result
     }
   }
 
