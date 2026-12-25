@@ -356,8 +356,6 @@ internal open class NotebookSheet(
   private val touch = SheetTouch(this)
   /** Tratto in corso esposto alle prove del foglio. */
   internal val liveStroke: PenStroke? get() = touch.live()
-  /** What the pen being held down has drawn before it left the paper: it is not in the page yet. */
-  internal val livePieces: List<PenStroke> get() = touch.pieces
   /** N1 · La selezione del lazo, con le maniglie e il disegno dal vivo. */
   val selection = SheetSelection(this)
   /** N1 · Inerzia, barra di scorrimento, rotellina e tasti. */
@@ -1688,7 +1686,6 @@ internal open class NotebookSheet(
         if (live != null && live.brush != Brush.HIGHLIGHTER && live.brush != Brush.TAPE && !(onScreen && wet.drawing)) {
           pageInk.renderer.drawLive(canvas, live, slotMatrix, darkInk)
         }
-        if (isActive) for (piece in livePieces) pageInk.renderer.drawLive(canvas, piece, slotMatrix, darkInk)
       }
     }
   }

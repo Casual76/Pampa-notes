@@ -7,9 +7,11 @@ import android.view.MotionEvent
 import android.view.View.MeasureSpec
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
+import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.Brush
 import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.PenStroke
+import dev.pampa.pampanotes.core.quaderno.model.StrokeAppend
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import dev.pampa.pampanotes.quaderno.tools.NotebookTools
 import java.time.Duration
@@ -23,7 +25,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Lotto CO · Out of the paper nothing is drawn: a stroke ends at the edge, and what comes back in is another piece of the same mark. */
+/** Lotto CO · Out of the paper nothing is drawn: a stroke ends at the edge, and where the pen comes back another one begins. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, qualifiers = "w1080dp-h780dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -33,6 +35,7 @@ class PenAtTheEdgeTest {
   private val edits = mutableListOf<NotePage>()
   private val tools = NotebookTools(selected = EditorTool.PEN, writingGuide = false, shapes = false)
   private var time = 1_000L
+  private var kind = MotionEvent.TOOL_TYPE_STYLUS
 
   @After fun close() { activity.pause().stop().destroy() }
 
@@ -51,9 +54,9 @@ class PenAtTheEdgeTest {
     val began = time
     fun send(action: Int, at: Pair<Double, Double>) {
       val screen = sheet.pageToScreen(SheetPoint(at.first, at.second))
-      val finger = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS })
+      val finger = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = kind })
       val where = arrayOf(MotionEvent.PointerCoords().apply { x = screen.x.toFloat(); y = screen.y.toFloat(); pressure = .6f; size = 1f })
-      val event = MotionEvent.obtain(began, time, action, 1, finger, where, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+      val event = MotionEvent.obtain(began, time, action, 1, finger, where, 0, 0, 1f, 1f, 0, 0, if (kind == MotionEvent.TOOL_TYPE_STYLUS) InputDevice.SOURCE_STYLUS else InputDevice.SOURCE_TOUCHSCREEN, 0)
       sheet.dispatchTouchEvent(event)
       event.recycle()
       time += 12
@@ -73,10 +76,14 @@ class PenAtTheEdgeTest {
 
   @Test fun outOnTheRightAndBackLowerDownLeavesNoLineOnTheMargin() {
     open()
-    var live = 0
-    draw(900.0 to 100.0, 1_000.0 to 100.0, 1_160.0 to 180.0, 1_200.0 to 300.0, 1_160.0 to 400.0, 1_000.0 to 480.0, 900.0 to 480.0) { live = sheet.livePieces.size }
-    assertEquals("it is still seen while the pen goes on", 1, live)
-    assertEquals("one step", 1, edits.size)
+    val minutes = ArrayDeque(listOf(AudioAnchor("voce", 1_000L), AudioAnchor("voce", 2_000L), AudioAnchor("voce", 3_000L)))
+    sheet.recordingTime = { minutes.first().also { if (minutes.size > 1) minutes.removeFirst() } }
+    var kept = 0
+    draw(900.0 to 100.0, 1_000.0 to 100.0, 1_160.0 to 180.0, 1_200.0 to 300.0, 1_160.0 to 400.0, 1_000.0 to 480.0, 900.0 to 480.0) { kept = sheet.page.strokes.size }
+    assertEquals("the first one is in the note while the pen goes on", 1, kept)
+    // One at a time, as any other stroke: so the journal has them at once, and a page full of ink is not read again.
+    assertEquals(2, edits.size)
+    assertTrue(edits.all { it.strokes is StrokeAppend })
     val (first, second) = sheet.page.strokes
     assertEquals(2, sheet.page.strokes.size)
     near(1_080.0 to 140.0, first.way.last())
@@ -85,7 +92,15 @@ class PenAtTheEdgeTest {
     assertNotEquals(first.id, second.id)
     assertEquals(first.color to first.width, second.color to second.width)
     for (stroke in sheet.page.strokes) for (i in 0 until stroke.points.size) assertEquals(.6f, stroke.points.pressure(i)!!, .01f)
-    assertTrue(sheet.livePieces.isEmpty())
+    assertEquals("each one counts from its own beginning", listOf(0, 0), listOf(first, second).map { it.points.timeMs(0) })
+    assertEquals(listOf(AudioAnchor("voce", 1_000L, 2_000L), AudioAnchor("voce", 2_000L, 3_000L)), listOf(first.audio, second.audio))
+  }
+
+  @Test fun aFingerWhichDrawsIsCutTooAndASecondOneStillZooms() {
+    open(tools.copy(drawWithFinger = true))
+    kind = MotionEvent.TOOL_TYPE_FINGER
+    draw(900.0 to 100.0, 1_000.0 to 100.0, 1_160.0 to 180.0, 1_160.0 to 400.0, 1_000.0 to 480.0, 900.0 to 480.0)
+    assertEquals(2, sheet.page.strokes.size)
   }
 
   @Test fun aPenWhichEndsOutsideStopsAtTheEdge() {
@@ -121,6 +136,5 @@ class PenAtTheEdgeTest {
     draw(900.0 to 100.0, 1_000.0 to 100.0, 1_160.0 to 180.0, 1_160.0 to 400.0, 1_000.0 to 480.0, 900.0 to 480.0, lift = false)
     sheet.keepStroke()
     assertEquals(2, sheet.page.strokes.size)
-    assertTrue(sheet.livePieces.isEmpty())
   }
 }
