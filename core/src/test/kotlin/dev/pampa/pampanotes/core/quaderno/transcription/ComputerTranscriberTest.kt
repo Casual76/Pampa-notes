@@ -7,6 +7,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookTranscriptions
 import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
 import dev.pampa.pampanotes.core.testing.TinyHttpServer
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -50,17 +51,17 @@ class ComputerTranscriberTest {
 
   private var closed = object : OpenNote {
     override fun isOpen(noteId: String) = false
-    override suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion): NotebookSession.Reception? = null
+    override suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion, wanted: () -> Boolean): NotebookSession.Reception? = null
   }
 
   /** The note on the screen, which can be too busy to listen. */
   private class Screen(val session: NotebookSession) : OpenNote {
     var free = true
     override fun isOpen(noteId: String) = noteId == session.noteId
-    override suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion): NotebookSession.Reception? = when {
+    override suspend fun receive(noteId: String, recordingId: String, parts: List<RecordingPart>, version: RecordingVersion, wanted: () -> Boolean): NotebookSession.Reception? = when {
       !isOpen(noteId) -> null
       !free -> NotebookSession.Reception.LATER
-      else -> session.receiveTranscript(recordingId, parts, version).let { if (session.flush()) it else NotebookSession.Reception.LATER }
+      else -> session.receiveTranscript(recordingId, parts, version, wanted = wanted).let { if (session.flush()) it else NotebookSession.Reception.LATER }
     }
   }
 
@@ -121,9 +122,16 @@ class ComputerTranscriberTest {
     val note = device.lesson("uno")
     device.lesson("due")
     val hears = transcriber(device)
+    // Something is left from another time: it is not an answer, and the recording does not stay stuck.
+    File(kept, "${device.queue.waiting().first().key}.json").writeText("rotto")
     there = false
     hears.run()
     assertEquals(ComputerState.Away(2), hears.state.value)
+    there = true
+    answer = { there = false; TinyHttpServer.Response(500, "{}") }
+    hears.run()
+    assertEquals("both are still waiting", ComputerState.Away(2), hears.state.value)
+    answer = { words("Ciao a tutti.") }
     assertTrue(device.queue.waiting().none { it.failed })
     there = true
     hears.run()
@@ -224,6 +232,12 @@ class ComputerTranscriberTest {
     val hears = ComputerTranscriber(device.store, device.queue, blocked, cache, { home }, screen, { "" }, arrived::add, reachable = { there }, pollMs = 40)
     hears.run()
     assertTrue(hears.holding)
+    assertEquals("nothing else is heard until there is room", ComputerState.NoRoom, hears.state.value)
+    // With some room again they are on the disk, also before their note can take them.
+    assertTrue(blocked.delete())
+    hears.run()
+    assertEquals(1, blocked.list()!!.size)
+    assertEquals(ComputerState.Idle, hears.state.value)
     screen.free = true
     hears.run()
     assertEquals(1, sent.get())
@@ -231,7 +245,7 @@ class ComputerTranscriberTest {
     assertFalse(hears.holding)
     // And without room for the audio nothing is sent, and nothing is said to be broken.
     device.lesson("due")
-    val full = ComputerTranscriber(device.store, device.queue, kept, blocked, { home }, closed, { "" }, arrived::add, reachable = { there }, pollMs = 40)
+    val full = ComputerTranscriber(device.store, device.queue, kept, folder.newFile(), { home }, closed, { "" }, arrived::add, reachable = { there }, pollMs = 40)
     full.run()
     assertEquals(ComputerState.NoRoom, full.state.value)
     assertEquals(1, sent.get())

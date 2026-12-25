@@ -92,6 +92,11 @@ class VoiceEditingTest {
     // What a file cannot hold does not enter, not even in the steps to undo.
     val huge = original.copy(id = newId(), text = "x".repeat(NotebookArchive.MAX_METADATA), anchors = emptyList(), voices = emptyList())
     assertEquals(NotebookSession.Reception.TOO_LARGE, session.receiveTranscript(voice.id, listOf(part), huge))
+    // Protecting the note, or cancelling, has begun while the words were being looked at.
+    var free = true
+    val next = original.copy(id = newId())
+    assertEquals(NotebookSession.Reception.LATER, session.receiveTranscript(voice.id, listOf(part), next, allowed = { free }, wanted = { free = false; true }))
+    assertEquals(NotebookSession.Reception.GONE, session.receiveTranscript(voice.id, listOf(part), next, wanted = { false }))
     session.renameRecording(voice.id, "Ancora scrivibile")
     assertEquals(2, saved(session).versions.size)
     assertTrue(session.changeLock(true) { true }.commandSaved)

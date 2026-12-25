@@ -489,10 +489,11 @@ internal fun VoicePanel(
                     LocalQueueBadge.FAILED -> R.string.qlottof_q7_badge_failed to FluidTone.Danger
                   }
                   val hearing = computer?.collectAsState()?.value
-                  FluidStatusBadge(tone = tone, label = when {
+                  FluidStatusBadge(tone = if (hearing == ComputerState.Refused || hearing == ComputerState.NoRoom) FluidTone.Warning else tone, label = when {
                     hearing is ComputerState.Working && hearing.hearing.recordingId == recording.id && hearing.hearing.noteId == note.info.id ->
                       said(LocalContext.current, hearing)
                     hearing == ComputerState.Refused && queueBadge == LocalQueueBadge.QUEUED -> stringResource(R.string.qlottocr_waits_code)
+                    hearing == ComputerState.NoRoom && queueBadge == LocalQueueBadge.QUEUED -> stringResource(R.string.qlottocr_no_room_short)
                     hearing != null && queueBadge == LocalQueueBadge.QUEUED -> stringResource(R.string.qlottocr_waits)
                     else -> stringResource(res)
                   })

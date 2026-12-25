@@ -38,4 +38,5 @@
   <string name="qlottocr_no_room">Manca lo spazio per preparare l’audio da mandare</string>
   <string name="qlottocr_not_kept">Questo dispositivo non riesce a tenere il codice al sicuro. Riprova dopo averlo riavviato.</string>
   <string name="qlottocr_waits_code">Il computer vuole un altro codice</string>
+  <string name="qlottocr_no_room_short">Manca spazio</string>
 </resources>
