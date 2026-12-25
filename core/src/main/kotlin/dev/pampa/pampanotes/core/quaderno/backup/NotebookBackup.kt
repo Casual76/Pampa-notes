@@ -60,7 +60,7 @@ class NotebookBackup(
       }
     }
     objects.checkAccess()
-    return BackupCatalog(versions.sortedByDescending { it.createdAt }, unreadable)
+    return BackupCatalog(versions.sortedWith(compareByDescending<BackupVersion> { it.createdAt }.thenBy { it.id }), unreadable)
   }
 
   fun recoverInterrupted(privateParent: File) {

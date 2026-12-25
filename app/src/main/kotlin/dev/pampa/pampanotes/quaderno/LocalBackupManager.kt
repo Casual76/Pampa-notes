@@ -86,6 +86,8 @@ internal object LocalBackupManager {
     passphrase: CharArray,
     /** The other copies have been read already: here there is only what the last one needs. */
     looked: Boolean = false,
+    /** The copy whose objects are here, when they are not all. */
+    after: UUID? = null,
   ): BackupVersion {
     require(passphrase.size >= 6) { "Frase segreta troppo corta" }
     targetDir.mkdirs()
@@ -105,7 +107,7 @@ internal object LocalBackupManager {
     if (catalog.unreadable > 0 && !looked) {
       throw IOException("Backup esistente non leggibile con questa frase segreta")
     }
-    val previous = catalog.versions.firstOrNull()?.id
+    val previous = after ?: catalog.versions.firstOrNull()?.id
     val layout = BackupLayout(folders, emptySet()).also { it.validate() }
     val captured = backup.capture(store, previous = previous, folders = BackupFolders(layout))
     return backup.confirmCapture(captured.id)
@@ -324,8 +326,8 @@ internal object LocalBackupManager {
     val parent = File(work, "parent").apply { mkdirs() }
     try {
       // What did not change since the last copy is not written again, but the new one is read whole before it is trusted.
-      pullGenerationFromTree(context, tree, repo, passphrase, whole = true, check = check)
-      val version = captureToDirectory(repo, parent, store, folders, passphrase, looked = true)
+      val last = pullGenerationFromTree(context, tree, repo, passphrase, whole = true, check = check)
+      val version = captureToDirectory(repo, parent, store, folders, passphrase, looked = true, after = last)
       pushBackupToTree(context, repo, tree, version.id)
       return version
     } finally {
@@ -338,6 +340,7 @@ internal object LocalBackupManager {
     context: Context,
     treeUri: Uri,
     passphrase: CharArray,
+    check: () -> Unit = {},
   ): BackupCatalog {
     val tree = DocumentFile.fromTreeUri(context, treeUri) ?: throw IOException("Cartella SAF non accessibile")
     val rootStage = File(context.noBackupFilesDir, "quaderno-backup-stage").apply { mkdirs() }
@@ -345,7 +348,7 @@ internal object LocalBackupManager {
     val repo = File(work, "repo").apply { mkdirs() }
     try {
       // One which does not answer is said, and does not hide the others.
-      pullManifestsFromTree(context, tree, repo, others = true)
+      pullManifestsFromTree(context, tree, repo, others = true, check = check)
       return listGenerationsDirectory(repo, passphrase)
     } finally {
       work.deleteRecursively()
@@ -496,11 +499,15 @@ internal object LocalBackupManager {
       cursor.use { rows ->
         if (rows.extras?.getBoolean(DocumentsContract.EXTRA_LOADING) == true) throw IOException("Cartella SAF ancora in caricamento")
         val (id, name, mime, size) = columns.map(rows::getColumnIndex)
+        // Without these nobody can say what is in it, and «empty» would be wrong. The size can be missing.
+        if (minOf(id, name, mime) < 0) throw IOException("Cartella SAF non leggibile")
         fun has(column: Int) = column >= 0 && !rows.isNull(column)
+        // Nobody says it: it comes after the ones which are known, and before the empty ones.
+        fun bytes() = if (has(size)) rows.getLong(size).let { if (it < 0) 1L else it } else 1L
         while (rows.moveToNext()) {
           if (!has(id) || !has(name)) continue
           found.getOrPut(rows.getString(name)) { mutableListOf() } += Entry(DocumentsContract.buildDocumentUriUsingTree(directory, rows.getString(id)),
-            has(mime) && rows.getString(mime) == Document.MIME_TYPE_DIR, if (has(size)) rows.getLong(size) else 0L)
+            has(mime) && rows.getString(mime) == Document.MIME_TYPE_DIR, bytes())
         }
       }
     } catch (failure: RuntimeException) {
@@ -517,14 +524,31 @@ internal object LocalBackupManager {
    * staccata) lo lascia assente o a metà: quella snapshot si salta, invece di far sembrare sbagliata la frase segreta.
    * Un marcatore che non si riesce a leggere resta un errore: la copia potrebbe essere buona.
    */
-  private fun isWhole(resolver: ContentResolver, entries: Map<String, List<Entry>>): Boolean {
-    val marker = entries.file("size") ?: return false
-    val input = resolver.openInputStream(marker) ?: throw IOException("Stream SAF non disponibile")
-    return input.use {
-      var length = 0
-      while (length <= Long.SIZE_BYTES && it.read() >= 0) length++
-      length == Long.SIZE_BYTES
+  private fun marker(resolver: ContentResolver, entries: Map<String, List<Entry>>): Uri? {
+    val markers = entries["size"].orEmpty().filter { !it.directory }.sortedByDescending { it.bytes == Long.SIZE_BYTES.toLong() }
+    return markers.firstOrNull { marker ->
+      val input = resolver.openInputStream(marker.uri) ?: throw IOException("Stream SAF non disponibile")
+      input.use {
+        var length = 0
+        while (length <= Long.SIZE_BYTES && it.read() >= 0) length++
+        length == Long.SIZE_BYTES
+      }
+    }?.uri
+  }
+
+  /** What is in the folders of a copy which were written to the end. One which does not answer does not hide another with the same name. */
+  private fun wholeOnes(resolver: ContentResolver, found: List<Entry>?): List<Map<String, List<Entry>>> {
+    var failure: IOException? = null
+    val good = found.orEmpty().filter { it.directory }.mapNotNull { folder ->
+      try {
+        inside(resolver, folder.uri).takeIf { marker(resolver, it) != null }
+      } catch (error: IOException) {
+        failure = failure ?: error
+        null
+      }
     }
+    if (good.isEmpty()) failure?.let { throw it }
+    return good
   }
 
   private fun fetch(resolver: ContentResolver, source: Uri, target: File, limit: Long, check: () -> Unit) {
@@ -550,14 +574,15 @@ internal object LocalBackupManager {
       check()
       val snapDir = safeChild(localRepo, repoCanonical, name)
       try {
-        val entries = found.filter { it.directory }.map { inside(resolver, it.uri) }.firstOrNull { isWhole(resolver, it) } ?: continue
+        val entries = wholeOnes(resolver, found).firstOrNull() ?: continue
         snapDir.mkdirs()
         val snapCanonical = snapDir.canonicalFile.toPath()
         for ((file, limit) in listOf("size" to SIZE_FILE_BYTES, "$snapUuid.obj" to BackupObjects.MAX_MANIFEST_FILE)) {
-          entries.file(file)?.let { fetch(resolver, it, safeChild(snapDir, snapCanonical, file), limit, check) }
+          (if (file == "size") marker(resolver, entries) else entries.file(file))?.let { fetch(resolver, it, safeChild(snapDir, snapCanonical, file), limit, check) }
         }
       } catch (failure: IOException) {
-        if (!others) throw failure
+        // With the device full, it is not that copy which cannot be read.
+        if (!others || failure.isNoSpace()) throw failure
         snapDir.deleteRecursively()
         snapDir.mkdirs()
       }
@@ -582,14 +607,14 @@ internal object LocalBackupManager {
     val id = generationId ?: catalog.versions.firstOrNull()?.id ?: return null
     val needs = backup.requiredObjects(id)
     // Better now than after half an hour, with the device full. Its notes are written once more, one at a time, while the first ones go away.
-    val room = needs.bytes + needs.bytes / 64 + if (restoring) needs.notes + needs.largest else 0L
+    val room = needs.bytes + needs.bytes / 64 + needs.objects.values.sumOf { it.size } * 64L + if (restoring) needs.notes + needs.largest else 0L
     if (localRepo.totalSpace > 0L && localRepo.usableSpace < room) throw BackupNeedsSpace(room)
     val resolver = context.contentResolver
     val repoCanonical = localRepo.canonicalFile.toPath()
     val snapshots = inside(resolver, tree.uri)
     for ((generation, objects) in needs.objects) {
       val name = "$generation.snapshot"
-      val folders = snapshots[name].orEmpty().filter { it.directory }.map { inside(resolver, it.uri) }
+      val folders = wholeOnes(resolver, snapshots[name])
       val snapDir = safeChild(localRepo, repoCanonical, name).apply { mkdirs() }
       val snapCanonical = snapDir.canonicalFile.toPath()
       for (needed in objects) {

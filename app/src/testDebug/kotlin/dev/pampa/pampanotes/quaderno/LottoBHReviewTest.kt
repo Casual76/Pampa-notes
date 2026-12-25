@@ -205,17 +205,35 @@ class LottoBHReviewTest {
     File(folder, "size-interrotto").writeBytes(ByteArray(0))
     val data = folder.listFiles()!!.first { it.name.endsWith(".obj") && it.name != "${copy.id}.obj" }
     File(folder, "oggetto-interrotto").writeBytes(ByteArray(3))
-    File(provider.root, "copia-interrotta").mkdirs()
+    File(provider.root, "copia-interrotta/${data.name}").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(3)) }
     provider.called = mapOf("size-interrotto" to "size", "oggetto-interrotto" to data.name, "copia-interrotta" to folder.name)
     File(provider.root, "${UUID.randomUUID()}.snapshot").writeText("un file")
     File(folder, "${UUID.randomUUID()}.obj").mkdirs()
     File(provider.root, "senza identità").writeText("x")
     provider.nameless = "senza identità"
+    // This one does not say how big anything is.
+    provider.unsaid = Document.COLUMN_SIZE
+    File(folder, "size-interrotto").writeBytes(ByteArray(12))
     val tree = DocumentsContract.buildTreeDocumentUri(BackupStick.AUTHORITY, provider.root.name)
     assertEquals(listOf(copy.id) to 0, LocalBackupManager.listGenerationsTree(app, tree, pass.toCharArray()).let { found -> found.versions.map { it.id } to found.unreadable })
+    provider.unsaid = null
     val local = NotebookStore(temp.newFolder("dispositivo"))
     assertEquals(1, runBlocking { LocalBackupManager.restoreFromTree(app, tree, local, pass.toCharArray()) { true } }.restoredNotes)
     assertEquals("Lunedì", local.load("lezione").pages.single().text.value)
+  }
+
+  /** «Empty» would be wrong: the next copy would begin as the first one. */
+  @Test fun aFolderWhichDoesNotSayWhatIsInItIsNotEmpty() {
+    val provider = Robolectric.buildContentProvider(BackupStick::class.java).create(BackupStick.AUTHORITY).get()
+    provider.root = temp.newFolder("chiavetta")
+    val source = NotebookStore(temp.newFolder("origine"))
+    source.save(note("lezione", "Lunedì"))
+    capture(source, provider.root)
+    val tree = DocumentsContract.buildTreeDocumentUri(BackupStick.AUTHORITY, provider.root.name)
+    for (column in listOf(Document.COLUMN_MIME_TYPE, Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME)) {
+      provider.unsaid = column
+      assertThrows(column, IOException::class.java) { LocalBackupManager.listGenerationsTree(app, tree, pass.toCharArray()) }
+    }
   }
 
   /** A new copy is not begun next to one which cannot be read, and nothing is brought here to find it out. Who stops waiting is heard. */
@@ -409,8 +427,10 @@ internal class BackupStick : ContentProvider() {
   var broken: Set<String> = emptySet()
   /** How some files are called, when it is not their name: on some disks two can have the same one. */
   var called: Map<String, String> = emptyMap()
-  /** A row without its identifier, or a size which nobody says. */
+  /** A row without its identifier. */
   var nameless: String? = null
+  /** A column which it does not know. */
+  var unsaid: String? = null
 
   override fun onCreate() = true
   override fun getType(uri: Uri): String? = null
@@ -431,9 +451,12 @@ internal class BackupStick : ContentProvider() {
     val target = file(uri)
     val children = uri.lastPathSegment == "children"
     check(!children || target.name != silent) { "La chiavetta non risponde" }
-    val columns = projection ?: arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
-    return MatrixCursor(columns).apply {
-      for (item in if (children) target.listFiles()!!.toList() else listOf(target)) addRow(columns.map { column ->
+    val columns = (projection ?: arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE))
+      .filter { !children || it != unsaid }
+    return MatrixCursor(columns.toTypedArray()).apply {
+      // What is left of an upload comes first.
+      val all = if (children) target.listFiles()!!.sortedByDescending { it.name in called } else listOf(target)
+      for (item in all) addRow(columns.map { column ->
         when (column) {
           Document.COLUMN_DOCUMENT_ID -> item.relativeTo(root.parentFile!!).path.takeIf { item.name != nameless }
           Document.COLUMN_DISPLAY_NAME -> called[item.name] ?: item.name
