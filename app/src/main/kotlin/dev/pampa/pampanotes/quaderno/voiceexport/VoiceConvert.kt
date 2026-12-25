@@ -6,6 +6,7 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import dev.pampa.pampanotes.core.audio.PcmDecoder
 import dev.pampa.pampanotes.core.audio.Resampler
+import dev.pampa.pampanotes.quaderno.NoImportSpace
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -19,8 +20,11 @@ internal object VoiceConvert {
   /** By its first bytes: the name and the type say what they want. A film has a voice too, and a photo of an iPhone begins like one. */
   fun recognizes(head: ByteArray): Boolean {
     fun says(text: String, at: Int = 0) = head.size >= at + text.length && text.indices.all { head[at + it].toInt() == text[it].code }
-    if (says("OggS") || says("fLaC") || says("#!AMR") || says("ID3") || says("RIFF") && says("WAVE", 8)) return true
-    if (says("ftyp", 4)) return PHOTOS.none { says(it, 8) }
+    fun byte(at: Int) = head.getOrElse(at) { -1 }.toInt()
+    // A text can begin with the same letters, and speak of them.
+    if (says("OggS") && byte(4) == 0 || says("fLaC") && byte(4) and 0x7F == 0 || says("#!AMR\n") || says("#!AMR-WB\n") || says("RIFF") && says("WAVE", 8)) return true
+    if (says("ID3")) return byte(3) in 2..4 && byte(4) == 0 && head.size >= 10 && (6..9).all { byte(it) >= 0 }
+    if (says("ftyp", 4)) return byte(0) == 0 && byte(1) == 0 && PHOTOS.none { says(it, 8) }
     if (head.size < 4) return false
     val (a, b, c, d) = List(4) { head[it].toInt() and 0xFF }
     if (a == 0x1A && b == 0x45 && c == 0xDF && d == 0xA3) return true
@@ -56,9 +60,10 @@ internal object VoiceConvert {
   /** The nearest one below which an AAC can have: a voice message keeps its own, a studio one comes down. */
   fun rateFor(rate: Int): Int = RATES.firstOrNull { it <= rate } ?: RATES.last()
 
-  private class Writer(target: File, val rate: Int, private val checkCancelled: () -> Unit) : AutoCloseable {
+  private class Writer(private val target: File, val rate: Int, private val checkCancelled: () -> Unit) : AutoCloseable {
     private val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-    private val muxer = MediaMuxer(target.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    private var written: MediaMuxer? = null
+    private val muxer get() = checkNotNull(written)
     private val info = MediaCodec.BufferInfo()
     private var track = -1
     private var samples = 0L
@@ -68,8 +73,9 @@ internal object VoiceConvert {
       try {
         codec.configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, 1).apply {
           setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-          setInteger(MediaFormat.KEY_BIT_RATE, if (rate >= 32_000) 96_000 else 48_000)
+          setInteger(MediaFormat.KEY_BIT_RATE, if (rate >= 32_000) 96_000 else if (rate >= 16_000) 48_000 else 24_000)
         }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        written = MediaMuxer(target.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         codec.start()
       } catch (failure: Exception) {
         close()
@@ -105,8 +111,13 @@ internal object VoiceConvert {
         }
         drain(0)
       }
-      while (!drain(WAIT_US)) checkCancelled()
-      require(track >= 0 && frames > 0) { "No sound" }
+      val asked = System.nanoTime()
+      while (!drain(WAIT_US)) {
+        checkCancelled()
+        check(System.nanoTime() - asked < MAX_SILENCE_NS) { "The encoder has stopped" }
+      }
+      // Some encoders could put two frames together: then the times would not be true.
+      require(track >= 0 && frames * FRAME >= samples) { "No sound" }
       info.set(0, 0, frames * FRAME * 1_000_000L / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
       muxer.writeSampleData(track, ByteBuffer.allocateDirect(1), info)
       muxer.stop()
@@ -118,6 +129,7 @@ internal object VoiceConvert {
       while (true) {
         val index = codec.dequeueOutputBuffer(info, waitUs)
         if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+          if (track >= 0) continue
           // Only what the sound is. What the encoder says of its own delay would shift every word by a hair.
           val config = aacLcConfig(rate, 1, requireNotNull(codec.outputFormat.getByteBuffer("csd-0")))
           track = muxer.addTrack(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, 1).apply { setByteBuffer("csd-0", ByteBuffer.wrap(config)) })
@@ -130,6 +142,8 @@ internal object VoiceConvert {
           check(track >= 0)
           val data = checkNotNull(codec.getOutputBuffer(index))
           data.position(info.offset).limit(info.offset + info.size)
+          // Whoever writes the file does not say why it could not: the room is looked at before.
+          if (frames % 256 == 0L && target.usableSpace < LEAST_SPACE) throw NoImportSpace()
           val size = info.size
           val offset = info.offset
           info.set(offset, size, frames++ * FRAME * 1_000_000L / rate, MediaCodec.BUFFER_FLAG_KEY_FRAME)
@@ -143,12 +157,14 @@ internal object VoiceConvert {
     override fun close() {
       runCatching { codec.stop() }
       runCatching { codec.release() }
-      runCatching { muxer.release() }
+      runCatching { written?.release() }
     }
   }
 
   private const val WAIT_US = 10_000L
   private const val FRAME = 1024L
+  private const val LEAST_SPACE = 32L shl 20
+  private const val MAX_SILENCE_NS = 10_000_000_000L
   private val RATES = listOf(48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000)
-  private val PHOTOS = listOf("heic", "heix", "heim", "heis", "hevc", "mif1", "msf1", "avif", "avis")
+  private val PHOTOS = listOf("heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "mif2", "msf1", "miaf", "avif", "avis", "jp2 ", "jpx ", "jxl ", "crx ")
 }

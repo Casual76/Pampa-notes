@@ -47,6 +47,7 @@ object PcmDecoder {
 
   /** Oltre questo il decoder e' bloccato su qualcosa: meglio un errore che un lavoro fermo per sempre. */
   private const val DEQUEUE_TIMEOUT_US = 10_000L
+  private const val MAX_SILENCE_NS = 10_000_000_000L
 
   fun decodeToPcm(
     source: File,
@@ -141,66 +142,77 @@ object PcmDecoder {
     var codec: MediaCodec? = null
     try {
       setSource(extractor)
-      val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
+      val sounds = (0 until extractor.trackCount).filter { index ->
         extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-      } ?: throw TranscriptionError.Decode("il file non contiene una traccia audio")
+      }
+      if (sounds.isEmpty()) throw TranscriptionError.Decode("il file non contiene una traccia audio")
+      // Un film ha a volte una traccia che questo telefono non sa leggere, e accanto una che sa.
+      val trackIndex = sounds.firstOrNull { index ->
+        codec = runCatching { MediaCodec.createDecoderByType(extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)!!) }.getOrNull()
+        codec != null
+      } ?: throw TranscriptionError.Decode("questo telefono non sa decodificare ${extractor.getTrackFormat(sounds.first()).getString(MediaFormat.KEY_MIME)}")
+      val decoder = checkNotNull(codec)
 
       val inputFormat = extractor.getTrackFormat(trackIndex)
       extractor.selectTrack(trackIndex)
 
-      val mime = inputFormat.getString(MediaFormat.KEY_MIME)!!
       // Quello che dice il contenitore e' una prima ipotesi: il decoder puo' uscire con un'altra
       // frequenza (l'HE-AAC dichiara 24 kHz e ne esce a 48), un altro numero di canali, o in
       // virgola mobile. Quello che conta e' il formato d'uscita, e arriva con
       // INFO_OUTPUT_FORMAT_CHANGED prima del primo buffer.
-      var outRate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-      var outChannels = inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+      var outRate = runCatching { inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) }.getOrDefault(0)
+      var outChannels = runCatching { inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(1).coerceAtLeast(1)
       var outEncoding = PcmFrames.ENCODING_PCM_16BIT
       val totalUs = runCatching { inputFormat.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
 
-      codec = runCatching { MediaCodec.createDecoderByType(mime) }.getOrElse {
-        throw TranscriptionError.Decode("questo telefono non sa decodificare $mime", it)
-      }
-      codec.configure(inputFormat, null, null, 0)
-      codec.start()
+      decoder.configure(inputFormat, null, null, 0)
+      decoder.start()
 
       val bufferInfo = MediaCodec.BufferInfo()
       var sawInputEnd = false
       var sawOutputEnd = false
+      var lastNews = System.nanoTime()
 
       while (!sawOutputEnd) {
         checkpoint()
+        // Un decoder che ha avuto tutto e non dice piu' niente non finira' mai.
+        if (sawInputEnd && System.nanoTime() - lastNews > MAX_SILENCE_NS) throw TranscriptionError.Decode("il decoder si e' fermato")
         if (!sawInputEnd) {
-          val inputIndex = codec.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
+          val inputIndex = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
           if (inputIndex >= 0) {
-            val buffer = codec.getInputBuffer(inputIndex)!!
+            lastNews = System.nanoTime()
+            val buffer = decoder.getInputBuffer(inputIndex)!!
             val size = extractor.readSampleData(buffer, 0)
             if (size < 0) {
-              codec.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+              decoder.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
               sawInputEnd = true
             } else {
-              codec.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
+              if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED != 0) throw TranscriptionError.Decode("audio protetto")
+              decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
               extractor.advance()
             }
           }
         }
 
-        val outputIndex = codec.dequeueOutputBuffer(bufferInfo, DEQUEUE_TIMEOUT_US)
+        val outputIndex = decoder.dequeueOutputBuffer(bufferInfo, DEQUEUE_TIMEOUT_US)
         when {
           outputIndex >= 0 -> {
-            val buffer = codec.getOutputBuffer(outputIndex)!!
+            lastNews = System.nanoTime()
+            val buffer = decoder.getOutputBuffer(outputIndex)!!
             if (bufferInfo.size > 0) {
+              if (outRate !in 1..768_000) throw TranscriptionError.Decode("frequenza $outRate non gestita")
               buffer.position(bufferInfo.offset)
               buffer.limit(bufferInfo.offset + bufferInfo.size)
               sink(PcmFrames.toMono16(buffer.order(ByteOrder.nativeOrder()), outEncoding, outChannels), outRate)
             }
-            codec.releaseOutputBuffer(outputIndex, false)
+            decoder.releaseOutputBuffer(outputIndex, false)
             if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) sawOutputEnd = true
             if (totalUs > 0) onProgress((bufferInfo.presentationTimeUs.toFloat() / totalUs).coerceIn(0f, 1f))
           }
 
           outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-            val format = codec.outputFormat
+            lastNews = System.nanoTime()
+            val format = decoder.outputFormat
             outRate = runCatching { format.getInteger(MediaFormat.KEY_SAMPLE_RATE) }.getOrDefault(outRate)
             outChannels = runCatching { format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(outChannels).coerceAtLeast(1)
             outEncoding = if (format.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
@@ -307,6 +319,7 @@ object PcmFrames {
  * serve — un filtro vero qui sarebbe cento righe per una differenza che il modello non sente.
  */
 class Resampler(private val fromRate: Int, private val toRate: Int) {
+  init { require(fromRate > 0 && toRate > 0) { "Frequenza non valida" } }
   private var position = 0.0
   private var previousSample: Short = 0
   private var carry: Short? = null

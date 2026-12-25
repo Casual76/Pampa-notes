@@ -28,7 +28,8 @@ class QuadernoManifestTest {
   @Test fun itIsOfferedForWhatItCanReceive() {
     assertEquals(files + "text/*", types("SEND"))
     assertEquals(files + text, types("SEND_MULTIPLE"))
-    assertEquals(files + text, types("VIEW"))
+    // Of a film the voice is taken when it is asked for: whoever opens one wants to see it.
+    assertEquals(files + text - "video/mp4", types("VIEW"))
   }
 
   /** Not the browser, not the file system: a file comes from an app which lends it. */
