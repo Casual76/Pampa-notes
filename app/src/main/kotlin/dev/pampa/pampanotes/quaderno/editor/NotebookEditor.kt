@@ -22,6 +22,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
@@ -240,6 +241,8 @@ internal fun NotebookEditor(
   val note = state.document
   val page = state.page
   val info = note.info
+  val wayBack = remember(session) { WayBack() }
+  LaunchedEffect(wayBack, page.id) { wayBack.reached(page.id) }
   // M7 · Osserva alla radice solo l'attivazione/chiusura della riproduzione (`Boolean` distinto): i tick da 150 ms
   // aggiornano la sola `EditorPlaybackBarHost` e `canvas.listening.follow(...)` senza ricomporre l'intero editor.
   val listening by remember(player) {
@@ -652,6 +655,7 @@ internal fun NotebookEditor(
       return
     }
     if (!readingOnly && tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
+    wayBack.jumped(session.state.value, target.page.index)
     session.showPage(target.page.index)
     pdfDestination = target
   }
@@ -1109,6 +1113,7 @@ internal fun NotebookEditor(
         count = note.pages.size,
         bookmarked = page.isBookmarked,
         open = { finish(); follow = false; pageList = true },
+        back = remember(wayBack.page, state.index, note.pages) { wayBack.place(state) },
       ) {
         finish()
         follow = false
@@ -1678,12 +1683,14 @@ internal fun NotebookEditor(
       onNotice(R.string.qn_find_changed)
       return@NotebookFindPanel
     }
+    wayBack.jumped(session.state.value, hit.index)
     session.showPage(hit.index)
     // A cell is written from its table: here it is only shown.
     if (!readingOnly && hit.cell == null) setTools(tools.copy(selected = EditorTool.TEXT))
     destination = hit
   }
   if (note.paginated) PageList(state, session, pageList, media, readingOnly = readingOnly, onNotice = onNotice,
+    onLeave = { index -> wayBack.jumped(session.state.value, index) },
     onJump = { index -> canvas?.scrollToPage(index) }, isOpen = { pageList }, isReadingOnly = { readingOnly },
     onSend = onSendPages, onShare = onSharePages.takeUnless { info.locked }) {
     pageList = false
@@ -1955,6 +1962,7 @@ internal fun NotebookEditor(
       val liveDoc = session.state.value.document
       val targetPage = liveDoc.pages.getOrNull(item.pageIndex)
       if (targetPage != null && targetPage.id == item.pageId) {
+        wayBack.jumped(session.state.value, item.pageIndex)
         session.showPage(item.pageIndex)
         canvas?.scrollToPage(item.pageIndex)
         val raw = targetPage.text.value
@@ -1972,6 +1980,7 @@ internal fun NotebookEditor(
       focus.clearFocus()
       follow = false
       if (idx in session.state.value.document.pages.indices) {
+        wayBack.jumped(session.state.value, idx)
         session.showPage(idx)
         canvas?.scrollToPage(idx)
       }
@@ -2056,6 +2065,7 @@ internal fun NotebookEditor(
         follow = false
         // Of the file it comes from: other pages can have been born for its text.
         val place = session.state.value.document.placeOfSourcePage(idx) ?: return@SamsungConversionReportSheet
+        wayBack.jumped(session.state.value, place)
         session.showPage(place)
         canvas?.scrollToPage(place)
       },
@@ -2341,30 +2351,53 @@ private fun PageStepper(
   count: Int,
   bookmarked: Boolean = false,
   open: () -> Unit,
+  back: Int? = null,
   onIndex: (Int) -> Unit,
 ) {
-  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-    FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_prev), { onIndex(index - 1) }, enabled = index > 0)
-    val pageListLabel = stringResource(R.string.qn_page_list)
-    Row(
-      modifier = Modifier
-        .defaultMinSize(minWidth = FluidMetrics.TouchTarget, minHeight = FluidMetrics.TouchTarget)
-        .semantics { onClick(label = pageListLabel, action = null) }
-        .fluidPressable(onClick = open, role = Role.Button, focusShape = FluidCapsuleShape)
-        .padding(horizontal = FluidMetrics.GlassSpacing),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      if (bookmarked) {
-        androidx.compose.material3.Icon(
-          imageVector = FluidIcons.Filled.Star,
-          contentDescription = stringResource(R.string.qlottoe_page_bookmark_badge),
-          tint = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.size(16.dp),
-        )
+  val glass = rememberFluidGlassNamespace()
+  BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val words = maxWidth >= STEPPER_WITH_WORDS * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    // Always here: a button which goes away is still in its place while it leaves.
+    FluidGlassContainer(Modifier.fillMaxWidth()) {
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_prev), { onIndex(index - 1) },
+          Modifier.fluidGlassId("prev", glass), enabled = index > 0)
+        val pageListLabel = stringResource(R.string.qn_page_list)
+        Row(
+          modifier = Modifier
+            .weight(1f, fill = false)
+            .defaultMinSize(minWidth = FluidMetrics.TouchTarget, minHeight = FluidMetrics.TouchTarget)
+            .semantics { onClick(label = pageListLabel, action = null) }
+            .fluidPressable(onClick = open, role = Role.Button, focusShape = FluidCapsuleShape)
+            .padding(horizontal = FluidMetrics.GlassSpacing),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          if (bookmarked) {
+            androidx.compose.material3.Icon(
+              imageVector = FluidIcons.Filled.Star,
+              contentDescription = stringResource(R.string.qlottoe_page_bookmark_badge),
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(16.dp),
+            )
+          }
+          Text(stringResource(R.string.qn_page, index + 1, count), style = MaterialTheme.typography.labelLarge)
+        }
+        FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_next), { onIndex(index + 1) },
+          Modifier.fluidGlassId("next", glass), enabled = index + 1 < count)
+        // Lotto DA · Born from the arrow beside it.
+        if (back != null) {
+          Spacer(Modifier.width(FluidMetrics.GlassSpacing))
+          if (words) FluidGlassButton(
+            text = stringResource(R.string.qlottoda_back, back + 1), onClick = { onIndex(back) },
+            modifier = Modifier.testTag("qpage:back").fluidGlassId("back", glass),
+            size = FluidGlassSize.Compact, leading = { FluidIcon(FluidIcons.Undo, contentDescription = null) }, maxLines = 1,
+          ) else FluidBarAction(FluidIcons.Undo, stringResource(R.string.qlottoda_back_page, back + 1), { onIndex(back) }, Modifier.testTag("qpage:back").fluidGlassId("back", glass))
+        }
       }
-      Text(stringResource(R.string.qn_page, index + 1, count), style = MaterialTheme.typography.labelLarge)
     }
-    FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_next), { onIndex(index + 1) }, enabled = index + 1 < count)
   }
 }
+
+/** Below this, the page before a long jump is only an arrow. */
+private val STEPPER_WITH_WORDS = 440.dp

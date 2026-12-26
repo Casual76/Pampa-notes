@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto DA · A long handout, without losing the place. -->
+<resources>
+  <string name="qlottoda_go">Go to page</string>
+  <string name="qlottoda_range">Pages go from 1 to %1$d</string>
+  <string name="qlottoda_back">Back to %1$d</string>
+  <string name="qlottoda_back_page">Back to page %1$d</string>
+</resources>
