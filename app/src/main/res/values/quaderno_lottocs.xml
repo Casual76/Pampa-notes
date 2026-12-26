@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottocs_options">Opzioni di ascolto</string>
+  <string name="qlottocs_silences">Salta i silenzi</string>
+  <string name="qlottocs_silences_detail">Quelli più lunghi di 12 secondi. Se ci vai tu, si sentono.</string>
+  <string name="qlottocs_silences_none">In questa registrazione non ce ne sono di lunghi, o non è ancora diventata testo.</string>
+  <string name="qlottocs_rest">Smetti da solo</string>
+  <string name="qlottocs_rest_never">Mai</string>
+  <string name="qlottocs_rest_after">Fra %1$d minuti</string>
+  <string name="qlottocs_rest_part">Alla fine di questa parte</string>
+  <string name="qlottocs_rest_in">ancora %1$d min</string>
+  <string name="qlottocs_skipped">Saltati %1$s</string>
+  <string name="qlottocs_find_in">Audio</string>
+  <string name="qlottocs_find_there">Cerca nelle registrazioni</string>
+  <string name="qlottocs_find_hint">Scrivi una parola che è stata detta in una registrazione di questa nota.</string>
+  <string name="qlottocs_find_none">Nelle registrazioni di questa nota non si dice.</string>
+  <string name="qlottocs_find_count">%1$d di %2$d</string>
+  <string name="qlottocs_find_no_minute">Di queste parole non si conosce il minuto.</string>
+  <string name="qlottocs_listen_from">Ascolta da %1$s</string>
+  <string name="qlottocs_chapters">Nella registrazione</string>
+  <string name="qlottocs_spoken">%1$s di parlato</string>
+</resources>

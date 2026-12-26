@@ -9,6 +9,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -23,6 +25,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffold
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetScaffoldDefaults
 import dev.antigravity.fluidengine.ui.fluid.fluidGroupedItems
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.GraphicEq
 import dev.antigravity.fluidengine.ui.fluid.icons.Mic
 import dev.antigravity.fluidengine.ui.fluid.icons.PictureAsPdf
 import dev.antigravity.fluidengine.ui.fluid.icons.Star
@@ -31,9 +34,15 @@ import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.Recording
 import dev.pampa.pampanotes.core.quaderno.text.DocumentOutline
 import dev.pampa.pampanotes.core.quaderno.text.OutlineItem
 import dev.pampa.pampanotes.core.quaderno.text.handouts
+import dev.pampa.pampanotes.core.quaderno.timeline.SpokenChapter
+import dev.pampa.pampanotes.core.quaderno.timeline.chapters
+import dev.pampa.pampanotes.core.transcription.TranscriptParagraphs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * N6b + Lotto E · Navigatore unificato del documento: mostra titoli (H1/H2/H3), pagine contrassegnate da segnalibro,
@@ -61,7 +70,11 @@ internal fun OutlineSheet(
     val showTapes = onJumpPage != null && nav.tapePages.isNotEmpty()
     val showVoice = onJumpVoice != null && nav.voiceBookmarks.isNotEmpty()
     val handouts = remember(note.pages, from, onHandout == null) { if (onHandout == null) emptyList() else note.handouts(from) }
-    val empty = nav.headings.isEmpty() && !showBookmarks && !showTapes && !showVoice && handouts.isEmpty()
+    // Long recordings only: where somebody speaks, and how it begins.
+    val spoken by produceState(emptyList<Pair<Recording, List<SpokenChapter>>>(), note.recordings, onJumpVoice == null) {
+      if (onJumpVoice != null) value = withContext(Dispatchers.Default) { note.recordings.map { it to it.chapters() }.filter { it.second.isNotEmpty() } }
+    }
+    val empty = (spoken.isEmpty() || onJumpVoice == null) && nav.headings.isEmpty() && !showBookmarks && !showTapes && !showVoice && handouts.isEmpty()
     FluidSheetScaffold(
       title = title,
       message = if (empty) stringResource(R.string.qlottoe_nav_empty) else null,
@@ -143,6 +156,21 @@ internal fun OutlineSheet(
               disclosure = false,
               modifier = Modifier.testTag("qnav:tape-page:${entry.pageIndex}"),
               onClick = { onJumpPage?.invoke(entry.pageIndex) },
+            )
+          }
+          item { Spacer(Modifier.height(gap)) }
+        }
+        if (onJumpVoice != null) for (chapters in spoken) {
+          item { FluidSectionHeader(chapters.first.title.ifBlank { stringResource(R.string.qlottocs_chapters) }, modifier = Modifier.semantics { heading() }) }
+          fluidGroupedItems(chapters.second, animateItems = false) { chapter ->
+            FluidListRow(
+              title = "“\u2068${chapter.quote}\u2069”",
+              subtitle = elapsedLabel(note.heardTime(chapters.first, chapter.at)) + " · " +
+                stringResource(R.string.qlottocs_spoken, TranscriptParagraphs.silenceDuration(chapter.speechMs)),
+              leading = { Icon(FluidIcons.GraphicEq, contentDescription = null) },
+              disclosure = false,
+              modifier = Modifier.testTag("qnav:chapter:${chapter.at.partId}:${chapter.at.startMs}"),
+              onClick = { onJumpVoice(chapter.at) },
             )
           }
           item { Spacer(Modifier.height(gap)) }

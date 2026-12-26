@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -23,8 +24,10 @@ import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.editing.heardAt
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.timeline.TranscriptLinks
+import dev.pampa.pampanotes.core.quaderno.timeline.SpokenMoments
 import dev.pampa.pampanotes.quaderno.noteTextCopy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -133,6 +136,16 @@ internal fun TranscriptText(
       SideEffect { section = destination }
       destination
     } else section.coerceIn(sections.pages.indices)
+    // Whoever looked for this word in the library wants to hear it, and not only to read it.
+    val moment by produceState<AudioAnchor?>(null, mark, version, recording.parts, note.draft != null) {
+      value = if (mark == null || note.draft != null) null else withContext(Dispatchers.Default) { recording.heardAt(SpokenMoments(version), mark.start) }
+    }
+    val heard = moment?.let { at -> recording.parts.firstOrNull { it.id == at.partId } }
+    val from = moment
+    if (from != null && heard != null && heard.playbackIssue(note) == null) {
+      FluidButton(stringResource(R.string.qlottocs_listen_from, elapsedLabel(note.heardTime(recording, from))), { if (target?.current() == true) play(from) },
+        style = FluidButtonStyle.Tinted, fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("qvoice:listen-here"))
+    }
     if (sections.pages.size > 1) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.qn_transcript_section, page + 1, sections.pages.size), Modifier.weight(1f))
