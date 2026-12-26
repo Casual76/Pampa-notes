@@ -1,9 +1,9 @@
 package dev.pampa.pampanotes.quaderno.editor
 
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -41,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -152,7 +151,8 @@ internal fun PageGrid(
   onStartSelection: (String) -> Unit,
   /** Le pagine da spostare, nel loro ordine, e la posizione della prima fra quelle che restano. */
   onMove: (Set<String>, Int) -> Unit,
-  modifier: Modifier = Modifier,
+  /** What stands over the grid, when the window is low: the keys take it away and back as the finger does. */
+  over: OverPages? = null,
 ) {
   val ids = remember(pages) { pages.map { it.id } }
   val byId = remember(pages) { pages.associateBy { it.id } }
@@ -236,6 +236,8 @@ internal fun PageGrid(
         scrolling = scope.launch {
           while (isActive && dragged != null) {
             val height = grid.layoutInfo.viewportSize.height
+            // A grid lower than two edges still scrolls both ways.
+            val edge = minOf(edge, height / 3f)
             val step = when {
               !moved -> 0f
               pointer.y < edge -> -edge / 4
@@ -289,22 +291,21 @@ internal fun PageGrid(
 
   // Il foglio mette il fuoco su un vicino: la griglia lo prende, così Esc chiude e Inizio, Fine, Pagina su e giù
   // scorrono prima del primo Tab, come faceva l'elenco. Tab entra nelle pagine.
-  // Not `focusable`: in a low window it would carry the whole sheet down to the grid, and hide what stands over it.
   val focus = remember { FocusRequester() }
   LaunchedEffect(focus) { focus.requestFocus() }
   val keys = Modifier.onKeyEvent { event ->
     if (event.type != KeyEventType.KeyDown || ids.isEmpty()) return@onKeyEvent false
     val height = grid.layoutInfo.viewportSize.height.toFloat()
     when (event.key) {
-      Key.MoveHome -> scope.launch { grid.scrollToItem(0) }
-      Key.MoveEnd -> scope.launch { grid.scrollToItem(ids.lastIndex) }
-      Key.PageUp -> scope.launch { grid.scrollBy(-height) }
-      Key.PageDown -> scope.launch { grid.scrollBy(height) }
+      Key.MoveHome -> scope.launch { over?.show(); grid.scrollToItem(0) }
+      Key.MoveEnd -> scope.launch { over?.hide(); grid.scrollToItem(ids.lastIndex) }
+      Key.PageUp -> scope.launch { grid.scrollBy(-height); if (!grid.canScrollBackward) over?.show() }
+      Key.PageDown -> scope.launch { grid.scrollBy(height); over?.hide() }
       else -> return@onKeyEvent false
     }
     true
-  }.focusRequester(focus).focusTarget()
-  Box(modifier.fillMaxWidth()) {
+  }.focusRequester(focus).focusable()
+  Box(Modifier.fillMaxWidth()) {
     LazyVerticalGrid(
       columns = GridCells.Adaptive(FluidMetrics.TouchTarget * 2),
       state = grid,

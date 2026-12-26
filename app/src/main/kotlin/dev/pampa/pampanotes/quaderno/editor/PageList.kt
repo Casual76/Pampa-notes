@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import dev.pampa.pampanotes.core.quaderno.model.isTyped
@@ -22,6 +20,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.*
@@ -35,12 +36,11 @@ import dev.pampa.pampanotes.core.quaderno.model.isBookmarked
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.snapshots.Snapshot
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -308,7 +308,16 @@ internal fun PageList(
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
     val heading = if ((editable || giving) && selecting) pluralStringResource(R.plurals.qpage_selected, chosen.size, chosen.size) else title
     val numbered = pages.size > FEW_PAGES && !selecting
-    FluidSheetScaffold(title = heading, modifier = Modifier.dismissPageSheetOnEscape(::dismiss), scrollable = false) { PagesRoom(numbered) { room ->
+    val over = remember(visit, numbered) { OverPages() }
+    fun goTo(at: Int) {
+      if (!session.closed && onGrid() && current(PageReach.Sheet)) {
+        onLeave(at)
+        session.showPage(at)
+        onJump(at)
+        dismiss()
+      }
+    }
+    FluidSheetScaffold(title = heading, modifier = Modifier.dismissPageSheetOnEscape(::dismiss), scrollable = false) { PagesRoom(over, numbered, {
       // Scegliendo le pagine «Duplica» e l'ultimo tasto restano gli stessi vetri; gli altri vi rientrano o ne nascono.
       if (giving && onShare != null) FluidGlassContainer(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing, Alignment.CenterHorizontally)) {
@@ -464,18 +473,11 @@ internal fun PageList(
           }
         }
       }
-      fun goTo(at: Int) {
-        if (!session.closed && onGrid() && current(PageReach.Sheet)) {
-          onLeave(at)
-          session.showPage(at)
-          onJump(at)
-          dismiss()
-        }
-      }
       // Opened again it is empty: the number of before is of another moment.
-      if (numbered) key(visit) { GoToPage(pages.size, room, go = { goTo(it) }) }
+      if (numbered) key(visit) { GoToPage(pages.size, writing = over::written, go = { goTo(it) }) }
+    }) {
       PageGrid(
-        modifier = if (room == null) Modifier else Modifier.heightIn(max = room),
+        over = over,
         pages = pages,
         current = state.index,
         thumbnails = pictures,
@@ -570,28 +572,79 @@ internal fun PageList(
 }
 
 /**
- * What stands over the pages, and the pages. On a phone on its side, or over the keyboard, the buttons and the number alone take
- * all the room: there everything goes up together and [content] is told how high the pages can be, which is all that is seen.
+ * Lotto DG · What stands over the pages: the buttons, the number. In a low window it goes up with them, and comes back at the
+ * first page: on a phone on its side, or over the keyboard, it would leave them no room.
  */
-@Composable
-private fun PagesRoom(numbered: Boolean, content: @Composable ColumnScope.(Dp?) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth()) {
-  val room = maxHeight.takeIf { numbered && it < LOW_PAGES * LocalDensity.current.fontScale.coerceIn(1f, 1.5f) }
-  val scroll = rememberScrollState()
-  // Going down the pages, first goes away what stands over them. It comes back at the first page.
-  val first = remember(scroll) {
-    object : NestedScrollConnection {
-      override fun onPreScroll(available: Offset, source: NestedScrollSource) =
-        if (available.y < 0f) Offset(0f, -scroll.dispatchRawDelta(-available.y)) else Offset.Zero
-    }
+@Stable
+internal class OverPages {
+  /** How much of it has gone up, in pixels. */
+  var hidden by mutableFloatStateOf(0f)
+    private set
+  /** Its number is being written: whatever is left of the window shows that. */
+  var writing by mutableStateOf(false)
+    private set
+  private var height = 0
+  private var low = false
+
+  fun measured(height: Int, low: Boolean) {
+    this.height = height
+    this.low = low
+    if (!low && hidden != 0f) hidden = 0f
   }
-  Column(
-    Modifier.fillMaxWidth().then(if (room != null) Modifier.verticalScroll(scroll).nestedScroll(first) else Modifier),
-    verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.BodyGap),
-  ) { content(room) }
+
+  fun show() { hidden = 0f }
+  fun hide() { if (low) hidden = height.toFloat() }
+  fun written(now: Boolean) {
+    writing = now
+    if (now) show()
+  }
+
+  /** Up when [by] is negative. Says how much of it was used. */
+  private fun move(by: Float): Offset {
+    if (!low) return Offset.Zero
+    val before = hidden
+    hidden = (before - by).coerceIn(0f, height.toFloat())
+    return Offset(0f, before - hidden)
+  }
+
+  val scrolling = object : NestedScrollConnection {
+    override fun onPreScroll(available: Offset, source: NestedScrollSource) = if (available.y < 0f) move(available.y) else Offset.Zero
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
+      if (available.y > 0f) move(available.y) else Offset.Zero
+  }
 }
 
-/** The buttons, the number and a row of pages. */
-private val LOW_PAGES = 340.dp
+/** [head] always has the height it asks for, and the pages what is left: a field with less than its own height closes the app. */
+@Composable
+private fun PagesRoom(over: OverPages, numbered: Boolean, head: @Composable ColumnScope.() -> Unit, pages: @Composable () -> Unit) {
+  var cut by remember { mutableStateOf(false) }
+  Layout(
+    contents = listOf(
+      {
+        Column(Modifier.fillMaxWidth().onFocusChanged { if (it.hasFocus) over.show() },
+          verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.BodyGap), content = head)
+      },
+      pages,
+    ),
+    modifier = Modifier.fillMaxWidth().graphicsLayer { clip = cut }.nestedScroll(over.scrolling),
+  ) { (heads, grids), constraints ->
+    val room = constraints.maxHeight
+    val top = heads.single().measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+    val whole = if (top.height == 0) 0 else top.height + FluidSheetScaffoldDefaults.BodyGap.roundToPx()
+    val low = numbered && room - whole < PAGES_ROW.roundToPx()
+    over.measured(whole, low)
+    val up = if (low) maxOf(over.hidden.roundToInt(), if (over.writing) top.height - room else 0).coerceIn(0, whole) else 0
+    cut = up > 0 || whole > room
+    val grid = grids.single().measure(constraints.copy(minHeight = 0, maxHeight = (room - whole + up).coerceAtLeast(0)))
+    layout(constraints.maxWidth, (whole - up + grid.height).coerceIn(constraints.minHeight, room)) {
+      top.placeRelative(0, -up)
+      grid.placeRelative(0, whole - up)
+    }
+  }
+}
+
+/** A row of pages with their numbers. With less than this, what stands over them goes up. */
+private val PAGES_ROW = 168.dp
 
 /** Dove possono andare le pagine scelte: prima di una delle altre, o in fondo. */
 @Composable

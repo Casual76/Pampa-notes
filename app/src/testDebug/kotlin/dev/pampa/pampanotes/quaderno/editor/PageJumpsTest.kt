@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -21,7 +22,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.isSpecified
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
@@ -167,57 +167,125 @@ class PageJumpsTest {
     }
   }
 
-  private fun onALowWindow(fontScale: Float) {
+  private val grid get() = rule.onNode(hasScrollToIndexAction())
+  private fun page(number: Int) = hasContentDescription(app.getString(R.string.qn_page, number, 25), substring = true) and hasClickAction()
+  /** How much of it is seen, in dp. */
+  private fun seen(what: SemanticsMatcher) = rule.onAllNodes(what).fetchSemanticsNodes().maxOfOrNull { it.boundsInRoot.height / it.layoutInfo.density.density } ?: 0f
+  private val tools get() = seen(hasContentDescription(app.getString(R.string.qn_add_page)))
+  private val number get() = seen(hasSetTextAction())
+
+  /** The keyboard comes up under the finger that touched the number: whatever it leaves, down to nothing, the app goes on. */
+  private fun writing(fontScale: Float, steps: List<Int>) {
     val session = session(25)
     val open = list(session, fontScale = fontScale)
     field.performClick()
     rule.waitForIdle()
-    // The keyboard comes up: whatever it leaves, down to almost nothing, the app goes on.
-    for (left in listOf(360, 300, 240, 200, 170, 150, 130, 110, 90, 60, 20)) {
+    for (left in steps + 160) {
       room = left.dp
       rule.waitForIdle()
     }
-    room = 160.dp
+    shot("basso-$fontScale-${steps.size}")
+    assertTrue("$number", number >= 40f)
+    field.performTextInput("0")
+    field.performImeAction()
     rule.waitForIdle()
-    shot("basso-$fontScale")
-    val seen = field.assertIsDisplayed().getUnclippedBoundsInRoot()
-    assertTrue("$seen", seen.height >= 20.dp && seen.bottom <= 160.dp)
-    field.performTextInput("19")
+    val refused = seen(hasText(app.getString(R.string.qlottoda_range, 25)))
+    assertTrue("the reason is said where it is read: $refused", refused >= 12f)
+    field.performTextReplacement("19")
+    rule.waitForIdle()
+    assertTrue("$number", number >= 40f)
     field.performImeAction()
     rule.waitForIdle()
     assertEquals(18, session.state.value.index)
     assertFalse(open())
   }
+  private val rising = listOf(360, 300, 240, 200, 170, 150, 130, 110, 90, 60, 20)
 
-  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun onAPhoneOnItsSideTheKeyboardLeavesTheNumber() = onALowWindow(1f)
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun onAPhoneOnItsSideTheKeyboardLeavesTheNumber() = writing(1f, rising)
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun andWithLargeLettersToo() = writing(2f, rising)
+  @Test fun alsoWhenItComesUpAllAtOnce() = writing(1f, emptyList())
+  @Test fun andAllAtOnceWithLargeLetters() = writing(2f, emptyList())
 
-  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun andWithLargeLettersToo() = onALowWindow(2f)
-
-  /** With little room, what is above the pages goes up with them: the pages keep the whole window. */
+  /** What is above the pages goes up with them, and they take the whole window. It is back at the first page. */
   @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun onAPhoneOnItsSideThePagesAreSeen() {
     val session = session(25)
     val open = list(session)
-    fun page(number: Int) = rule.onNode(hasContentDescription(app.getString(R.string.qn_page, number, 25), substring = true) and hasClickAction())
     shot("coricato")
-    field.assertIsDisplayed()
-    val add = rule.onNodeWithContentDescription(app.getString(R.string.qn_add_page))
-    add.assertIsDisplayed()
-    rule.onNode(hasScrollToIndexAction()).performTouchInput { swipe(Offset(centerX, 60f), Offset(centerX, -400f), 600) }
+    assertTrue(tools > 40f && number > 30f && seen(page(1)) > 80f)
+    grid.performTouchInput { swipe(Offset(centerX, 200f), Offset(centerX, -400f), 600) }
     rule.waitForIdle()
-    rule.onAllNodesWithContentDescription(app.getString(R.string.qn_add_page)).fetchSemanticsNodes().let { nodes ->
-      assertTrue(nodes.isEmpty() || nodes.single().boundsInRoot.isEmpty)
-    }
     shot("coricato-scorso")
-    val whole = rule.onAllNodes(hasContentDescription("Pagina", substring = true) and hasClickAction()).fetchSemanticsNodes().maxOf { it.boundsInRoot.height }
-    assertTrue("$whole", whole >= 280f)
-    rule.onNode(hasScrollToIndexAction()).performScrollToIndex(13)
-    val page = page(14)
-    val seen = page.assertIsDisplayed().getUnclippedBoundsInRoot()
-    assertTrue("$seen", seen.top >= 0.dp && seen.bottom <= 360.dp)
-    page.performClick()
+    assertEquals(0f, tools, 0f)
+    assertTrue(seen(hasContentDescription("Pagina", substring = true) and hasClickAction()) >= 120f)
+    for (again in 1..12) if (tools < 40f) {
+      grid.performTouchInput { swipe(Offset(centerX, 100f), Offset(centerX, 260f), 400) }
+      rule.waitForIdle()
+    }
+    assertTrue("$tools", open() && tools > 40f && number > 30f)
+    grid.performScrollToIndex(13)
+    rule.onNode(page(14)).assertIsDisplayed().performClick()
     rule.waitForIdle()
     assertEquals(13, session.state.value.index)
     assertFalse(open())
+  }
+
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun theLastPageIsSeenAsTheListOpensThere() {
+    val session = session(25)
+    session.showPage(24)
+    list(session)
+    assertTrue("${seen(page(25))}", seen(page(25)) > 80f && tools > 40f && number > 30f)
+  }
+
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun theKeysGoToTheEndsAndSkipNothing() {
+    list(session(25))
+    fun press(key: Key) { rule.onRoot().performKeyInput { pressKey(key) }; rule.waitForIdle() }
+    val before = seen(page(1))
+    press(Key.PageDown)
+    assertTrue("the second row is not skipped", before > 80f && seen(page(6)) > 80f)
+    press(Key.MoveEnd)
+    assertTrue("${seen(page(25))}", seen(page(25)) > 120f && tools == 0f)
+    press(Key.MoveHome)
+    assertTrue(seen(page(1)) > 80f && tools > 40f && number > 30f)
+    repeat(4) { press(Key.PageDown) }
+    assertEquals(0f, tools, 0f)
+    repeat(9) { press(Key.PageUp) }
+    assertTrue(seen(page(1)) > 80f && tools > 40f)
+  }
+
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun aPageIsCarriedToTheEndByHoldingItAtTheEdge() {
+    val session = session(25)
+    list(session)
+    rule.onNode(page(1)).performTouchInput {
+      down(center)
+      advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+      // Down to what is seen of the grid, and still there.
+      repeat(20) { moveBy(Offset(0f, 5f), delayMillis = 4) }
+      advanceEventTime(4_000)
+      up()
+    }
+    rule.waitForIdle()
+    val at = session.state.value.document.pages.indexOfFirst { it.id == "p0" }
+    assertTrue("$at", at >= 15)
+  }
+
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun choosingPagesAndEndingLeavesTheButtonsInSight() {
+    list(session(25))
+    grid.performTouchInput { swipe(Offset(centerX, 200f), Offset(centerX, -400f), 600) }
+    rule.waitForIdle()
+    assertEquals(0f, tools, 0f)
+    rule.onNode(page(8)).performTouchInput { longClick() }
+    rule.waitForIdle()
+    rule.onNodeWithContentDescription(app.getString(R.string.qpage_done)).assertIsDisplayed().performClick()
+    rule.waitForIdle()
+    assertTrue(tools > 40f && number > 30f)
+  }
+
+  /** Where there is room nothing moves, large letters or not. */
+  @Test fun standingUpNothingGoesAway() {
+    list(session(25), fontScale = 2f)
+    grid.performTouchInput { swipe(Offset(centerX, bottom - 40f), Offset(centerX, top + 40f), 600) }
+    rule.waitForIdle()
+    assertTrue(tools > 40f && number > 50f && seen(page(1)) < 60f)
   }
 
   @Test fun aShortNoteIsAsItWas() {
