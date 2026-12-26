@@ -246,7 +246,7 @@ class BundleLayout(
     }
 
     val images = note.handwriting.map { image ->
-      claim(if (loose) "$base--pagina-${image.page}.png" else "images/$base/pagina-${image.page}.png")
+      if (image.document) claim(if (loose) "$base--pagine.pdf" else "pages/$base.pdf") else claim(if (loose) "$base--pagina-${image.page}.png" else "images/$base/pagina-${image.page}.png")
     }
 
     // Le registrazioni: la data e il numero davanti al nome originale, perche' Samsung Notes chiama

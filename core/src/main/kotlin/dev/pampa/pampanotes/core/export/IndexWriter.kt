@@ -47,7 +47,7 @@ class IndexWriter(private val labels: ExportLabels = ExportLabels(), private val
     append("- ").append(labels.notes).append(": ").append(mdLink(MarkdownWriter.fileName(files.notes), layout.link(INDEX, files.notes)))
     if (bodyWords > 0) append(" · ").append(bodyWords).append(' ').append(labels.words)
     if (note.handwriting.isNotEmpty()) {
-      val count = note.handwriting.size
+      val count = note.handwriting.sumOf { it.pages }
       append(" · ").append(count).append(' ').append(if (count == 1) labels.pageSingular else labels.pages)
     }
     append(NL)
@@ -113,7 +113,7 @@ class IndexWriter(private val labels: ExportLabels = ExportLabels(), private val
     }
     if (set.audioDurationMs > 0) pieces += "${minutes(set.audioDurationMs)} ${labels.minutes}"
     if (set.wordCount > 0) pieces += "${set.wordCount} ${labels.words}"
-    val handwritten = set.notes.sumOf { it.handwriting.size }
+    val handwritten = set.notes.sumOf { note -> note.handwriting.sumOf { it.pages } }
     if (handwritten > 0) pieces += "$handwritten " + (if (handwritten == 1) labels.pageSingular else labels.pages)
     return pieces.joinToString(", ") + "."
   }
@@ -153,7 +153,7 @@ class IndexWriter(private val labels: ExportLabels = ExportLabels(), private val
         .trim()
       if (plain.isEmpty()) return null
       if (plain.length <= EXCERPT) return plain
-      val cut = plain.take(EXCERPT)
+      val cut = plain.take(EXCERPT).trimEnd { it.isHighSurrogate() }
       val space = cut.lastIndexOf(' ').takeIf { it > EXCERPT / 2 } ?: cut.length
       return cut.substring(0, space).trimEnd(',', ';', ':', '.', ' ') + "…"
     }

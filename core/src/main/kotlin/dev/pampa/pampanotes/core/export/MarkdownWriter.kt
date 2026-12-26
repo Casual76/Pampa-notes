@@ -50,7 +50,8 @@ class MarkdownWriter(private val labels: ExportLabels = ExportLabels(), private 
       append('_').append(labels.handwritingDetail).append('_').append(NL).append(NL)
       note.handwriting.forEachIndexed { index, image ->
         if (index > 0) append(NL)
-        append("![").append(labels.page).append(' ').append(image.page).append("](")
+        if (image.document) append('[').append(labels.handwriting).append("](")
+        else append("![").append(labels.page).append(' ').append(image.page).append("](")
         append(layout.link(files.notes, files.images[index])).append(')').append(NL)
       }
     }
@@ -314,7 +315,7 @@ class MarkdownWriter(private val labels: ExportLabels = ExportLabels(), private 
     append("created: ").append(isoDay(note.note.createdAt)).append(NL)
     append("updated: ").append(isoDay(note.note.updatedAt)).append(NL)
     note.note.language?.takeIf { it.isNotBlank() }?.let { append("language: ").append(it).append(NL) }
-    if (note.handwriting.isNotEmpty()) append("handwritten_pages: ").append(note.handwriting.size).append(NL)
+    if (note.handwriting.isNotEmpty()) append("handwritten_pages: ").append(note.handwriting.sumOf { it.pages }).append(NL)
 
     if ((options.includeSources || note.personal || note.selectedSessionIds != null) && note.sources.isNotEmpty()) {
       append("sources:").append(NL)
