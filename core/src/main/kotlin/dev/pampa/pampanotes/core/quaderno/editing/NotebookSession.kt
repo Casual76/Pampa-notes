@@ -57,7 +57,11 @@ import kotlinx.coroutines.flow.first
 
 enum class SaveState { SAVED, SAVING, FAILED, CONFLICT }
 
-class LocalChanges internal constructor(val document: NotebookDocument, val files: Map<String, File>)
+class LocalChanges internal constructor(
+  val document: NotebookDocument, val files: Map<String, File>,
+  /** The parts which were recorded here and are in no note yet: [files] has their only copy. */
+  val voices: Set<String> = emptySet(),
+)
 
 data class EditingState(
   val document: NotebookDocument,
@@ -1770,17 +1774,19 @@ class NotebookSession private constructor(
   @Synchronized fun localChanges(): LocalChanges? {
     val latest = current.value
     if (finished || writing || latest.save != SaveState.CONFLICT || latest.document.draft != null) return null
-    return LocalChanges(latest.document, pendingFiles.toMap())
+    val parts = latest.document.recordings.flatMapTo(hashSetOf()) { recording -> recording.parts.map { it.id } }
+    return LocalChanges(latest.document, pendingFiles.toMap(), pendingCleanup.keys.filterTo(hashSetOf()) { it in parts })
   }
 
-  @Synchronized fun finishAfterCopy(copied: LocalChanges): Boolean {
+  /** [leave]: the voices which are not in the copy either. Their files stay where they are. */
+  @Synchronized fun finishAfterCopy(copied: LocalChanges, leave: Set<String> = emptySet()): Boolean {
     if (finished || writing || current.value.save != SaveState.CONFLICT || current.value.document !== copied.document) {
       return false
     }
     finished = true
     if (inkRecorder != null) writer.launch { inkRecorder.release(retire = true); writer.cancel() }
     else writer.cancel()
-    pendingCleanup.values.forEach { runCatching { it() } }
+    for ((part, clean) in pendingCleanup) if (part !in leave) runCatching { clean() }
     pendingCleanup.clear()
     return true
   }

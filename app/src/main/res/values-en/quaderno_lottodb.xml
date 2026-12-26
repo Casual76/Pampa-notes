@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto DB · A recording is never lost. -->
+<resources>
+  <string name="qlottodb_voice_title">“%1$s” · recording</string>
+  <string name="qlottodb_voice_apart">The lesson you had just recorded was not in any note yet: it is now in “%1$s”.</string>
+  <string name="qlottodb_voice_alone">Recovered recording</string>
+  <string name="qlottodb_voice_found">A recording was found which was not in any note any more: it is now in “Recovered recording”.</string>
+  <string name="qlottodb_voice_apart_locked">The lesson you had just recorded was not in any note yet: it is now in a protected note of its own.</string>
+  <string name="qlottodb_voice_room">There is a recording which is in no note, and not enough space to give it one. It is safe on this device, but backups do not include it: free some space and open the app again.</string>
+</resources>

@@ -5,7 +5,9 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
+import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.Recording
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookCatalog
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
@@ -92,11 +94,13 @@ internal class NotebookRecording(
     lock.withLock {
       var active: String? = null
       var notice: Int? = null
+      val awaited = hashSetOf<String>()
       for (id in catalog.recordingDrafts) {
         try {
           val document = store.load(id)
           val draft = document.draft ?: continue
           val partId = draft.partId
+          awaited += partId
           val live = NotebookCapture.state.value
           if (live.partId == partId && !live.terminal) {
             active = id
@@ -123,35 +127,79 @@ internal class NotebookRecording(
         }
       }
       if (catalog.unreadable == 0 && active == null && notice != R.string.qn_record_incomplete) {
-        removePublishedDrafts(catalog)
+        val alone = removePublishedDrafts(catalog) - awaited
+        // A note of a newer app does not say which voice it is waiting for.
+        val taken = if (catalog.unsupported.isEmpty()) takeIn(alone, catalog) else null
+        if (taken != null && (notice == null || notice == R.string.qn_record_empty)) notice = taken
       }
       Recovery(active, notice)
     }
   }
 
-  private fun removePublishedDrafts(catalog: NotebookCatalog) {
+  /**
+   * Lotto DB · A voice which is in no note, and which no note is waiting for: whatever has happened to its note, a recording is never thrown away. It gets one of
+   * its own. Nobody knows any more whether it was of a protected one (D54): where there are some, this is protected too. What is left without room is said: no
+   * note shows it, and no backup has it.
+   */
+  private fun takeIn(alone: Set<String>, catalog: NotebookCatalog): Int? {
+    var notice: Int? = null
+    for (partId in alone) try {
+      checkSpace(partId)
+      val part = drafts.inspect(partId)
+      if (part != null) {
+        val wave = drafts.target(partId)
+        val title = context.getString(R.string.qlottodb_voice_alone)
+        store.save(NotebookDocument(info = NoteInfo(title = title, locked = catalog.notes.any { it.locked }, createdAt = wave.lastModified()),
+          recordings = listOf(Recording(parts = listOf(part), startedAt = (wave.lastModified() - part.durationMs).coerceAtLeast(0L)))), mapOf(part.asset.sha256 to wave))
+        if (notice == null) notice = R.string.qlottodb_voice_found
+      }
+      drafts.target(partId).delete()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: NoRecordingSpace) {
+      notice = R.string.qlottodb_voice_room
+    } catch (_: Exception) {
+      // It stays where it is, and the next time it is tried again.
+    }
+    return notice
+  }
+
+  /** What is left: the drafts which are in no note at all, not even in the trash. Nothing, when some note cannot be asked. */
+  private fun removePublishedDrafts(catalog: NotebookCatalog): Set<String> {
     val candidates = directory.listFiles().orEmpty().filter {
       it.extension == "wav" && it.isFile && NotebookDocument.validId(it.nameWithoutExtension)
     }.mapTo(mutableSetOf()) { it.nameWithoutExtension }
     candidates.remove(NotebookCapture.state.value.partId)
-    for (id in catalog.durations.keys) {
-      if (candidates.isEmpty()) break
+    val somewhere = hashSetOf<String>()
+    val prints = hashMapOf<String, String>()
+    var sure = true
+    // The ones of the trash are asked only about what is not in the others.
+    for (id in catalog.durations.keys + catalog.notes.filter { it.trashedAt != null }.map { it.id }) {
+      if (candidates.all { it in somewhere }) break
       try {
         val note = store.load(id)
-        if (note.draft != null) continue
+        note.draft?.let { somewhere += it.partId }
         for (voice in note.recordings) for (part in voice.parts) {
-          if (part.id !in candidates || part.asset.mime != "audio/wav") continue
-          val wave = drafts.target(part.id)
-          if (part.asset.bytes != wave.length() || NotebookArchive.sha256(wave) != part.asset.sha256) continue
+          // By its name, or by what is in it: moved to another note, or copied, it is called something else.
+          val draft = candidates.firstOrNull { it == part.id } ?: candidates.firstOrNull { name ->
+            part.asset.mime == "audio/wav" && drafts.target(name).length() == part.asset.bytes &&
+              prints.getOrPut(name) { NotebookArchive.sha256(drafts.target(name)) } == part.asset.sha256
+          } ?: continue
+          somewhere += draft
+          if (note.draft != null || part.asset.mime != "audio/wav") continue
+          val wave = drafts.target(draft)
+          if (part.asset.bytes != wave.length() || prints.getOrPut(draft) { NotebookArchive.sha256(wave) } != part.asset.sha256) continue
           store.verifyAsset(id, part.asset)
-          if (wave.delete()) candidates.remove(part.id)
+          if (wave.delete()) candidates.remove(draft)
         }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
         // Keep the draft if either copy cannot be verified.
+        sure = false
       }
     }
+    return if (sure) candidates - somewhere else emptySet()
   }
 
   private companion object {

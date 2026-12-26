@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto DB · Una registrazione non si perde mai. -->
+<resources>
+  <string name="qlottodb_voice_title">«%1$s» · registrazione</string>
+  <string name="qlottodb_voice_apart">La lezione appena registrata non era ancora in nessuna nota: ora è in «%1$s».</string>
+  <string name="qlottodb_voice_alone">Registrazione ritrovata</string>
+  <string name="qlottodb_voice_found">Ho ritrovato una registrazione che non era più in nessuna nota: ora è in «Registrazione ritrovata».</string>
+  <string name="qlottodb_voice_apart_locked">La lezione appena registrata non era ancora in nessuna nota: ora è in una nota protetta tutta sua.</string>
+  <string name="qlottodb_voice_room">C’è una registrazione che non è in nessuna nota, e manca lo spazio per dargliene una. È al sicuro sul dispositivo, ma non entra nei backup: libera spazio e riapri l’app.</string>
+</resources>

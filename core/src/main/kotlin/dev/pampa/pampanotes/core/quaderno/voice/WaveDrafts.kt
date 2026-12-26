@@ -20,6 +20,8 @@ class WaveDrafts(private val directory: File) {
   fun inspect(partId: String): RecordingPart? {
     val wave = target(partId)
     if (!wave.exists() || wave.length() == 0L) return null
+    // Cut off in the middle of its own heading: there is no voice in it, and the note must not wait for one.
+    if (wave.length() < 44L && wave.readBytes().let { "RIFF".startsWith(it.decodeToString(0, minOf(it.size, 4))) }) return null
     val duration = RandomAccessFile(wave, "rw").use { file ->
       require(file.length() in 44..(0xffffffffL + 8L))
       val bytes = ByteArray(44).also { file.readFully(it) }
