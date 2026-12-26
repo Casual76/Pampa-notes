@@ -15,6 +15,7 @@ import dev.pampa.pampanotes.core.quaderno.legacy.IncompleteLegacyTranscript
 import dev.pampa.pampanotes.core.quaderno.output.NotebookMarkdown
 import dev.pampa.pampanotes.core.quaderno.samsung.SdocxFailure
 import dev.pampa.pampanotes.core.quaderno.samsung.SdocxReadException
+import dev.pampa.pampanotes.core.quaderno.text.HtmlText
 import dev.pampa.pampanotes.core.quaderno.word.NotebookWord
 import dev.pampa.pampanotes.quaderno.ink.InkLayer
 import dev.pampa.pampanotes.quaderno.media.LockedPdf
@@ -22,6 +23,8 @@ import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.quaderno.output.OversizedPolicy
 import dev.pampa.pampanotes.quaderno.text.withFlowingText
 import dev.pampa.pampanotes.quaderno.voiceexport.CurrentAudio
+import dev.pampa.pampanotes.quaderno.voiceexport.PreparedVoice
+import dev.pampa.pampanotes.quaderno.voiceexport.VoiceConvert
 import dev.pampa.pampanotes.quaderno.voiceexport.VoiceImport
 import dev.pampa.pampanotes.core.quaderno.conversion.SamsungImport
 import dev.pampa.pampanotes.core.quaderno.conversion.PreparedSamsung
@@ -29,6 +32,7 @@ import dev.pampa.pampanotes.core.quaderno.legacy.LegacyNotebookImport
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.legacy.MarkdownImportWarning
 import dev.pampa.pampanotes.core.quaderno.legacy.NotebookMarkdownImport
+import dev.pampa.pampanotes.core.quaderno.legacy.WordHtml
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.AudioProjection
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
@@ -229,7 +233,7 @@ internal class NotebookFiles(
           }
         }
       }
-      return MimeSniffer.isZip(head.readBytes()) || VoiceImport.recognizes(head)
+      return head.readBytes().let { MimeSniffer.isZip(it) || VoiceConvert.recognizes(it) }
     } finally {
       head.delete()
     }
@@ -253,6 +257,37 @@ internal class NotebookFiles(
       throw ImportTextTooLong()
     }
     return NotebookDocument(info = NoteInfo(title = title, folderId = folder), pages = listOf(NotePage(text = words ?: PageText())))
+  }
+
+  /** A recording as it is, when it is of the kind the app writes. Otherwise it is written again, without touching the one which was chosen. */
+  private fun voice(source: File, scratch: File, title: String, folder: String, checkCancelled: () -> Unit): PreparedVoice {
+    if (VoiceImport.recognizes(source)) try {
+      return VoiceImport.prepare(source, scratch, title, folder, checkCancelled)
+    } catch (cancelled: java.util.concurrent.CancellationException) {
+      throw cancelled
+    } catch (failure: Exception) {
+      // An M4A of another app, with its silence at the beginning or another profile, or one which says less than it should.
+      if (failure.isNoSpace()) throw NoImportSpace()
+    }
+    val own = File(scratch, "converted.m4a")
+    try {
+      if (scratch.usableSpace < (64L shl 20)) throw NoImportSpace()
+      VoiceConvert.convert(source, own, checkCancelled)
+      return VoiceImport.prepare(own, scratch, title, folder, checkCancelled)
+    } catch (cancelled: java.util.concurrent.CancellationException) {
+      throw cancelled
+    } catch (failure: Exception) {
+      if (failure.isNoSpace() || scratch.usableSpace < (32L shl 20)) throw NoImportSpace()
+      throw UnsupportedVoice(failure)
+    } finally {
+      own.delete()
+    }
+  }
+
+  /** The words of a Word file, with its titles, lists and tables. The file itself stays in the note, as it is. */
+  private fun wordNote(source: File, original: Asset, title: String, folder: String, checkCancelled: () -> Unit): NotebookDocument {
+    val words = try { HtmlText.readAll(WordHtml.read(source, checkCancelled), MAX_TEXT_CHARS) } catch (_: HtmlText.TooLong) { throw ImportTextTooLong() }
+    return NotebookDocument(info = NoteInfo(title = title, folderId = folder), pages = listOf(NotePage(text = words)), originals = listOf(original))
   }
 
   suspend fun prepare(
@@ -303,16 +338,18 @@ internal class NotebookFiles(
             reviewVoice && prepared.documents.any { it.recordings.any { voice -> voice.canTranscribe } }) return review
           return ImportPreview(temp, folder, prepared.commit(store, folder) { task.ensureActive() }, emptyMap(), IncomingKind.PUBLISHED)
         }
+        if (WordHtml.isWord(source)) {
+          val original = Asset(NotebookArchive.sha256(source), source.length(), NotebookFormat.WORD.mime)
+          return publish(wordNote(source, original, title(uri), folder) { task.ensureActive() }, mapOf(original.sha256 to source))
+        }
         val legacy = LegacyNotebookImport.prepare(source, scratch, folder) { task.ensureActive() }
         return ImportPreview(temp, folder, legacy.documents, legacy.assets, IncomingKind.LEGACY, legacy.warnings)
       }
-      if (VoiceImport.recognizes(source)) {
+      if (VoiceConvert.recognizes(prefix)) {
         val scratch = File(temp, "staging").also { check(it.mkdir()) }
-        val voice = try {
-          VoiceImport.prepare(source, scratch, title(uri), folder) { task.ensureActive() }
-        } catch (failure: IllegalArgumentException) {
-          throw UnsupportedVoice(failure)
-        }
+        val voice = voice(source, scratch, title(uri), folder) { task.ensureActive() }
+        // What is waiting to be confirmed is its copy: not two of them.
+        if (voice.files.values.none { it == source }) source.delete()
         return ImportPreview(temp, folder, listOf(voice.document), voice.files, IncomingKind.VOICE)
       }
       val pdf = prefix.take(5).toByteArray().contentEquals("%PDF-".toByteArray())
@@ -338,6 +375,7 @@ internal class NotebookFiles(
         } else emptyMap()
         return publish(prepared.document, assets)
       }
+      if (!pdf && mime(uri)?.startsWith("audio/") == true) throw UnsupportedVoice(IOException("Not a sound which is known"))
       val page = if (pdf) {
         media.pdfNote(source, title(uri), folder)
       } else {

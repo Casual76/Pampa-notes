@@ -25,10 +25,18 @@ object HtmlText {
     val from = html.indexOf("<!--StartFragment").let { if (it < 0) 0 else html.indexOf("-->", it).let { end -> if (end < 0) 0 else end + 3 } }
     val to = html.lastIndexOf("<!--EndFragment").let { if (it < from) html.length else it }
     return try {
-      Reader(html, from, to).read()
+      Reader(html, from, to, MAX_TEXT).read()
     } catch (_: IllegalArgumentException) {
       null
     }
+  }
+
+  class TooLong : IllegalArgumentException("More text than a note takes")
+
+  /** All of a document which is read on purpose, and not only pasted. @throws TooLong rather than stopping in the middle. */
+  fun readAll(html: String, limit: Int): PageText {
+    if (html.length > limit * 16L) throw TooLong()
+    return Reader(html, 0, html.length, limit).read() ?: PageText()
   }
 
   private class Element(val name: String, val style: TextStyle, val hidden: Boolean, val pre: Boolean) {
@@ -56,13 +64,14 @@ object HtmlText {
     }
   }
 
-  private class Reader(private val html: String, private var at: Int, private val end: Int) {
+  private class Reader(private val html: String, private var at: Int, private val end: Int, private val limit: Int) {
     private val out = StringBuilder()
     private val spans = ArrayList<TextSpan>()
     private val lines = ArrayList<ParagraphSpan>()
     private val tables = ArrayList<TextTable>()
     private val stack = ArrayList<Element>()
     private var grids = 0
+    private var inCells = 0
     private var grid: Grid? = null
     /** The table of the caption which is being read. */
     private var captioned: Grid? = null
@@ -87,21 +96,32 @@ object HtmlText {
       while (stack.isNotEmpty()) closeUntil(stack.last().name, emptySet())
       endLine()
       while (out.isNotEmpty() && out.last() == '\n' && tables.none { it.offset == out.length - 1 }) out.setLength(out.length - 1)
-      val value = out.toString()
-      if (value.isBlank() && tables.isEmpty() || !value.isValidUtf16()) return null
-      val looks = merged(value.length)
-      // Half of a letter in bold, and half not.
-      if (looks.any { value[it.start].isLowSurrogate() || value.getOrNull(it.end)?.isLowSurrogate() == true }) return null
-      return PageText(value, looks, paragraphs = lines.filter { it.start < value.length }, tables = tables)
+      val value = whole(out.toString())
+      if (value.isBlank() && tables.isEmpty()) return null
+      return PageText(value, merged(value), paragraphs = lines.filter { it.start < value.length }, tables = tables)
     }
 
-    private fun merged(length: Int): List<TextSpan> {
+    /** Half of a letter is not a letter: the sign of what cannot be read takes its place. */
+    private fun whole(text: String): String {
+      if (text.isValidUtf16()) return text
+      val read = StringBuilder(text)
+      for (i in read.indices) {
+        val c = read[i]
+        if (c.isHighSurrogate() && read.getOrNull(i + 1)?.isLowSurrogate() != true || c.isLowSurrogate() && (i == 0 || !read[i - 1].isHighSurrogate())) read.setCharAt(i, '\uFFFD')
+      }
+      return read.toString()
+    }
+
+    private fun merged(value: String): List<TextSpan> {
       val all = ArrayList<TextSpan>(spans.size)
+      // One letter can be half in bold and half not: it is as it begins.
+      fun edge(at: Int) = minOf(at, value.length).let { if (value.getOrNull(it)?.isLowSurrogate() == true) it + 1 else it }
       for (span in spans) {
-        val stop = minOf(span.end, length)
-        if (span.start >= stop) continue
+        val start = edge(span.start)
+        val stop = edge(span.end)
+        if (start >= stop) continue
         val last = all.lastOrNull()
-        if (last != null && last.end == span.start && last.style == span.style) all[all.lastIndex] = last.copy(end = stop) else all += span.copy(end = stop)
+        if (last != null && last.end == start && last.style == span.style) all[all.lastIndex] = last.copy(end = stop) else all += TextSpan(start, stop, span.style)
       }
       return all
     }
@@ -163,12 +183,13 @@ object HtmlText {
 
     private fun put(c: Char, element: Element?, cell: StringBuilder?) {
       if (cell != null) {
-        // Not half of a letter at the end.
-        if (cell.length < TextTable.MAX_CELL_CHARS - (if (c.isHighSurrogate()) 1 else 0) && !(c.isLowSurrogate() && cell.lastOrNull()?.isHighSurrogate() != true)) cell.append(c)
+        // What does not fit in a cell is found out when the table ends: its words go outside of it, and none of them is left out.
+        if (++inCells > limit) throw TooLong()
+        cell.append(c)
         return
       }
       if (out.isEmpty() || out.last() == '\n') beginLine()
-      require(out.length < MAX_TEXT)
+      if (out.length >= limit) throw TooLong()
       val start = out.length
       out.append(c)
       val style = element?.style ?: TextStyle()
@@ -207,8 +228,8 @@ object HtmlText {
     private fun lineBreak() {
       space = false
       val cell = grid?.cell
-      if (grid != null) { if (cell != null && cell.length < TextTable.MAX_CELL_CHARS) cell.append('\n'); return }
-      if (out.isNotEmpty() && out.length < MAX_TEXT) out.append('\n')
+      if (grid != null) { if (cell != null && ++inCells <= limit) cell.append('\n'); return }
+      if (out.isNotEmpty() && out.length < limit) out.append('\n')
     }
 
     // ── Marks ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -341,11 +362,11 @@ object HtmlText {
       grid = null
       read.close()
       space = false
-      val rows = read.rows.filter { row -> row.isNotEmpty() }
+      val rows = read.rows.filter { row -> row.isNotEmpty() }.map { row -> row.map(::whole) }
       val columns = rows.maxOfOrNull { it.size } ?: return
       if (rows.all { row -> row.all { it.isEmpty() } }) return
       val fits = rows.size <= TextTable.MAX_ROWS && columns <= TextTable.MAX_COLS && tables.size < TextTable.MAX_TABLES_PER_PAGE &&
-        rows.sumOf { row -> row.sumOf { it.length.toLong() } } <= TextTable.MAX_TABLE_CHARS
+        rows.all { row -> row.all { it.length <= TextTable.MAX_CELL_CHARS } } && rows.sumOf { row -> row.sumOf { it.length.toLong() } } <= TextTable.MAX_TABLE_CHARS
       // A page can be laid out with a table around all of it: with one cell only the words count.
       if (!fits || rows.size == 1 && columns == 1) {
         for (row in rows) {

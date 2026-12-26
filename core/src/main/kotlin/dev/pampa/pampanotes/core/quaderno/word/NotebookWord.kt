@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.core.quaderno.word
 
+import dev.pampa.pampanotes.core.files.LevelZip
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.text.TextLinks
 import java.io.FilterOutputStream
@@ -74,7 +75,7 @@ object NotebookWord {
         hyperlinks.putIfAbsent(link.url, "link${hyperlinks.size + 1}")
       }
     }
-    ZipOutputStream(BorrowedStream(output).buffered(32 * 1024)).use { zip ->
+    LevelZip(BorrowedStream(output).buffered(32 * 1024)).use { zip ->
       zip.setLevel(Deflater.BEST_SPEED)
       zip.xml("[Content_Types].xml") {
         write("""<Types xmlns="$PACKAGE/content-types">""")

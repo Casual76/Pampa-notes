@@ -90,15 +90,18 @@ internal fun ContentResolver.filesIn(tree: Uri, most: Int = MAX_IMPORTED, checkC
 internal fun mayBeANote(name: String, mime: String?): Boolean {
   val said = mime.orEmpty().substringBefore(';').trim().lowercase()
   // A film is copied whole before knowing that there is no voice alone in it.
-  if (said.startsWith("video/")) return false
   val extension = name.substringAfterLast('.', "").lowercase()
+  if (said.startsWith("video/")) return extension in ONLY_VOICE
   if (extension in KNOWN || said in NOTES) return true
   // «disegno.svg» says by itself that it is something else.
   if (extension.length in 1..8 && extension.all { it in 'a'..'z' || it in '0'..'9' } && extension.any { it in 'a'..'z' }) return false
   return said.startsWith("text/") || said.startsWith("audio/") && "midi" !in said && "mpegurl" !in said
 }
 
-private val NOTES = setOf("application/pdf", "application/sdoc", "application/sdocx", PampaNoteFormat.MIME_TYPE, "image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif")
-private val KNOWN = setOf("sdocx", "sdoc", "pn", "pdf", "txt", "md", "markdown", "zip", "jpg", "jpeg", "png", "webp", "heic", "heif", "m4a", "mp3", "wav", "ogg", "opus", "aac", "flac", "amr", "3gp", "mp4")
+/** Some phones call a film also what has only a voice in it. */
+private val ONLY_VOICE = setOf("m4a", "3gp", "3gpp", "amr", "mka", "ogg", "oga", "opus")
+private val NOTES = setOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/ogg", "application/pdf", "application/sdoc", "application/sdocx", PampaNoteFormat.MIME_TYPE, "image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif")
+private val KNOWN = setOf("sdocx", "sdoc", "pn", "pdf", "txt", "md", "markdown", "zip", "jpg", "jpeg", "png", "webp", "heic", "heif", "m4a", "mp3", "wav", "ogg", "opus", "aac", "flac", "amr", "3gp", "mp4",
+  "docx", "oga", "webm", "mka", "m4b", "3gpp")
 private const val DEEPEST = 20
 private const val MOST_FOLDERS = 2_000
