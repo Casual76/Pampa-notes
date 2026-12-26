@@ -114,8 +114,6 @@ private const val COVER_PIXELS = 2_000_000f
 
 /** The words go under the picture of their page: nobody sees them, but they can be looked for, copied and read aloud. */
 internal fun Canvas.drawPrintedRuns(runs: List<PrintedRun>, paint: Paint) {
-  // A document has no pixels: letters measured in whole ones would not be as wide as they are written.
-  paint.flags = paint.flags or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG
   for (run in runs) {
     val upright = run.quarters % 2 == 0
     val long = if (upright) run.box.width else run.box.height

@@ -244,7 +244,7 @@ class PrintedUnderTest {
     try {
       for (times in listOf(.6f, 1f, 1.5f, 2f)) {
         bitmap.eraseColor(Color.WHITE)
-        val natural = Paint(paint).apply { textSize = 40f; flags = flags or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG }.measureText("nnnn")
+        val natural = Paint(paint).apply { textSize = 40f; textScaleX = 1f }.measureText("nnnn")
         val box = androidx.compose.ui.geometry.Rect(50f, 180f, 50f + natural * times, 220f)
         Canvas(bitmap).drawPrintedRuns(listOf(PrintedRun("nnnn", box, 0, fromRight = false, space = false)), paint)
         assertEquals("$times", 1f, paint.textScaleX, .001f)
