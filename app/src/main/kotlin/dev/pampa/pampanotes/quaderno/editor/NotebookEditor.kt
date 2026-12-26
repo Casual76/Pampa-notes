@@ -347,7 +347,8 @@ internal fun NotebookEditor(
   var overflow by remember(page.id) { mutableStateOf<Int?>(null) }
   var canvas by remember { mutableStateOf<NotebookSheet?>(null) }
   var wheel by remember { mutableStateOf<WheelPlacement?>(null) }
-  var selection by remember { mutableStateOf(emptySet<String>()) }
+  val group = held.group
+  val selection = group?.ids.orEmpty()
   /** N1 · «Incolla» offerto dove il lazo si è fermato (H4: legato alla pagina di origine per resistere a switch rapidi). */
   var pasteOffer by remember(info.id) { mutableStateOf<Triple<String, SheetPoint, ScreenPoint>?>(null) }
   LaunchedEffect(page.id) { if (pasteOffer != null && pasteOffer?.first != page.id) pasteOffer = null }
@@ -381,7 +382,10 @@ internal fun NotebookEditor(
   val fullScreen by remember(info.id) { derivedStateOf { givenFullScreen ?: ownFullScreen } }
   remember(session, held) {
     cursor.comeBack(wasTyping)
-    if (searchJump?.readingOnly == true) held.readingOnly = true
+    if (searchJump?.readingOnly == true) {
+      held.readingOnly = true
+      held.clearObjects()
+    }
     held
   }
   var readingOnly by held::readingOnly
@@ -497,8 +501,8 @@ internal fun NotebookEditor(
   var missingPdfDrawPage by remember(info.id) { mutableStateOf<String?>(null) }
   var shareSheet by remember(info.id) { mutableStateOf(false) }
   var clearInk by remember(page.id) { mutableStateOf<Pair<NotePage, NotebookTools>?>(null) }
-  var image by remember(info.id) { mutableStateOf<Pair<String, PageImage>?>(null) }
-  LaunchedEffect(page.id) { if (image != null && image?.first != page.id) image = null }
+  var image by held::photo
+  if (image != null) LaunchedEffect(page, image) { held.follow(session.state.value.page) }
   var pictures by remember(page.id) { mutableStateOf(false) }
   var loadError by remember(page.id, page.pdf, note.missingMedia) { mutableStateOf(false) }
   // Without room on the drive not even a photo which is already there can be prepared. Once the note is saved there is some.
@@ -532,6 +536,12 @@ internal fun NotebookEditor(
     }
   }
 
+  /** Anche quando il foglio nuovo non ha ancora ripreso il gruppo di prima: il suo pannello è già a schermo. */
+  fun letGo() {
+    held.group = null
+    canvas?.clearSelection()
+  }
+
   fun finish() {
     // D40: un pannello, un menu o una pagina stanno per comparire sopra il foglio.
     canvas?.settleInk()
@@ -539,7 +549,7 @@ internal fun NotebookEditor(
     canvas?.flowText(now = false)
     wheel = null
     eyedropperActive = false
-    canvas?.clearSelection()
+    letGo()
   }
 
   /** Null takes the colour away. The words are let go, so that what has been done can be seen. */
@@ -566,7 +576,7 @@ internal fun NotebookEditor(
       onNotice(R.string.qn_clipboard_failed)
       return
     }
-    canvas?.clearSelection()
+    letGo()
     // From Android 13 the system says it by itself.
     if (android.os.Build.VERSION.SDK_INT < 33) onNotice(R.string.qn_pdf_copied)
   }
@@ -589,7 +599,7 @@ internal fun NotebookEditor(
     focus.clearFocus()
     wheel = null
     menu = null
-    canvas?.clearSelection()
+    letGo()
     eyedropperActive = true
   }
 
@@ -868,7 +878,7 @@ internal fun NotebookEditor(
     else if (voices) voiceEdits.close()
     else if (hits.isNotEmpty()) hits = emptyList()
     else if (pasteOffer != null) pasteOffer = null
-    else if (selection.isNotEmpty() || canvas?.printed?.chosen != null) canvas?.clearSelection()
+    else if (selection.isNotEmpty() || canvas?.printed?.chosen != null) letGo()
     else if (beside?.active == true) beside.clear()
     else if (rulerVisible) rulerVisible = false
     else if (fullScreen) toggleFullScreen()
@@ -1245,9 +1255,13 @@ internal fun NotebookEditor(
                 sheet.onWheel = { wheel = it }
                 sheet.wheelOpen = { wheel != null }
                 sheet.onShapeStraightened = { pid, raw, straight -> shapeRevert = Triple(pid, raw, straight) }
-                sheet.onSelection = {
+                sheet.onSelection = { ids ->
                   selectionWork.cancel()
-                  selection = it
+                  if (!session.closed) held.select(sheet.page, ids)
+                }
+                // Una maniglia ha spostato gli oggetti scelti sul foglio stesso.
+                sheet.onChange = { changed ->
+                  if (!session.closed && sheet.selection.ids.isNotEmpty()) held.select(changed, sheet.selection.ids)
                 }
                 sheet.onIncomingPhoto = { id, point, incoming ->
                   incoming.destinationAvailable = { !readingOnly && !sheet.readingOnly && canvas === sheet }
@@ -1332,7 +1346,7 @@ internal fun NotebookEditor(
                 sheet.onImage = { selected ->
                   finish()
                   focus.clearFocus()
-                  image = session.state.value.page.id to selected
+                  image = PhotoDraft(session.state.value.page.id, selected)
                 }
                 sheet.onOpenLink = { url ->
                   if (onOpenLink != null) onOpenLink(url)
@@ -1374,6 +1388,9 @@ internal fun NotebookEditor(
                   setTools(latestTools.pickInk(opaque, darkPaper))
                 }
                 val activeTools = if (readingOnly) tools.copy(selected = EditorTool.PEN, drawWithFinger = false) else tools
+                if (sheet.page !== latest.page) held.follow(latest.page)
+                // Solo questi: ciò che è appena stato incollato aspetta la sua pagina.
+                if (held.group == null && sheet.selection.ids.isNotEmpty()) sheet.selection.clear()
                 sheet.bind(
                   latest.document.pages,
                   latest.index,
@@ -1383,6 +1400,10 @@ internal fun NotebookEditor(
                   horizontalPaging = pageScrollMode == PageScrollMode.HORIZONTAL,
                   fromLibrary = visit != null,
                 )
+                // Il primo bind azzera la selezione del foglio appena creato.
+                if (sheet.selection.ids.isEmpty() && !readingOnly && sheet.page === latest.page) {
+                  held.group?.let { sheet.selectWhenShown(it.ids) }
+                }
                 sheet.followText(latest.steps)
                 // While a stroke is being saved it can wait. When a save has failed, what the file already has is still there.
                 val allowMediaLoad = latest.save == SaveState.SAVED || latest.save == SaveState.FAILED
@@ -1410,6 +1431,9 @@ internal fun NotebookEditor(
                 it.pageCursor = null
                 it.listening.index = null
                 it.listening.currentDocument = null
+                it.onSelection = {}
+                it.onChange = {}
+                it.onImage = {}
                 it.onWheel = {}
                 it.wheelOpen = { false }
                 it.onHoverInvalidate = null
@@ -1561,23 +1585,25 @@ internal fun NotebookEditor(
             val printed = canvas?.printed?.chosen?.takeIf { it.pageId == page.id }
             when {
               printed != null -> printedDock(printed, ::copyPrinted, everything = { canvas?.printed?.everything() },
-                dismiss = { canvas?.clearSelection() }, search = ::searchPrinted) {
+                dismiss = { letGo() }, search = ::searchPrinted) {
                 if (!readingOnly) PrintedHighlightAction(page, printed, printedHighlight, namespace,
                   highlight = { highlightPrinted(if (it) printedHighlight else null) }, chooseColor = { choosingPrinted = true })
               }
               readingOnly -> tapeReadingDock(canvas?.study)
-              selection.isNotEmpty() -> selectionDock(note, page, selection, canvas?.selectedObjects()?.second,
+              group != null -> selectionDock(note, page, selection, canvas?.selectedObjects()?.second,
                 { asset, index -> canvas?.bitmap?.invoke(asset, index) }, dark && page.paperFollowsTheme,
+                draft = group,
                 onChange = { requested, next ->
                   val current = session.state.value
-                  if (current.page !== page || current.document.pages !== note.pages ||
+                  if (held.group !== group || current.page !== page || current.document.pages !== note.pages ||
                     canvas?.selectedObjects()?.first != requested || session.editFrom(page, next) == null) {
                     onNotice(R.string.qn_selection_changed)
                   } else {
                     canvas.showSelectionResult(session, reading, page)
+                    if (canvas?.selection?.ids == requested) held.select(session.state.value.page, requested)
                   }
                 },
-                onFailure = onNotice, dismiss = { canvas?.clearSelection() }, work = selectionWork,
+                onFailure = onNotice, dismiss = { letGo() }, work = selectionWork,
                 onCopy = { cut -> canvas?.copySelection(cut) },
                 recents = recentColors,
                 onListen = if (note.draft == null && note.recordings.any { it.parts.isNotEmpty() }) ::playLinked else null,
@@ -1585,12 +1611,12 @@ internal fun NotebookEditor(
                   val render = canvas?.captureSelectionBitmap()
                   // M9 · Cancella la selezione solo se la condivisione è stata davvero accettata (non se `busy`).
                   if (render != null && onShareSelection(render)) {
-                    canvas?.clearSelection()
+                    letGo()
                   }
                 }) else null,
                 onTransfer = { requested, target, copy ->
                   val latest = session.state.value
-                  if (latest.page !== page || latest.document.pages !== note.pages ||
+                  if (held.group !== group || latest.page !== page || latest.document.pages !== note.pages ||
                     canvas?.selectedObjects()?.first != requested) onNotice(R.string.qn_selection_changed)
                   else {
                     follow = false
@@ -1822,7 +1848,7 @@ internal fun NotebookEditor(
             finish()
             focus.clearFocus()
             val single = editableImages.singleOrNull()
-            image = single?.let { page.id to it }
+            image = single?.let { PhotoDraft(page.id, it) }
             pictures = single == null
           })
         }
@@ -2067,25 +2093,32 @@ internal fun NotebookEditor(
   }
   if (pictures) PagePictures(page, { pictures = false }) {
     pictures = false
-    image = page.id to it
+    image = PhotoDraft(page.id, it)
   }
-  image?.let { (imagePageId, selected) ->
-    val targetPage = note.pages.firstOrNull { it.id == imagePageId } ?: page
-    val linked = targetPage.text.figures.any { it.imageId == selected.id }
+  image?.takeIf { it.matches(page) }?.let { draft ->
+    val selected = draft.image
+    val linked = page.text.figures.any { it.imageId == selected.id }
     ImageEditorDialog(
       image = selected,
+      draft = draft,
       noteId = info.id,
       media = media,
       following = linked,
       waiting = selected.asset.sha256 in note.missingMedia,
-      onDismiss = { image = null },
+      onDismiss = { if (image === draft) image = null },
       apply = { replacement, pin ->
-        if (!session.reframePicture(targetPage.id, selected, replacement, pin)) onNotice(R.string.qn_photo_changed)
-        image = null
+        if (image === draft) {
+          image = null
+          if (!draft.matches(session.state.value.page) || !session.reframePicture(page.id, selected, replacement, pin)) {
+            onNotice(R.string.qn_photo_changed)
+          }
+        }
       },
       onDuplicate = { sourceImg ->
-        if (!session.duplicatePicture(targetPage.id, sourceImg)) onNotice(R.string.qn_photo_failed)
-        image = null
+        if (image === draft) {
+          image = null
+          if (!draft.matches(session.state.value.page) || !session.duplicatePicture(page.id, sourceImg)) onNotice(R.string.qn_photo_failed)
+        }
       },
     )
   }

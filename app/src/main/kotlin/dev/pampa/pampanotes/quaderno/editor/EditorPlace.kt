@@ -2,12 +2,16 @@ package dev.pampa.pampanotes.quaderno.editor
 
 import android.os.Bundle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.core.os.bundleOf
 import dev.pampa.pampanotes.core.quaderno.editing.TextMatch
+import dev.pampa.pampanotes.core.quaderno.model.Brush
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.PageImage
 
 /**
  * How one opening of a note was being read or written: reading mode and the text cursor. The owner of the session holds
@@ -18,6 +22,26 @@ internal class EditorPlace(readingOnly: Boolean = false, val cursor: PageCursor 
   var readingOnly by mutableStateOf(readingOnly)
   /** Text which has just come from another app, to be shown once. */
   var arrival by mutableStateOf<TextMatch?>(null)
+
+  // Solo per questa apertura. Né gli oggetti né le anteprime entrano nei due salvataggi qui sotto.
+  var group by mutableStateOf<LassoDraft?>(null)
+  var photo by mutableStateOf<PhotoDraft?>(null)
+
+  fun select(page: NotePage, ids: Set<String>) {
+    val previous = group
+    if (previous != null && previous.ids == ids && previous.matches(page)) return
+    group = if (ids.isEmpty()) null else LassoDraft(page, ids)
+  }
+
+  fun follow(page: NotePage) {
+    if (group?.matches(page) == false) group = null
+    if (photo?.matches(page) == false) photo = null
+  }
+
+  fun clearObjects() {
+    group = null
+    photo = null
+  }
 
   fun save(note: NotebookDocument, page: Int): Bundle = cursor.ends().let { (start, end) ->
     bundleOf(NOTE to note.info.id, PAGE to page, READING to readingOnly, CURSOR_PAGE to cursor.page,
@@ -61,4 +85,41 @@ internal class EditorPlace(readingOnly: Boolean = false, val cursor: PageCursor 
       restore = { data -> EditorPlace(data[0] as Boolean, PageCursor.saver.restore(data.drop(1))!!) },
     )
   }
+}
+
+/** Un id può tornare con Annulla. Il lazo è per i tratti e le foto che aveva preso. */
+internal class LassoDraft(page: NotePage, val ids: Set<String>) {
+  private val pageId = page.id
+  private val images = page.images.asSequence().filter { it.id in ids && !it.locked }.associateBy { it.id }
+  private val strokes = if (images.size == ids.size) emptyMap() else page.strokes.asSequence().filter { it.id in ids }.associateBy { it.id }
+  // La pagina cambia a ogni lettera, l'inchiostro no: centomila tratti si riguardano solo quando è cambiato lui.
+  private var knownStrokes = page.strokes
+  private var knownImages = page.images
+  var adjustment by mutableStateOf<SelectionAdjustment?>(null)
+
+  fun matches(page: NotePage): Boolean {
+    if (page.id != pageId) return false
+    if (page.strokes !== knownStrokes && strokes.isNotEmpty() && page.strokes.count { strokes[it.id] === it } != strokes.size) return false
+    if (page.images !== knownImages && page.images.count { images[it.id] === it } != images.size) return false
+    knownStrokes = page.strokes
+    knownImages = page.images
+    return true
+  }
+}
+
+internal class SelectionAdjustment {
+  var size by mutableFloatStateOf(100f)
+  var angle by mutableFloatStateOf(0f)
+  var tint by mutableStateOf<Int?>(null)
+  var widthOverride by mutableStateOf<Float?>(null)
+  var brushOverride by mutableStateOf<Brush?>(null)
+}
+
+internal class PhotoDraft(val pageId: String, val image: PageImage) {
+  var crop by mutableStateOf(image.crop)
+  var scale by mutableFloatStateOf(1f)
+  var rotation by mutableFloatStateOf(image.rotation)
+  var locked by mutableStateOf(image.locked)
+
+  fun matches(page: NotePage) = page.id == pageId && page.images.any { it === image }
 }

@@ -20,6 +20,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
@@ -592,7 +594,8 @@ private fun NotebookPages(
         else -> model.closeSettings()
       }
     },
-    modifier = Modifier.fillMaxSize().libraryToolbarHost(libraryToolbar.takeIf { stack.last() == LIBRARY_PAGE }),
+    modifier = Modifier.fillMaxSize().fluidGlassModalObscured(descendants = true)
+      .libraryToolbarHost(libraryToolbar.takeIf { stack.last() == LIBRARY_PAGE }),
     backSwipe = { FluidBackSwipe.Off }, onSettled = model::settled,
   ) { key ->
     if (key == SETTINGS_PAGE) {
@@ -782,7 +785,7 @@ private fun NotebookPages(
           unlocked = !lockedNow,
           title = lockedTitle,
           onView = { model.unlockActiveNote(authenticator) },
-          modifier = Modifier.fillMaxSize().statusBarsPadding(),
+          modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()),
         ) {
           val beside = remember { BesideWords() }
           Row(Modifier.fillMaxSize().onSizeChanged { splitWidthPx = it.width }) {
@@ -981,7 +984,7 @@ private fun NotebookPages(
           unlocked = !lockedNow,
           title = lockedTitle,
           onView = { model.unlockUnsupportedDocument(authenticator) },
-          modifier = Modifier.fillMaxSize().statusBarsPadding(),
+          modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()),
         ) {
           UnsupportedDocumentPage(
             document = unsupportedForKey,

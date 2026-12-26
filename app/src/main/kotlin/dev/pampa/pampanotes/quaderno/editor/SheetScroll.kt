@@ -38,6 +38,8 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
   private var grabbed = false
   private var pointer = -1
   private var grabOffset = 0f
+  private var fingerStart: SheetTransform? = null
+  private var fingerLast: SheetTransform? = null
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val drawn = RectF()
 
@@ -109,6 +111,10 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
         stop()
         grabbed = true
         pointer = event.getPointerId(0)
+        if (tool == MotionEvent.TOOL_TYPE_FINGER) {
+          fingerStart = sheet.transform
+          fingerLast = fingerStart
+        }
         grabOffset = event.getY(0) - thumb.top
         sheet.updateInteracting()
         sheet.invalidate()
@@ -149,10 +155,27 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     return false
   }
 
+  // La barra ha tolto il contatto al foglio. Restituisce la carta prima che venga collocata la punta.
+  fun checkHand(event: MotionEvent) {
+    val start = fingerStart ?: return
+    if (start === fingerLast || event.actionMasked == MotionEvent.ACTION_DOWN || sheet.transform !== fingerLast) return
+    val owner = event.findPointerIndex(pointer)
+    if (owner < 0) return
+    // Ogni CANCEL ha questo segno, anche quello di una finestra che cambia: da solo non dice che era una mano.
+    val canceled = event.flags and MotionEvent.FLAG_CANCELED != 0 && event.actionMasked != MotionEvent.ACTION_CANCEL && event.actionIndex == owner
+    // La mano si appoggia un attimo prima della punta, e può non essersi ancora allargata. Un dito che tiene la barra da più tempo ha portato
+    // la carta dove la si sta guardando: tornare indietro adesso metterebbe la punta nel posto sbagliato.
+    val pen = event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.isStylus(event.actionIndex) &&
+      event.eventTime - event.downTime < HAND_MS
+    if (canceled || pen || event.isPalm(owner, dp(PALM_DP))) sheet.display(start, fromScroll = true)
+  }
+
   private fun release() {
     if (!grabbed) return
     grabbed = false
     pointer = -1
+    fingerStart = null
+    fingerLast = null
     sheet.updateInteracting()
     shown()
     sheet.onScrollSettled()
@@ -168,7 +191,14 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     val top = (y - grabOffset - view.viewport.topPx).coerceIn(0.0, range)
     val offset = top / range * (content - viewport)
     val target = view.viewport.topPx - offset
-    moveTo(view, view.panBy(0.0, target - view.origin.y))
+    val next = view.panBy(0.0, target - view.origin.y)
+    if (next.origin == view.origin) return
+    if (fingerStart != null) {
+      // Un salto esplicito sostituisce la posizione da cui si può tornare indietro.
+      if (view !== fingerLast) fingerStart = view
+      fingerLast = next
+    }
+    moveTo(view, next)
   }
 
   fun moveTo(view: SheetTransform, next: SheetTransform): Boolean {
@@ -337,6 +367,8 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     if (flinging) cancelFling()
     grabbed = false
     pointer = -1
+    fingerStart = null
+    fingerLast = null
     grabOffset = 0f
     shownUntil = 0L
     sheet.removeCallbacks(fade)
@@ -350,6 +382,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     const val GRABBED_DP = 9f
     const val INSET_DP = 3f
     const val SHOWN_MS = 1500L
+    const val HAND_MS = 400L
     /** Una nota con più di due schermate ha la barra. */
     const val LONG = 2.0
     /** Pag↓ lascia in vista un decimo dello schermo di prima. */
