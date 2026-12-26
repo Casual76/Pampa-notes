@@ -2,7 +2,191 @@
 
 [Piano principale](../../PIANO-QUADERNO.md) · [Decisioni](DECISIONI.md) · [Prova locale](VERIFICA-LOCALE.md) · [Criteri di accettazione](PROVE.md)
 
-**Punto di ripresa · 25/12/2026.** Ultimi lotti uniti da BY a CI, con la loro [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512). Su `t3/notes-quaderno` sono uniti e verificati **tutti i pacchetti codice del nucleo (N1–N6 + D54)**, i **Lotti 1–6** (`4157d05`, `0a4d4fd`, `58f9bc8`, R38 `c3e0682`, `2e9546c`, `e2b3c6e`, `a5adf0b`), il **Fix glitch visivi scrittura (`e1ae0ca` / `ebea64a`)**, il **Fix applicazione nastri, quadratino fisso Evidenziatore/Nastro e accuratezza diagnostica N7 (`7004ae3` / `c852858`)**, il **Lotto A · Hardening prestazioni, privacy D54, foto 64 MP e audit visivo (`16820f1` / `a8648da`)**, il **Lotto B · Consegna Q8, Aria Offline v2 Q10 e Backup cifrato SAF / lapidi / conflitti Q9c (`22fe5c1` / `1afcfca`)**, il **Lotto C · Voce UX Q7, Report Samsung per pagina Q6, Markdown sicuro & MigrationCoordinator sandbox Q11 e Movimento ridotto T16 (`20f2ae6`, da `3a1145e`)**, il **Lotto D · Audit visivo 23 schermate, rifinitura D46 / accessibilità T16 / RTL e suite accettazione `PROVE.md` (`2573bc8`, da `t3/quaderno-lotto-d-visual-polish-qa` `679e51e`)**, il **Lotto E · Strumenti avanzati foglio/voce/pagine/split e produttività biblioteca (`dcd18be`, da `t3/quaderno-lotto-e-power-sheet-library` `990040f`)** il **Lotto F · Continuità voce, ritaglio T24, preferenze Q7, backup SAF e diagnostica (`a766d52`, da `t3/quaderno-lotto-f-voice-continuity-qa` `5c9d5b7`)**, il **Lotto G · Forma d'onda dall'audio vero e note lunghe S07 (`b3258d7`, da `t3/quaderno-lotto-g-waveform-long-notes` `9fbeb2b`)**, il **Lotto H · Disegno a freddo dei nastri nelle note lunghe (`1da82af`, da `t3/quaderno-lotto-h-cold-draw` `165df23`)** e il **Lotto I · Nastri a mano libera e tasti che nascono dal vicino (`3a1de4a`, da `t3/quaderno-lotto-i-tape-outline` `a635b0b`)**, tutti verdi su Gradle (3 split + lint 0 errori) + emulatori Android 8 e 11 (`0` crash). Sul Galaxy Tab S9 (`R52X50DKRBW`, Android 17) è aggiornato in loco **`a635b0b`** (18/12 02:58 CET, Lotti A–I, dati intatti, `CRASH_HITS=0`). Nel Lotto I i nastri a mano libera coprono tutto il percorso e le prove di velocità restano verdi: prima zona di S07 a p95 0,79 s (12,8 s nel Lotto G) e disegno a freddo a p95 0,12 s, 0,11 s anche coi nastri a mano libera. Sul tablet le strisce del vetro mostrano i tasti che nascono dal vicino (D66). I Lotti D+E+F avevano dato 7/7 con l'APK di prova su Espresso 3.7.0 (`f168a63` / `d0e87f3`). **12/12:** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. La migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
+**Punto di ripresa · 26/12/2026.** Ultimi lotti uniti da CJ a DB, con la loro [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612). Su `t3/notes-quaderno` sono uniti e verificati **tutti i pacchetti codice del nucleo (N1–N6 + D54)**, i **Lotti 1–6** (`4157d05`, `0a4d4fd`, `58f9bc8`, R38 `c3e0682`, `2e9546c`, `e2b3c6e`, `a5adf0b`), il **Fix glitch visivi scrittura (`e1ae0ca` / `ebea64a`)**, il **Fix applicazione nastri, quadratino fisso Evidenziatore/Nastro e accuratezza diagnostica N7 (`7004ae3` / `c852858`)**, il **Lotto A · Hardening prestazioni, privacy D54, foto 64 MP e audit visivo (`16820f1` / `a8648da`)**, il **Lotto B · Consegna Q8, Aria Offline v2 Q10 e Backup cifrato SAF / lapidi / conflitti Q9c (`22fe5c1` / `1afcfca`)**, il **Lotto C · Voce UX Q7, Report Samsung per pagina Q6, Markdown sicuro & MigrationCoordinator sandbox Q11 e Movimento ridotto T16 (`20f2ae6`, da `3a1145e`)**, il **Lotto D · Audit visivo 23 schermate, rifinitura D46 / accessibilità T16 / RTL e suite accettazione `PROVE.md` (`2573bc8`, da `t3/quaderno-lotto-d-visual-polish-qa` `679e51e`)**, il **Lotto E · Strumenti avanzati foglio/voce/pagine/split e produttività biblioteca (`dcd18be`, da `t3/quaderno-lotto-e-power-sheet-library` `990040f`)** il **Lotto F · Continuità voce, ritaglio T24, preferenze Q7, backup SAF e diagnostica (`a766d52`, da `t3/quaderno-lotto-f-voice-continuity-qa` `5c9d5b7`)**, il **Lotto G · Forma d'onda dall'audio vero e note lunghe S07 (`b3258d7`, da `t3/quaderno-lotto-g-waveform-long-notes` `9fbeb2b`)**, il **Lotto H · Disegno a freddo dei nastri nelle note lunghe (`1da82af`, da `t3/quaderno-lotto-h-cold-draw` `165df23`)** e il **Lotto I · Nastri a mano libera e tasti che nascono dal vicino (`3a1de4a`, da `t3/quaderno-lotto-i-tape-outline` `a635b0b`)**, tutti verdi su Gradle (3 split + lint 0 errori) + emulatori Android 8 e 11 (`0` crash). Sul Galaxy Tab S9 (`R52X50DKRBW`, Android 17) è aggiornato in loco **`a635b0b`** (18/12 02:58 CET, Lotti A–I, dati intatti, `CRASH_HITS=0`). Nel Lotto I i nastri a mano libera coprono tutto il percorso e le prove di velocità restano verdi: prima zona di S07 a p95 0,79 s (12,8 s nel Lotto G) e disegno a freddo a p95 0,12 s, 0,11 s anche coi nastri a mano libera. Sul tablet le strisce del vetro mostrano i tasti che nascono dal vicino (D66). I Lotti D+E+F avevano dato 7/7 con l'APK di prova su Espresso 3.7.0 (`f168a63` / `d0e87f3`). **12/12:** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. La migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
+
+## Verifica congiunta dei lotti da CJ a DB (26/12)
+
+I lotti CJ, CK, CL, CM, CN, CO, CP, CQ, CR, CS, CT, CU, CV, CW e DB erano già passati da una revisione indipendente ciascuno e dalle controprove sul banco. Sono stati uniti nello stesso ordine, un merge per lotto, e verificati insieme sulla composizione finale. I passaggi intermedi non hanno una suite propria.
+
+- **Gradle tramite la coda condivisa.** 3.243 test core e 2.798 app superati, 13 opzionali saltati. Build Quaderno, Debug, APK strumentali e lint riusciti con 0 errori, 270 avvisi e un suggerimento.
+- **Android 8 e 11 emulati.** Stesso APK su entrambi i sistemi, 55 prove superate su 55 per ciascuno: AA01, AB01, AC01, AD01, AE01, AF01, AF02, AG01, AH01, AI01, AJ01, AK01, AL01, AM01, AN01, AO01, AP01, AP02, AQ01, AQ02, AR01, AS01, AT01, AT02, AZ01, BA01, BN01, BO01, BR01, BU01, BW01, BY01, CA01, CD01, CG01, CH01, CK01, CQ01, CT01, CU01, CV01, L01, N01, N02, N03, O01, R01, S01, S02, T01, V01, W01, Y01, Y02, Z01. Le misure di velocità non sono comprese, perché su questi emulatori non rappresentano un dispositivo.
+- **APK di prova** `dev.pampa.pampanotes.quaderno`, `1.4.2-quaderno`, codice 25, 96.906.221 byte, SHA-256 `7e8cba1241a059adbcf42f3e169340fd2243f362871533a439f1226c9c874b13`. Firma v2, allineamento a 16 KiB e assenza del permesso Internet verificati.
+- **Che cosa hanno trovato i giri sugli emulatori.** La suite era già verde quando il primo giro ha fermato tre casi, tutti difetti veri e corretti prima di unire. Su Android 8 `CQ01`: chi copiava le parole da una dispensa inviata trovava spazi in mezzo («la m olla d i u n orologio»), introdotti da una correzione provata solo sul computer. Su Android 11 `CU01`: il backup della vecchia app nasceva corrotto, perché lì cambiare livello di compressione dopo la prima voce di uno ZIP scrive dati che nessuno rilegge. Lo stesso valeva per i documenti Word con immagini. Provato a parte: sedici file rotti su sedici, zero con la correzione; Android 17 non ha il problema. Sempre su Android 11 `CT01`: l'audio di altre app veniva rifiutato. Dopo ogni correzione sono state rifatte la suite e i due giri completi, sull'APK indicato sopra.
+- **Android 17.** Provato anche l'emulatore di Android 17: senza accelerazione hardware il suo sistema si riavvia di continuo e nessun caso è arrivato in fondo. Non vale come verifica.
+- **Le due prove a 720 dp ripetute su Android 8.** Al primo giro `AT01` e `AT02` erano fallite aspettando la finestra dell'app: davanti c'era l'avviso di errore della vecchia Pampa Notes 1.4.2, rimasta sull'emulatore da un'altra prova, che su Android 8 si chiude da sola all'avvio. Tolta quella, passano tutte e due senza cambiare l'APK. Su Android 11 erano passate al primo giro.
+
+## Lotto DB · Una registrazione non si perde mai (26/12)
+
+Unito su `t3/notes-quaderno` con `885668c4` dal ramo `t3/quaderno-lotto-db-never-lost` a `7fa31521`. Base `a8e89cda`.
+
+- **Da dove viene.** Un giro di controllo sulle azioni che non si annullano ha trovato due casi in cui si perdeva lavoro.
+- **La lezione appena registrata.** Se una nota era stata cambiata da due parti e si sceglieva «Carica la versione aggiornata su disco», la registrazione appena finita spariva: era ancora solo nella sua bozza. Ora entra nella nota che la aspetta, o in una nota sua.
+- **Una bozza senza nota.** Una registrazione che non è in nessuna nota, nemmeno nel cestino, ricompare come «Registrazione ritrovata». Se ci sono note protette, nasce protetta.
+- **La batteria finita durante un salvataggio.** Il file poteva restare lungo giusto ma con un buco, e la nota non si apriva più. Ora quello che si stava aggiungendo si riscrive da capo.
+- **Mentre si copia.** Un tratto cominciato mentre la voce si sta mettendo al sicuro non viene più tagliato. Se manca lo spazio per dare una nota a una registrazione rimasta sola, l’app lo dice.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Formato PN, permessi e versione invariati. Se il disco è pieno la registrazione resta nella sua bozza e il conflitto resta aperto.
+
+## Lotto CW · Riprendere da dove si era (26/12)
+
+Unito su `t3/notes-quaderno` con `0cec1ea1` dal ramo `t3/quaderno-lotto-cw-where-it-was` a `2b9ed04d`. Base `95023c2c`.
+
+- **Da dove viene.** Una lezione interrotta in autobus ricominciava sempre dall’inizio: Quaderno non ricordava dove si era arrivati ad ascoltare. La vecchia app sì.
+- **Che cosa cambia.** Ogni registrazione [ricorda il punto](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/playback/ListeningPlaces.kt) in cui è stata lasciata. «Riprendi da 34:10» sta in cima alla registrazione, e «Riprendi ad ascoltare» in cima a «Registrazioni» e a «Tutte le note»: un tocco apre la nota e la voce continua.
+- **Note fatte solo di voce.** Si aprono sul pannello delle registrazioni, non su un foglio vuoto.
+- **Dalle altre app.** Scegliendo delle parole in un’altra app, nel menu che compare c’è «Salva in Pampa Notes».
+- **Per chi comincia.** Una biblioteca vuota propone di portare qui la vecchia Pampa Notes.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Il punto resta su questo dispositivo, per le ultime 64 registrazioni, e quello di una nota protetta non si scrive sul disco. Formato PN, permessi e versione invariati.
+
+## Lotto CV · Per un assistente (26/12)
+
+Unito su `t3/notes-quaderno` con `95023c2c` dal ramo `t3/quaderno-lotto-cv-for-an-assistant` a `f4728cc8`. Base `eb833af6`.
+
+- **Da dove viene.** Portare le lezioni a un assistente è il motivo per cui Pampa Notes è nata. Quaderno esportava un Markdown per nota, senza quello che era stato detto.
+- **Che cosa cambia.** In «Salva come» c’è «Per un assistente»: uno ZIP con [un indice, gli appunti, le registrazioni coi minuti e le regole per leggerli](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/output/AssistantPackage.kt). Si invia subito all’app dell’assistente, si salva, oppure si copia solo il testo.
+- **Quello che non è testo.** Disegni, dispense annotate e foto stanno in [un PDF per nota](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/output/AssistantExport.kt) in cui le parole si possono cercare, e il testo dice a quale pagina guardare. Quello che è sotto un nastro resta sotto.
+- **Quello che è stato detto.** C’è tutto, anche le parole corrette a mano, che non hanno un minuto loro. Capitoli, silenzi e nomi delle voci sono come nella vecchia app: i file li scrive lo stesso codice.
+- **Quanto c’è da leggere.** Il pannello dice i token stimati e avvisa quando una conversazione non li leggerebbe tutti.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Le registrazioni e i file originali non entrano nel pacchetto. Una nota protetta non esce. Formato PN, permessi e versione invariati.
+
+## Lotto CU · La vecchia Pampa Notes entra qui (26/12)
+
+Unito su `t3/notes-quaderno` con `eb833af6` dal ramo `t3/quaderno-lotto-cu-old-library` a `98cfb4a7`. Base `684c1d97`.
+
+- **Da dove viene.** Quaderno diventa la nuova Pampa Notes, ma la biblioteca della vecchia app non ci poteva entrare: si importava una nota alla volta.
+- **Che cosa cambia.** Da Impostazioni, Biblioteca, «Porta qui la vecchia Pampa Notes», oppure scegliendo o condividendo un suo backup. Prima si vede [che cosa c’è dentro](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/oldlibrary/OldLibrarySheet.kt): note nuove, cambiate, già qui, voci che mancano, spazio che serve. Poi arrivano [una alla volta](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/oldlibrary/OldLibraryImport.kt), con le cartelle, le icone e i colori di prima.
+- **Una nota resta una nota.** I [file diventano pagine](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/legacy/OldLibrary.kt): Samsung Notes con l’inchiostro modificabile, i PDF, le foto. Il testo che un file aveva portato non si ripete, a meno che qualcuno l’abbia corretto. Le registrazioni tengono parole, tempi, voci con i nomi e tutte le versioni.
+- **Si può rifare.** La seconda volta entra solo quello che è cambiato. Una nota cambiata da tutte e due le parti arriva accanto alla propria. Fermarsi a metà non fa danni. La vecchia app e il suo backup si leggono soltanto, e il backup [si legge dov’è](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/archives/SeekableZip.kt), senza copiarlo.
+- **Voci rimaste sul computer.** La nota arriva con le parole e aspetta la voce; un backup che ce l’ha la aggiunge. Per questo la [copia di sicurezza](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/backup/NotebookBackup.kt) di Quaderno accetta anche una nota che aspetta un file, e dice quanti ne mancano: prima una sola bastava a non fare nessuna copia.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Statistiche, preferenze, preset e link condivisi restano nella vecchia app. Le annotazioni a mano sui PDF e sulle foto arrivano già disegnate ([D39](DECISIONI.md)). Provato solo su dati inventati: la biblioteca vera si porta quando Alessio lo dice. Formato PN, permessi e versione invariati.
+
+## Lotto CT · Word e audio di altre app (26/12)
+
+Unito su `t3/notes-quaderno` con `684c1d97` dal ramo `t3/quaderno-lotto-ct-word-and-audio` a `6f2871d5`. Base `9bbdebc6`.
+
+- **Da dove viene.** Le dispense in Word e i messaggi vocali non entravano: l’app leggeva solo PDF, testo, M4A e WAV fatti in un certo modo, e rifiutava anche gli M4A di altre app.
+- **Che cosa cambia.** Un file di Word diventa una nota con [titoli, elenchi, tabelle e note a piè di pagina](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/legacy/WordHtml.kt), e il file resta nella nota com’era.
+- **Registrazioni di altre app.** MP3, vocali (OGG e Opus), FLAC, AAC, AMR e la voce di un video si [riscrivono come le registrazioni di qui](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/voiceexport/VoiceConvert.kt): si tagliano, si ascoltano dalla parola e si trascrivono come le altre. L’originale non si tocca.
+- **Android 11.** Il giro sull’emulatore ha trovato due difetti che su Android 8 non si vedevano. Un documento Word con immagini usciva [illeggibile](../../core/src/main/kotlin/dev/pampa/pampanotes/core/files/LevelZip.kt), perché lì cambiare compressione a metà di uno ZIP lo corrompe. E l’audio di altre app veniva rifiutato, perché il codificatore non rende l’ultimo pezzo: ora lo si accompagna con un attimo di silenzio, e i suoni sotto i 16 kHz salgono a quella frequenza.
+- **Dalle altre app.** Quaderno compare fra le proposte quando si condivide un audio, un video MP4 o un documento di Word.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Di un documento di Word restano fuori immagini, disegni e impaginazione: si vedono nel file originale. Un suono a due canali diventa a un canale. Formato PN, permessi e versione invariati.
+
+## Lotto CS · Riascoltare per studiare (26/12)
+
+Unito su `t3/notes-quaderno` con `9bbdebc6` dal ramo `t3/quaderno-lotto-cs-listen-and-study` a `050df301`. Base `93530d56`.
+
+- **Da dove viene.** Chi riascolta una lezione per studiare doveva cercare il minuto a mano: la ricerca della nota guardava solo il testo scritto e il PDF, e i silenzi si ascoltavano per intero.
+- **Che cosa cambia.** «Cerca» trova anche [quello che è stato detto](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/editor/HeardFind.kt), con il suo minuto, e si ascolta da lì. Vale anche aprendo un risultato dalla biblioteca.
+- **Opzioni di ascolto.** I [silenzi lunghi si saltano](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/playback/NotebookPlayer.kt), se lo si chiede: chi ci va con il dito li sente. La voce si ferma da sola dopo i minuti scelti o alla fine di una parte.
+- **I tratti di una registrazione lunga.** L’indice della nota dice [dove si parla](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/timeline/SpokenParts.kt) e con quali parole comincia ogni tratto. Sono citazioni, non riassunti.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Serve una trascrizione con i tempi: senza, una registrazione non è muta, è sconosciuta. Formato PN, permessi e versione invariati.
+
+## Lotto CR · Le parole dal computer di casa (26/12)
+
+Unito su `t3/notes-quaderno` con `93530d56` dal ramo `t3/quaderno-lotto-cr-words-from-the-computer` a `7719ce95`. Base `2c74b836`.
+
+- **Da dove viene.** Le registrazioni si potevano mettere in fila per la trascrizione, ma nessuno le trascriveva: la coda aspettava un motore che non c’era.
+- **Che cosa cambia.** Il [computer di casa](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/transcription/ComputerTranscriber.kt) con Pampa Companion ascolta una registrazione alla volta. Se è spento non è un errore: aspettano, e partono quando torna. Se l’app si chiude a metà si riprende da lì, e le parole già arrivate non si chiedono due volte, nemmeno col disco pieno. Una nota protetta, tagliata o eliminata nel frattempo non riceve niente, e il computer si ferma.
+- **Le parole nella nota.** Ogni parola è [legata al suo momento](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/transcription/HeardRecording.kt), i tratti tagliati via restano fuori. Entrano anche mentre la nota è aperta, senza essere un passo che Annulla porta via. Una versione scelta a mano resta quella corrente.
+- **Collegarlo.** In Impostazioni, Riascolto: indirizzo e codice, oppure il link copiato dal companion. Si tiene [solo se risponde](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/computer/ComputerLink.kt), e il codice è chiuso con la chiave del dispositivo: un link arrivato da qualcun altro non lo porta via.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** La variante di prova non ha il permesso di rete, quindi per ora la voce non compare. Niente voci di testo parziali mentre il computer lavora, niente ricerca automatica del computer. Formato PN invariato.
+
+## Lotto CQ · La dispensa inviata si può ancora cercare (26/12)
+
+Unito su `t3/notes-quaderno` con `2c74b836` dal ramo `t3/quaderno-lotto-cq-searchable-handout` a `93d3b4e7`. Base `3e15db50`.
+
+- **Da dove viene.** Mandando a un compagno le slide annotate, le pagine del PDF diventavano immagini: i segni c’erano tutti, ma le parole stampate non si potevano più cercare né copiare.
+- **Che cosa cambia.** Sotto l’immagine di ogni pagina ci sono [le sue parole](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/output/PrintedUnder.kt), nel punto in cui sono stampate, anche se la pagina è stata girata. Non si vedono, ma si cercano, si copiano e si possono far leggere ad alta voce.
+- **Quello che è coperto resta coperto.** Le parole sotto una foto, un nastro di studio o una penna passata sopra fino a non leggerle più [non escono](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/output/PrintedUnder.kt), nemmeno come testo nascosto. Basta una lettera coperta, e la parola intera resta fuori, anche se continua sulla riga dopo. Sottolineare, barrare o evidenziare non la toglie.
+- **Chi l’ha protetta decide.** Le parole di un PDF cifrato restano nell’immagine, anche se si apre senza password. Sulla carta stampata non cambia niente.
+- **Prima di esportare** la scheda lo dice, per il PDF. Per Word le pagine restano immagini come prima.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Una scansione senza testo resta senza testo: qui non si riconosce la scrittura. Formato PN, permessi e versione invariati.
+
+## Lotto CP · Ripristinare solo la copia scelta (26/12)
+
+Unito su `t3/notes-quaderno` con `3e15db50` dal ramo `t3/quaderno-lotto-cp-one-backup` a `5c933536`. Base `2b906ec3`.
+
+- **Da dove viene.** Per riportare la copia di ieri l’app scaricava sul telefono anche tutte le altre. Bastava un file illeggibile in una copia di mesi prima per fermare tutto, e su una chiavetta piena servivano tempo e spazio senza motivo.
+- **Che cosa cambia.** Arriva solo quello che [la copia scelta usa davvero](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/backup/NotebookBackup.kt), compreso quanto era stato scritto da una copia più vecchia e non era cambiato. Una copia rovinata non impedisce di usare le altre. Lo stesso vale quando se ne fa una nuova o se ne controlla una.
+- **Lo spazio prima.** Se sul dispositivo non c’è posto [lo si sa subito](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/LocalBackupManager.kt), con quanto ne serve, e non cambia niente.
+- **Più veloce.** I nomi di una cartella si chiedono una volta sola, e non un file alla volta.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Il formato delle copie non cambia: quelle già fatte si leggono come prima. Formato PN, permessi e versione invariati.
+
+## Lotto CO · La penna al bordo del foglio (26/12)
+
+Unito su `t3/notes-quaderno` con `2b906ec3` dal ramo `t3/quaderno-lotto-co-pen-at-the-edge` a `05727908`. Base `fbdc52b5`.
+
+- **Da dove viene.** Quando la penna usciva dal foglio e rientrava più in basso, ogni punto fuori veniva riportato sul bordo: restava una riga dritta lungo il margine che nessuno aveva disegnato.
+- **Che cosa cambia.** Il tratto finisce [dove esce dalla carta](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/editor/SheetTouch.kt), come se la penna si fosse alzata lì, e un altro comincia dove rientra. Ognuno entra subito nella nota e nel diario dell’inchiostro, con il suo minuto se si sta registrando. Vale per la penna e l’evidenziatore; il dito che disegna resta com’era.
+- **Quando sporge appena.** Se la punta esce meno della sua larghezza è sempre lo stesso tratto. Annulla toglie un pezzo alla volta.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Il segno non continua sulla pagina vicina: lì si ricomincia alzando la penna. Lazo e nastri si fermano al bordo come prima. Formato PN, permessi e versione invariati.
+
+## Lotto CN · Fluid Engine 4.0 R39.4 (26/12)
+
+Unito su `t3/notes-quaderno` con `fbdc52b5` dal ramo `t3/quaderno-lotto-cn-engine-r394` a `59771903`. Base `504e2286`.
+
+- **Che cosa cambia.** Il motore passa da R39.2 a [R39.4](https://github.com/Casual76/fluid-engine/tree/v4.0.0-r39.4), senza rotture. Per chi scrive contano tre cose: su Android 11 una vibrazione non può più chiudere l’app, una pagina coperta perde la tastiera invece di ricevere lettere che nessuno vede, e un gesto indietro già cominciato non svuota la pila delle pagine.
+- **Configurazione.** Tre moduli in più in `settings.gradle` e `engine.properties`, richiesti dalle prove del motore. L’app non li usa.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Il quaderno non usa l’account, quindi `accountVisible` non lo riguarda ancora. Per tornare indietro basta il commit precedente del submodule. Formato PN, permessi e versione invariati.
+
+## Lotto CM · Fogli e dispense (26/12)
+
+Unito su `t3/notes-quaderno` con `504e2286` dal ramo `t3/quaderno-lotto-cm-paper-and-handouts` a `45ae9e4d`. Base `c111b2fe`.
+
+- **Da dove viene.** Piccole cose del foglio che dicevano una cosa e ne facevano un’altra, o che costringevano a un giro lungo durante una lezione.
+- **Il foglio continuo.** Sulla ruota «Nuova pagina» diventa «Aggiungi spazio in fondo» e porta [allo spazio aggiunto](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/editor/SheetPageInput.kt). Quando il foglio è troppo lungo per un’immagine, Condividi dice «Immagine della parte che si vede» e manda esattamente quella, senza le note ai lati.
+- **Zoom bloccato.** Dal menu della nota si blocca la grandezza scelta per scrivere: due dita spostano il foglio e il doppio tocco non la cambia. Di serie resta tutto come prima.
+- **L’indice della dispensa da ogni pagina.** «Indice» mostra anche [le dispense della nota](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/text/Handouts.kt), così il loro indice si apre anche da un foglio bianco fra due slide.
+- **Punti di ascolto.** Con più registrazioni [ogni gruppo dice di quale voce è](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/timeline/ListeningVoices.kt), e i tratti della stessa parola sono una riga sola.
+- **Icona a tema.** L’onda è ritagliata nel foglio, invece di sparire quando Android usa un colore solo.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Il blocco dello zoom vale per il dispositivo. Un tratto o un lazo che passa da un foglio all’altro si ferma ancora al bordo: è nel lotto dopo. Formato PN, permessi e versione invariati.
+
+## Lotto CL · Portare dentro il semestre (26/12)
+
+Unito su `t3/notes-quaderno` con `c111b2fe` dal ramo `t3/quaderno-lotto-cl-bring-in-the-term` a `786efd67`. Base `099a0f6e`.
+
+- **Da dove viene.** Chi arriva da un altro quaderno ha un semestre di file, spesso già in ordine in cartelle. Finora si poteva scegliere solo un file, o più file della stessa cartella, e l’ordine andava rifatto a mano.
+- **Una cartella intera.** «Importa una cartella» legge anche [le sottocartelle](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/FolderWalk.kt) e [propone dove vanno le note](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/library/FolderPlan.kt): le cartelle che ci sono già si riusano, le altre si creano solo alla conferma e solo se servono. I file che non sono appunti si contano e si dicono, non si importano.
+- **La revisione dice di più.** Per ogni nota si vede in che cartella va, e un filtro mostra solo le copie da controllare.
+- **Unire nell’ordine giusto.** «Unisci» chiede l’ordine delle note e lo fa cambiare prima di unire. Il rapporto della conversione Samsung segue le sue pagine anche dopo un riordino.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Annullare la revisione non lascia né note né cartelle. Una cartella con troppi file si rifiuta e lo dice. I file di partenza restano dove sono. Formato PN, permessi e versione invariati.
+
+## Lotto CK · Selezionare e incollare (26/12)
+
+Unito su `t3/notes-quaderno` con `099a0f6e` dal ramo `t3/quaderno-lotto-ck-select-and-paste` a `d0487be4`. Base `0b1a6941`.
+
+- **Da dove viene.** Dopo i lotti CH e CI un testo passa da una pagina all’altra, ma la selezione si fermava alla fine di ognuna: per spostare un brano bisognava farlo a pezzi. Dal web e da Word arrivavano solo le parole.
+- **Selezionare su più pagine.** Ctrl+A due volte prende [tutto il testo](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/text/TextStretch.kt), Maiusc con le frecce passa la pagina e torna indietro. Con il dito, dal menu della selezione: «Seleziona da qui…», poi si tiene premuta la parola finale e «Fino a qui», oppure «Tutto il testo». Copia, Taglia, Incolla, Elimina, grassetto e gli altri formati valgono per tutte le parole scelte, e quello che si scrive prende il loro posto. Ogni comando si annulla in un passo.
+- **Incollare dal web e da Word.** Titoli, grassetti, elenchi annidati, caselle e tabelle [restano tali](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/text/HtmlText.kt). Colori e immagini no, e niente viene scaricato. Ctrl+Maiusc+V incolla sempre solo le parole. Se la versione ricca dice meno di quella semplice, vale quella semplice.
+- **Cerca in biblioteca.** Una sigla come «ING-INF/05», andata a capo proprio alla fine di una pagina, ora si trova anche da lì. L’indice si ricostruisce da solo al primo avvio.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Una foto in mezzo alle parole ferma Taglia ed Elimina, come su una pagina sola. Le maniglie di Android restano sulla pagina in cui sono. Una selezione su più pagine si lascia toccando altrove. Formato PN, permessi e versione invariati.
+
+## Lotto CJ · Quello che si sposta non si perde (26/12)
+
+Unito su `t3/notes-quaderno` con `0b1a6941` dal ramo `t3/quaderno-lotto-cj-kept-work` a `d7353758`. Base `bc1ecabb`.
+
+- **Da dove viene.** Un esame indipendente dell’app con gli occhi di chi viene da Samsung Notes ha trovato cinque casi in cui spostare o togliere qualcosa ne faceva perdere un’altra.
+- **Testo tagliato da una nota protetta.** Quando la nota si copre o si chiude gli appunti di Android si svuotano, come deciso in D54, e il testo tagliato e mai incollato spariva. Ora [torna nella nota](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/text/CutWords.kt) dov’era, e un messaggio lo dice.
+- **Il minuto resta con la frase.** Tagliare e incollare una frase nella stessa nota le conserva il punto della registrazione. La seconda volta è una copia, senza minuto.
+- **Pagine spostate con la loro voce.** «Sposta in un’altra nota» porta anche la registrazione a cui le pagine rimandano, una volta sola, e la lascia pure nella nota di partenza.
+- **Tabelle.** Eliminare una tabella mentre la si compila salva prima le celle: Annulla restituisce quello che si vedeva.
+- **Dispense di una pagina da Samsung Notes** diventano note a pagine. In quelle già importate il foglio con il PDF non si allunga più sotto la penna, e l’aggiornamento da una versione più nuova continua a riconoscerle.
+- **Elenchi.** Le voci sulla pagina dopo si rinumerano quando cambia quella sopra.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-cj-a-db-2612).
+- **Limiti e ripristino.** Le pagine copiate, non spostate, restano senza voce, come prima. Un PDF già allungato da una versione precedente non torna da solo alla sua misura. Una cella tagliata dentro il foglio di una tabella protetta segue ancora la regola di prima. Formato PN, permessi e versione invariati.
 
 ## Verifica congiunta dei lotti da BY a CI (25/12)
 
