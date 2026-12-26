@@ -57,7 +57,10 @@ internal object VoiceConvert {
     }
   }
 
-  /** The nearest one below which an AAC can have: a voice message keeps its own, a studio one comes down. */
+  /**
+   * The nearest one below which an AAC can have: a voice message keeps its own, a studio one comes down. The slowest come up: there a frame lasts more than a
+   * tenth of a second, and every word would be heard so much later than it is.
+   */
   fun rateFor(rate: Int): Int = RATES.firstOrNull { it <= rate } ?: RATES.last()
 
   private class Writer(private val target: File, val rate: Int, private val checkCancelled: () -> Unit) : AutoCloseable {
@@ -68,12 +71,13 @@ internal object VoiceConvert {
     private var track = -1
     private var samples = 0L
     private var frames = 0L
+    private var wanted = Long.MAX_VALUE
 
     init {
       try {
         codec.configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, 1).apply {
           setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-          setInteger(MediaFormat.KEY_BIT_RATE, if (rate >= 32_000) 96_000 else if (rate >= 16_000) 48_000 else 24_000)
+          setInteger(MediaFormat.KEY_BIT_RATE, if (rate >= 32_000) 96_000 else 48_000)
         }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         written = MediaMuxer(target.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         codec.start()
@@ -102,9 +106,11 @@ internal object VoiceConvert {
 
     fun finish() {
       require(samples > 0) { "No sound" }
-      // From Android 10 the encoder gives back whole frames only, and keeps what it is still looking at: without some silence after it the last word would stay in there.
+      // The one of Android 11 gives back whole frames only, and keeps what it is still looking at: without some silence after it the last word would stay in there.
+      // The others give that back by themselves: what is written ends at the same moment with all of them.
       val spoken = samples
-      write(ShortArray(((FRAME - spoken % FRAME) % FRAME + 2 * FRAME).toInt()))
+      wanted = (spoken + FRAME - 1) / FRAME + LOOKING
+      write(ShortArray((wanted * FRAME - spoken).toInt()))
       while (true) {
         checkCancelled()
         val index = codec.dequeueInputBuffer(WAIT_US)
@@ -141,7 +147,7 @@ internal object VoiceConvert {
         }
         if (index < 0) return false
         val last = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-        if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+        if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && frames < wanted) {
           check(track >= 0)
           val data = checkNotNull(codec.getOutputBuffer(index))
           data.position(info.offset).limit(info.offset + info.size)
@@ -166,8 +172,10 @@ internal object VoiceConvert {
 
   private const val WAIT_US = 10_000L
   private const val FRAME = 1024L
+  /** What the encoder has heard and not said yet, in frames. */
+  private const val LOOKING = 2L
   private const val LEAST_SPACE = 32L shl 20
   private const val MAX_SILENCE_NS = 10_000_000_000L
-  private val RATES = listOf(48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000)
+  private val RATES = listOf(48_000, 44_100, 32_000, 24_000, 22_050, 16_000)
   private val PHOTOS = listOf("heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "mif2", "msf1", "miaf", "avif", "avis", "jp2 ", "jpx ", "jxl ", "crx ")
 }

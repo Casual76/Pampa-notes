@@ -68,6 +68,6 @@ class LottoCTTest {
     for (other in listOf(text("%PDF-1.7"), text("PK"), text("RIFF    WEBP"), box("heic"), box("avif"), box("miaf"), box("hevx"), text("Ciao a tutti"),
       text("ID3: elenco brani"), text("OggS e altri"), text("fLaC o MP3?"), text("#!AMR, un formato"), text("    ftyp qualcosa"), bytes(0xFF, 0xD8, 0xFF, 0xE0),
       bytes(0xFF, 0xFE, 0x41), bytes(0xFF, 0xFF, 0xFF), bytes(0x89, 0x50, 0x4E, 0x47), ByteArray(2))) assertFalse(String(other, Charsets.ISO_8859_1), VoiceConvert.recognizes(other))
-    assertEquals(listOf(48_000, 48_000, 44_100, 8_000, 8_000, 16_000), listOf(96_000, 48_000, 44_100, 8_000, 6_000, 20_000).map(VoiceConvert::rateFor))
+    assertEquals(listOf(48_000, 48_000, 44_100, 16_000, 16_000, 16_000), listOf(96_000, 48_000, 44_100, 8_000, 6_000, 20_000).map(VoiceConvert::rateFor))
   }
 }
