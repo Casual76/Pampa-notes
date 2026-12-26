@@ -75,13 +75,20 @@ internal class NotebookRecording(
     return bytes <= 44 || available(directory) >= roomToKeep(bytes)
   }
 
-  /** Lotto CX · One of the voices which wait has found its room, and nobody is recording it. */
-  suspend fun canRecover(waiting: Set<String>): Boolean = withContext(Dispatchers.IO) {
-    waiting.any { id ->
-      val part = runCatching { store.load(id).draft?.partId }.getOrNull() ?: return@any false
-      val live = NotebookCapture.state.value
-      (live.partId != part || live.terminal) && drafts.target(part).length() > 44 && hasRoomFor(part)
+  /** Lotto CX · The voice of [partId] waits, nobody is recording it, and there is room for it now. */
+  suspend fun canRecover(partId: String): Boolean {
+    val live = NotebookCapture.state.value
+    if (live.partId == partId && !live.terminal) return false
+    return withContext(Dispatchers.IO) {
+      if (drafts.target(partId).length() <= 44) return@withContext false
+      if (!hasRoomFor(partId)) makeRoom()
+      hasRoomFor(partId)
     }
+  }
+
+  /** The same for the notes of the library. Only their labels are read: what is written in them is nobody's business here (D54). */
+  suspend fun canRecover(notes: Set<String>): Boolean = notes.any { id ->
+    withContext(Dispatchers.IO) { runCatching { store.waitingPart(id) }.getOrNull() }?.let { canRecover(it) } == true
   }
 
   suspend fun commit(session: NotebookSession, partId: String): Boolean = withContext(Dispatchers.IO) {

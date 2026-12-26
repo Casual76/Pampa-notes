@@ -20,6 +20,7 @@ import dev.pampa.pampanotes.quaderno.capture.notebookRecorder
 import dev.pampa.pampanotes.quaderno.library.LibraryAction
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.quaderno.output.NotebookShare
+import dev.pampa.pampanotes.quaderno.output.PreparedShare
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -210,6 +211,39 @@ class WaitingVoiceTest {
     assertEquals(R.string.qn_record_recovered, recovery.notice)
     assertTrue("somebody can still be reading it", fresh.exists())
     assertEquals(1, store.load(note.info.id).recordings.size)
+
+    // Coming back it is looked at in the same way, and what is about to be given to another app stays.
+    record(1_000)
+    val other = store.save(NotebookDocument(draft = CaptureDraft(partId = "voce")))
+    old.writeText("ieri"); old.setLastModified(System.currentTimeMillis() - 2 * 3_600_000L)
+    val leaving = File(lent, "in partenza.pdf").apply { writeText("aspetta"); setLastModified(System.currentTimeMillis() - 2 * 3_600_000L) }
+    val again = NotebookRecording(app, store, { NotebookShare.clearOld(app, PreparedShare(leaving, "application/pdf", "Appunti")) }) { if (old.exists()) 0L else Long.MAX_VALUE / 4 }
+    assertTrue(runBlocking { again.canRecover(setOf(other.info.id)) })
+    assertTrue(leaving.exists())
+    assertFalse("a note without a voice has nothing which waits", runBlocking { again.canRecover(setOf(note.info.id)) })
+  }
+
+  /** D54 · Of a covered note nothing moves; when its owner is back, what waited enters. */
+  @Test fun aCoveredNoteWaitsForItsOwner() {
+    record(2_000)
+    val diary = store.save(NotebookDocument(info = NoteInfo(title = "Diario", locked = true), draft = CaptureDraft(partId = "voce")))
+    var free = 0L
+    val auth = NoteAuthenticator { _, _ -> NoteAuthOutcome.SUCCESS }
+    val model = QuadernoViewModel(app, SavedStateHandle())
+    QuadernoViewModel::class.java.getDeclaredField("recording").apply { isAccessible = true }.set(model, NotebookRecording(app, store) { free })
+    settle(model)
+    model.message = null
+    model.open(diary.info.id, auth)
+    until("open") { model.session?.noteId == diary.info.id && !model.busy && !model.relocked }
+    model.onAppBackground()
+    free = Long.MAX_VALUE / 4
+    model.onAppResume()
+    ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS)
+    assertTrue(model.relocked)
+    assertNotNull(store.load(diary.info.id).draft)
+    model.unlockActiveNote(auth)
+    until("in the note") { !model.busy && model.session?.state?.value?.document?.recordings?.size == 1 }
+    assertNull(store.load(diary.info.id).draft)
   }
 
   /** A disk which says no once is asked again, once: then it waits for who is there. */

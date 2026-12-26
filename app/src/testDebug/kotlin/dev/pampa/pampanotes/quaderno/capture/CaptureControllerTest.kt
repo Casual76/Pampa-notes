@@ -150,7 +150,9 @@ class CaptureControllerTest {
     sent(ShortArray(320), 20)
     assertEquals("what is written already counts too", 4L, controller.minutesLeft(drafts))
     free = 9L * 1024 * 1024
-    assertEquals(0L, controller.minutesLeft(drafts))
+    assertEquals("less than a minute, and it still fits", 0L, controller.minutesLeft(drafts))
+    free = roomToKeep(640) - 1
+    assertEquals("what is there already does not", -1L, controller.minutesLeft(drafts))
   }
 
   @Test fun soloUnaRichiestaEIlMicrofonoAttendeLaConferma() = runBlocking {

@@ -247,9 +247,10 @@ internal class NotebookShare(
     }
 
     /** Lotto CX · What was lent to another app some time ago: whoever took it has read it by now. */
-    fun clearOld(context: Context, olderThanMs: Long = OLD_MS) {
+    fun clearOld(context: Context, keep: PreparedShare? = null, olderThanMs: Long = OLD_MS) {
       val before = System.currentTimeMillis() - olderThanMs
-      shareDir(context.applicationContext ?: context).listFiles()?.forEach { if (it.lastModified() in 1 until before) it.delete() }
+      val leaving = keep?.let { it.more + it.file }.orEmpty()
+      shareDir(context.applicationContext ?: context).listFiles()?.forEach { if (it.lastModified() in 1 until before && it !in leaving) it.delete() }
     }
 
     fun clearAllAsync(context: Context) {

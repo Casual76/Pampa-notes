@@ -325,7 +325,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
   val libraryNavigation = LibraryNavigation()
   val aria = NotebookAria(viewModelScope, store, searchIndex, AriaGraphic(store, media)) { ariaAccess() }
-  private val recording = NotebookRecording(application, store, makeRoom = { NotebookShare.clearOld(application) })
+  private val recording = NotebookRecording(application, store, makeRoom = { NotebookShare.clearOld(application, pendingShare) })
 
   // Q8 · Stato pre-esportazione unificato (formato, separato/unito, tagli manuali A4, policy elementi > A4).
   var exportFormat by mutableStateOf(NotebookFormat.PDF)
@@ -986,10 +986,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     viewModelScope.launch {
       if (active != null) {
         val part = active.state.value.document.draft?.partId ?: return@launch
-        if (!recording.canRecover(setOf(active.noteId))) return@launch
+        if (!recording.canRecover(part)) return@launch
         if (session === active && !busy && !relocked && !editorDrafts.marking(active) && active.state.value.document.draft?.partId == part) recoverRecording()
-      } else if (catalog.recordingDrafts.isNotEmpty() && recording.canRecover(catalog.recordingDrafts) && session == null && !busy) {
-        operation(R.string.qn_record_incomplete) { recoverDrafts(context.notebookFolders()) }
+      } else if (catalog.recordingDrafts.isNotEmpty()) {
+        val folders = context.notebookFolders()
+        val waiting = catalog.notes.filter { it.id in catalog.recordingDrafts && folders.classified(it.folderId) }.mapTo(hashSetOf()) { it.id }
+        if (recording.canRecover(waiting) && session == null && !busy) operation(R.string.qn_record_incomplete) { recoverDrafts(folders) }
       }
     }
   }
@@ -2805,6 +2807,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
           bringTableBack(active)
           uncovered(active)
+          // While it was covered nothing of it was touched.
+          takeUpAgain()
         }
       }
     }

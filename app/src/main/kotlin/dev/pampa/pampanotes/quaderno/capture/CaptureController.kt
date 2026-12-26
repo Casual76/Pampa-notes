@@ -72,11 +72,12 @@ internal class CaptureController(
 
   /**
    * How long the voice can still grow in [directory] and enter its note in the end: every minute takes the room of three. The recording itself goes on
-   * for longer, until [RESERVE], and then waits in its draft.
+   * for longer, until [RESERVE], and then waits in its draft. Less than zero: what is written already would have to wait.
    */
   fun minutesLeft(directory: File): Long {
     val free = available(directory)
     val written = elapsedMs() * SAMPLE_RATE * 2 / 1_000
+    if (free < roomToKeep(written)) return -1L
     return minOf(free - RESERVE, (free - roomToKeep(written)) / 3).coerceAtLeast(0L) / (SAMPLE_RATE * 2 * 60)
   }
 

@@ -642,6 +642,11 @@ class NotebookStore internal constructor(
     }
   }
 
+  /** The voice which the note is waiting for, from its label only. */
+  fun waitingPart(id: String): String? = synchronized(monitor) {
+    ZipFile(source(id)).use { NotebookArchive.privateIndexEntry(it).indexRecord?.activePart }
+  }
+
   fun duplicate(id: String, title: String): NotebookDocument =
     synchronized(monitor) {
       // What it is waiting for, its copy waits for too.
