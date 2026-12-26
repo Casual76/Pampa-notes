@@ -135,7 +135,11 @@ class ComputerTranscriber(
       val all = withContext(Dispatchers.IO) { queue.waiting() }
       sweep(all)
       val home = computer()?.takeIf { queue.route?.computer == true } ?: return ComputerState.Idle
-      for (next in all) if (next.key !in resting) held[next.key]?.let { resting += next.key; deliver(next, it) }
+      for (next in all) if (next.key !in resting) held[next.key]?.let { ticket ->
+        // Cancelled, and asked for again since: what was heard is the answer to this request too, and it has a ticket of its own.
+        if (!withContext(Dispatchers.IO) { queue.isActive(ticket) }) held -= next.key
+        else { resting += next.key; deliver(next, ticket) }
+      }
       // An hour of the computer is only in memory: nothing else is heard until there is room for it.
       if (unwritten.isNotEmpty()) return ComputerState.NoRoom
       val waiting = all.filter { !it.failed && !held.containsKey(it.key) && it.key !in resting }

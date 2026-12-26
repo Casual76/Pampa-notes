@@ -113,6 +113,89 @@ class TranscriptionWorkTest {
     assertTrue(job.cancelled)
   }
 
+  @Test fun restoringFromTrashNeedsANewRequestAndCannotReviveTheOldTicket() {
+    val old = requireNotNull(store.nextTranscription(key, online).ticket)
+    val ids = listOf(id)
+    store.updateInfo(id) { it.copy(trashedAt = 123) }
+    assertEquals(Action.CANCELLED, store.nextTranscription(key, online).action)
+    assertThrows(SecurityException::class.java) { store.reviewTranscription(ids) { true } }
+    store.updateInfo(id) { it.copy(trashedAt = null) }
+    val review = store.reviewTranscription(ids) { true }
+    assertEquals(1, review.cancelled)
+    assertEquals(0, review.toAdd)
+    assertEquals(Action.CANCELLED, store.nextTranscription(key, online).action)
+
+    val other = store.duplicate(id, "Copia")
+    val mixed = store.reviewTranscription(ids + other.info.id) { true }
+    val restarted = store.applyTranscription(mixed, BatchAction.RESTART) { true }
+    assertEquals(1, restarted.pending)
+    assertEquals(1, restarted.toAdd)
+    assertEquals(0, restarted.cancelled)
+    assertThrows(ChangedTranscriptionReview::class.java) {
+      store.applyTranscription(mixed, BatchAction.RESTART) { true }
+    }
+    assertEquals(setOf(key), ledger.read().jobs.keys)
+    val current = requireNotNull(store.nextTranscription(key, online).ticket)
+    assertEquals(old.key, current.key)
+    assertTrue(current.attempt > old.attempt)
+    assertEquals(TranscriptDelivery.CANCELLED, store.completeTranscription(old, online, text("Prima")) { false })
+    assertEquals(TranscriptDelivery.APPLIED, store.completeTranscription(current, online, text("Dopo")) { false })
+    assertEquals("Dopo", store.load(id).recordings.single().versions.single().text)
+  }
+
+  /** The words were already in the note when it was cancelled, or came from another request: nobody is asked for them again. */
+  @Test fun aCancelledRequestWhoseWordsAreThereIsNotOffered() {
+    val asked = setOf(key)
+    ledger.update { it.cancel(asked) }
+    val ids = listOf(id)
+    assertEquals(1, store.reviewTranscription(ids) { true }.cancelled)
+    val note = store.load(id)
+    val words = text("Arrivate comunque")
+    store.save(note.copy(recordings = note.recordings.map { it.copy(versions = listOf(words), currentVersion = words.id) }))
+    val review = store.reviewTranscription(ids) { true }
+    assertEquals(0, review.cancelled)
+    assertEquals(1, review.available)
+  }
+
+  @Test fun aRecordingMissingAtStartupCanBeRequestedAgainOnlyWhileAccessible() {
+    val removed = store.save(original.copy(recordings = emptyList()))
+    val fresh = open()
+    fresh.catalog()
+    assertTrue(job.cancelled)
+    val restored = fresh.save(removed.copy(recordings = original.recordings), mapOf(asset.sha256 to file))
+    val review = fresh.reviewTranscription(listOf(id)) { true }
+    fun restart() = fresh.applyTranscription(review, BatchAction.RESTART) { true }
+    policy = policy.copy(local = LocalMode.OFF)
+    assertThrows(ChangedTranscriptionRoute::class.java) { restart() }
+    policy = review.route
+    val locked = fresh.save(restored.copy(info = restored.info.copy(locked = true)))
+    assertThrows(SecurityException::class.java) { restart() }
+    assertTrue(job.cancelled)
+    fresh.save(locked.copy(info = restored.info))
+    assertThrows(ChangedTranscriptionReview::class.java) { restart() }
+    val checked = fresh.reviewTranscription(listOf(id)) { true }
+    assertEquals(1, fresh.applyTranscription(checked, BatchAction.RESTART) { true }.pending)
+    assertEquals(setOf(key), ledger.read().jobs.keys)
+  }
+
+  @Test fun aManualCancellationSurvivesOrdinaryRequestsAndRestartKeepsTheLocalResult() {
+    val local = requireNotNull(store.nextTranscription(key, plugged).ticket)
+    val version = text("Locale")
+    assertEquals(TranscriptDelivery.APPLIED, store.completeTranscription(local, plugged, version) { false })
+    val ids = listOf(id)
+    val active = store.reviewTranscription(ids) { true }
+    store.applyTranscription(active, BatchAction.CANCEL) { true }
+    assertEquals(1, store.requestTranscription(ids).cancelled)
+    val stopped = store.reviewTranscription(ids) { true }
+    assertEquals(0, stopped.toAdd)
+    assertEquals(0, stopped.failed)
+    assertEquals(Action.CANCELLED, store.nextTranscription(key, online).action)
+    store.applyTranscription(stopped, BatchAction.RESTART) { true }
+    assertEquals(Action.WAIT_PC, store.nextTranscription(key, plugged).action)
+    assertEquals(TranscriptDelivery.ALREADY_SAVED, store.completeTranscription(local, plugged, version) { false })
+    assertEquals(Pass.PC, store.nextTranscription(key, online).ticket?.pass)
+  }
+
   @Test fun anUncertainResultCanOnlyBeCheckedWithTheOriginalStableKey() {
     val ticket = requireNotNull(store.nextTranscription(key, online).ticket)
     store.reportTranscription(ticket, Outcome.UNKNOWN)

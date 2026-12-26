@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottodd_restart_cancelled">Requeue cancelled requests (%1$d)</string>
+</resources>
