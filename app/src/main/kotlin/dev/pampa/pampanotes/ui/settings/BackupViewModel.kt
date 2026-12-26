@@ -220,6 +220,7 @@ class BackupViewModel @Inject constructor(
         BackupFailure.Reason.BAD_MANIFEST -> R.string.backup_failure_bad_manifest
         BackupFailure.Reason.NO_DATABASE -> R.string.backup_failure_no_database
         BackupFailure.Reason.INCOMPLETE -> R.string.backup_failure_incomplete
+        BackupFailure.Reason.UNREADABLE -> R.string.backup_failure_unreadable
       },
     )
   }

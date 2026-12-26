@@ -3,11 +3,13 @@ package dev.pampa.pampanotes.ui.settings
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -42,6 +44,7 @@ import dev.pampa.pampanotes.ui.common.ComputerOnlyTarget
 import dev.pampa.pampanotes.ui.common.ComputerOnlyViewModel
 import dev.pampa.pampanotes.ui.common.Formats
 import dev.pampa.pampanotes.ui.nav.SettingsSection
+import dev.pampa.pampanotes.ui.common.shareWithSystem
 import java.text.DateFormat
 import java.time.Instant
 import java.time.LocalDate
@@ -71,6 +74,13 @@ fun StorageSectionRoute(
   val usage = state.usage
   // Cosa si sta per togliere dal dispositivo: "sources" o "audio". Null: nessuna domanda aperta.
   var confirmEvict by remember { mutableStateOf<String?>(null) }
+  var forgettingDamaged by remember { mutableStateOf(false) }
+  val context = LocalContext.current
+  LaunchedEffect(state.damagedCopy) {
+    val copy = state.damagedCopy ?: return@LaunchedEffect
+    shareWithSystem(context, copy, "application/zip")
+    viewModel.damagedShared()
+  }
   // «Solo sul computer»: l'elenco aperto, e la regola che si sta per togliere.
   val computerOnly: ComputerOnlyViewModel = hiltViewModel()
   val computerOnlySummary by computerOnly.summary.collectAsStateWithLifecycle()
@@ -96,6 +106,7 @@ fun StorageSectionRoute(
       )
     }
     spaceSection(state, viewModel, onAskEvict = { confirmEvict = it })
+    if (state.damagedBytes > 0) damagedSection(state, viewModel, onForget = { forgettingDamaged = true })
 
     state.event?.let { event ->
       item {
@@ -123,6 +134,20 @@ fun StorageSectionRoute(
 
     item { FluidSectionFootnote(text = stringResource(R.string.storage_footnote)) }
   }
+
+  if (forgettingDamaged) FluidAlert(
+    onDismissRequest = { forgettingDamaged = false },
+    title = stringResource(R.string.damaged_database_forget_title),
+    message = stringResource(R.string.damaged_database_forget_message),
+    actions = listOf(
+      FluidAlertAction(
+        label = stringResource(R.string.damaged_database_forget),
+        emphasis = FluidAlertAction.Emphasis.Destructive,
+        onClick = { forgettingDamaged = false; viewModel.forgetDamaged() },
+      ),
+      FluidAlertAction(label = stringResource(R.string.action_cancel), onClick = { forgettingDamaged = false }),
+    ),
+  )
 
   keepingHere?.let { rule ->
     FluidAlert(
@@ -725,6 +750,36 @@ private fun LazyListScope.spaceSection(
     FluidButton(
       text = stringResource(R.string.storage_clear_exports),
       onClick = viewModel::clearExports,
+      enabled = !state.working,
+      style = FluidButtonStyle.Plain,
+      fillWidth = true,
+      modifier = Modifier.fillMaxWidth(),
+    )
+  }
+}
+
+/** Finche' c'e', nessuna pulizia toglie niente: qui si puo' dare a qualcuno, o decidere di non averne piu' bisogno. */
+private fun LazyListScope.damagedSection(state: StorageUiState, viewModel: StorageViewModel, onForget: () -> Unit) {
+  item {
+    FluidSectionHeader(
+      title = stringResource(R.string.damaged_database_header),
+      detail = stringResource(R.string.damaged_database_detail, Formats.bytes(state.damagedBytes)),
+    )
+  }
+  item {
+    FluidButton(
+      text = stringResource(R.string.damaged_database_share),
+      onClick = viewModel::shareDamaged,
+      enabled = !state.working,
+      style = FluidButtonStyle.Tinted,
+      fillWidth = true,
+      modifier = Modifier.fillMaxWidth(),
+    )
+  }
+  item {
+    FluidButton(
+      text = stringResource(R.string.damaged_database_forget),
+      onClick = onForget,
       enabled = !state.working,
       style = FluidButtonStyle.Plain,
       fillWidth = true,

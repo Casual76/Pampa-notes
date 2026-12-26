@@ -44,6 +44,7 @@ class PampaNotesApp : Application(), Configuration.Provider {
   @Inject lateinit var repairs: StartupRepairs
   @Inject lateinit var storage: dev.pampa.pampanotes.core.repo.StorageRepository
   @Inject lateinit var updates: dev.pampa.pampanotes.update.UpdateController
+  @Inject lateinit var damagedDatabase: dev.pampa.pampanotes.core.db.DamagedDatabase
   @Inject lateinit var transcribingMarkers: dev.pampa.pampanotes.work.TranscribingMarkers
 
   /** Vive quanto il processo: niente di quello che parte qui ha qualcosa da cui essere cancellato. */
@@ -51,6 +52,18 @@ class PampaNotesApp : Application(), Configuration.Provider {
 
   override fun onCreate() {
     super.onCreate()
+    // Un database scoperto rovinato mentre era aperto non si riapre: si riparte, e da li' in poi e' da parte.
+    applicationScope.launch {
+      damagedDatabase.mustRestart.first { it }
+      // Solo se qualcuno la sta guardando: da un lavoro in sottofondo non si apre sopra quello che uno sta facendo.
+      val state = android.app.ActivityManager.RunningAppProcessInfo().also(android.app.ActivityManager::getMyMemoryState)
+      if (state.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) runCatching {
+        packageManager.getLaunchIntentForPackage(packageName)?.let {
+          startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        }
+      }
+      Runtime.getRuntime().exit(0)
+    }
     AppNotifications.createChannels(this)
     // Una versione nuova su GitHub: in silenzio, al massimo una volta all'ora (vedi UpdateController).
     updates.checkIfDue()

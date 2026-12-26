@@ -116,8 +116,9 @@ class FolderRepository @Inject constructor(
    * fa la cancellazione di una nota, invece di lasciarli li' finche' qualcuno apre Archiviazione.
    */
   suspend fun delete(id: String) {
+    val cited = storage.citedFiles()
     folders.delete(id)
-    runCatching { storage.sweepOrphans() }
+    runCatching { storage.sweepOrphans(cited) }
   }
 
   /** La catena dalla radice alla cartella, per il breadcrumb. */

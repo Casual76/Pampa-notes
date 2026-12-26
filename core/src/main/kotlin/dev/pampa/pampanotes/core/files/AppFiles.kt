@@ -23,7 +23,23 @@ class AppFiles(context: Context) {
   val temp: File = File(context.cacheDir, "tmp")
 
   init {
+    listOf(audio, sources).forEach(::finishRestore)
     listOf(audio, sources, jobs, backups, exports, temp).forEach { it.mkdirs() }
+  }
+
+  /**
+   * Un ripristino chiuso a meta' fra una cartella e l'altra (`BackupService.replaceDir`): il database e' gia' quello del backup. Si finisce, e quello che
+   * c'era prima e il backup non ha resta: ci pensa la pulizia, se nessuno lo cita.
+   */
+  private fun finishRestore(dir: File) {
+    val before = File(dir.path + BEFORE_RESTORE)
+    if (!before.isDirectory) return
+    dir.mkdirs()
+    val coming = File(root, "restore/files/${dir.name}")
+    coming.listFiles()?.forEach { file -> File(dir, file.name).let { if (it.length() < file.length()) file.renameTo(it) } }
+    before.listFiles()?.forEach { file -> File(dir, file.name).let { if (!it.exists()) file.renameTo(it) } }
+    // Quello che non si e' spostato si riprova la prossima volta: puo' essere l'unica copia.
+    if (coming.listFiles().orEmpty().all { File(dir, it.name).length() >= it.length() } && before.listFiles().orEmpty().all { File(dir, it.name).exists() }) before.deleteRecursively()
   }
 
   fun audioFile(fileName: String): File = File(audio, fileName)
@@ -64,6 +80,8 @@ class AppFiles(context: Context) {
     activeJobIds: Set<String>,
     snapshot: OrphanSweepSnapshot,
     now: Long = System.currentTimeMillis(),
+    /** Avevano una riga fino a un momento fa: non sono di chi sta ancora scrivendo, e non si aspetta che invecchino. */
+    justCited: Set<String> = emptySet(),
   ): Int {
     var removed = 0
     fun old(file: File) = isOldEnough(file.lastModified(), now)
@@ -79,7 +97,7 @@ class AppFiles(context: Context) {
         if (AppFileWriteProtection.deleteIfUnprotected(file, snapshot) {
             val identity = it.canonicalFile
             dir.canonicalFile == canonicalRoot && identity.parentFile == canonicalRoot &&
-              identity.path !in identities && it.isFile && old(it)
+              identity.path !in identities && it.isFile && (old(it) || it.name in justCited)
           }) removed++
       }
     }
@@ -101,6 +119,8 @@ class AppFiles(context: Context) {
     temp.listFiles()?.count { now - it.lastModified() > olderThanMs && it.deleteRecursively() } ?: 0
 
   companion object {
+    /** Quello che un ripristino sta sostituendo, finche' il nuovo non e' al suo posto. */
+    const val BEFORE_RESTORE = ".before-restore"
     /** Quanto deve avere un file senza riga prima che la pulizia lo consideri orfano. */
     const val ORPHAN_MIN_AGE_MS = 15 * 60 * 1000L
 

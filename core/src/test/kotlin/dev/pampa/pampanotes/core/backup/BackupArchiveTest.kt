@@ -25,6 +25,9 @@ class BackupArchiveTest {
     counts = BackupCounts(folders = 2, notes = 3),
   )
 
+  private fun wrongWith(open: () -> java.io.InputStream?, written: BackupTrailer, onProgress: (Float) -> Unit = {}) =
+    (BackupArchive.reread(open, written, onProgress) as? BackupArchive.Reread.Wrong)?.cause
+
   private fun file(name: String, content: String): File =
     temp.newFile(name).apply { writeText(content) }
 
@@ -42,6 +45,49 @@ class BackupArchiveTest {
     assertEquals("Pampa Notes 0.1.0", staged.manifest.app)
     assertEquals(db.readText(), staged.database.readText())
     assertEquals("audio", File(staged.audio, "p-1.m4a").readText())
+  }
+
+  @Test
+  fun `un backup appena scritto si rilegge, e uno rovinato in qualunque punto no`() {
+    val db = file("pampa.db", "pagina ".repeat(900))
+    val voices = List(2) { file("p-$it.m4a", "voce $it ".repeat(300)) }
+    val out = ByteArrayOutputStream()
+    val written = BackupArchive.write(out, card(), db, audio = voices, sources = listOf(file("s-1.pdf", "%PDF ".repeat(200))))
+    val good = out.toByteArray()
+    var last = 0f
+    BackupArchive.check(ByteArrayInputStream(good), written) { last = it }
+    assertEquals(1f, last)
+
+    assertEquals(null, wrongWith({ ByteArrayInputStream(good) }, written))
+    fun refused(bytes: ByteArray, expected: BackupTrailer = written) =
+      wrongWith({ ByteArrayInputStream(bytes) }, expected) != null
+    // I dati delle voci, uno per uno: il CRC se ne accorge. (I nomi e l'indice in fondo non li guarda.)
+    val entries = java.util.zip.ZipInputStream(ByteArrayInputStream(good)).use { zip -> generateSequence { zip.nextEntry }.count() }
+    assertEquals(6, entries)
+    val body = String(good, Charsets.ISO_8859_1)
+    for (voice in listOf("voce 0 voce 0", "voce 1 voce 1", "%PDF %PDF")) {
+      val at = body.indexOf(voice)
+      assertTrue(voice, at > 0)
+      assertTrue(voice, refused(good.copyOf().also { it[at + 5] = 'X'.code.toByte() }))
+    }
+    for (cut in listOf(good.size / 4, good.size / 2, body.lastIndexOf(BackupEntries.TRAILER, body.indexOf("PK\u0001\u0002")) - 30)) assertTrue("$cut", refused(good.copyOf(cut)))
+    assertTrue("manca una voce", refused(good, written.copy(audioFiles = 3)))
+    assertTrue("vuoto", refused(ByteArray(0)))
+    // Chi non lascia rileggere non dice niente del file.
+    assertEquals(null, wrongWith({ null }, written))
+    assertEquals(null, wrongWith({ throw java.io.FileNotFoundException() }, written))
+    assertEquals(null, wrongWith({ throw SecurityException() }, written))
+    // Fermare il backup lo ferma anche qui.
+    assertTrue(runCatching { wrongWith({ ByteArrayInputStream(good) }, written) { throw kotlin.coroutines.cancellation.CancellationException() } }.isFailure)
+  }
+
+  @Test
+  fun `un file dal nome che il ripristino salterebbe non rovina il backup`() {
+    val out = ByteArrayOutputStream()
+    val written = BackupArchive.write(out, card(), file("pampa.db", "x".repeat(400)), audio = listOf(file("a:b.m4a", "strana"), file("p-1.m4a", "voce")))
+    assertEquals(1, written.audioFiles)
+    assertEquals(null, wrongWith({ ByteArrayInputStream(out.toByteArray()) }, written))
+    assertEquals("voce", File(BackupArchive.extract(ByteArrayInputStream(out.toByteArray()), temp.newFolder("staging")).audio, "p-1.m4a").readText())
   }
 
   @Test

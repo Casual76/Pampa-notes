@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The notes database which was put aside (see DamagedDatabase). -->
+<resources>
+  <string name="damaged_database_title">The list of your notes was damaged</string>
+  <string name="damaged_database_message">Android would have deleted it: instead it was set aside, and your recordings and originals are all still on this device. Nothing removes them.\n\nIf you use sync, your notes will come back by themselves in a moment. Otherwise you can restore them from a backup, in More.</string>
+  <string name="damaged_database_ok">Got it</string>
+  <string name="damaged_database_header">Damaged notes list</string>
+  <string name="damaged_database_detail">%1$s set aside. While it is here, no cleanup removes recordings or originals.</string>
+  <string name="damaged_database_share">Share a copy</string>
+  <string name="damaged_database_forget">Delete</string>
+  <string name="damaged_database_forget_title">Delete the damaged list?</string>
+  <string name="damaged_database_forget_message">Only do this if all your notes are back. From then on, cleanups will again remove recordings and originals that no note uses: including those of notes which are not back yet.</string>
+</resources>

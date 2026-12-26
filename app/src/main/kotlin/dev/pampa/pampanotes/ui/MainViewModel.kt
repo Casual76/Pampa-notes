@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
+import dev.pampa.pampanotes.core.db.DamagedDatabase
 import dev.pampa.pampanotes.core.settings.EndpointLink
 import dev.pampa.pampanotes.core.settings.PampaSettings
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
@@ -36,7 +37,12 @@ class MainViewModel @Inject constructor(
   private val importRequests: ImportRequestHolder,
   private val scheduler: dev.pampa.pampanotes.work.WorkScheduler,
   private val binder: CompanionBinder,
+  private val damagedDatabase: DamagedDatabase,
 ) : ViewModel() {
+
+  /** Il database era rovinato ed e' stato messo da parte: si dice una volta, finche' non lo si e' letto. */
+  val databaseWasDamaged: StateFlow<Boolean> = damagedDatabase.untold
+  fun damagedDatabaseSeen() = damagedDatabase.told()
 
   /** Il tema. Parte dai default compilati: un fotogramma con l'accento giusto vale piu' di uno vuoto. */
   val engineSettings: StateFlow<EngineSettings> = engineSettingsStore.settings
