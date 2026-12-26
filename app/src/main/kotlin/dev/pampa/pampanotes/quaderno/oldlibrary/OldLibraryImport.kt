@@ -30,6 +30,7 @@ import dev.pampa.pampanotes.quaderno.text.withFlowingText
 import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -97,7 +98,7 @@ internal class OldArrivals(file: File, done: (Going) -> Boolean) {
   private val all: MutableMap<String, OldArrival>
   private val whole: MutableSet<String>
   init {
-    val book = runCatching { json.decodeFromString<Book>(this.file.readFully().decodeToString()) }.getOrDefault(Book())
+    val book = read(file)
     all = book.notes.toMutableMap()
     whole = book.whole.toHashSet()
     book.going?.let {
@@ -105,6 +106,21 @@ internal class OldArrivals(file: File, done: (Going) -> Boolean) {
       // Whether it is waiting for a voice is looked for again.
       whole -= it.note
       write(null)
+    }
+  }
+
+  /**
+   * Empty only when there is none. If it cannot be read now nothing is brought: what came before would come a second time, and this one would be written
+   * over it. One which is there and says nothing will never be read: it is put aside, and what is in the library is still known by its own name.
+   */
+  private fun read(at: File): Book {
+    val bytes = try { file.readFully() } catch (missing: FileNotFoundException) {
+      if (at.exists() || File("$at.bak").exists()) throw missing
+      return Book()
+    }
+    return try { json.decodeFromString<Book>(bytes.decodeToString()) } catch (_: IllegalArgumentException) {
+      File("$at.unread").writeBytes(bytes)
+      Book()
     }
   }
 
@@ -383,7 +399,11 @@ internal class OldLibraryImport private constructor(
       try {
         stream = seekable(context, uri) ?: File(work, "backup.zip").let { copy(it); FileInputStream(it) }
         val channel: FileChannel = stream.channel
-        return OldLibraryImport(context, store, media, work, stream, OldLibrary.open(channel, work) { task.ensureActive() }, printed)
+        val library = OldLibrary.open(channel, work) { task.ensureActive() }
+        return try { OldLibraryImport(context, store, media, work, stream, library, printed) } catch (failure: Throwable) {
+          library.close()
+          throw failure
+        }
       } catch (failure: Throwable) {
         stream?.close()
         work.deleteRecursively()

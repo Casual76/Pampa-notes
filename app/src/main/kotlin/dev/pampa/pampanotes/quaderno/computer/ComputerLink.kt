@@ -52,9 +52,10 @@ internal class ComputerLink(
   @Synchronized fun computer(): HomeComputer? {
     val at = now ?: return null
     opened?.let { (kept, computer) -> if (kept === at) return computer }
-    // A code which cannot be read any more is as a wrong one: the computer refuses, and it is asked for again.
-    val code = at.code?.let { runCatching { cipher.decrypt(it) }.getOrNull() }.orEmpty()
-    return HomeComputer(at.linked.address, at.linked.outside, code, at.linked.voices).also { opened = at to it }
+    // A code which cannot be read any more is as a wrong one: the computer refuses, and it is asked for again. But the key of the device can also not
+    // be ready for a moment: that answer is not kept.
+    val code = at.code?.let { runCatching { cipher.decrypt(it) }.getOrNull() }
+    return HomeComputer(at.linked.address, at.linked.outside, code.orEmpty(), at.linked.voices).also { if (code != null || at.code == null) opened = at to it }
   }
 
   /**

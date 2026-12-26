@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto DC · Annulla annulla davvero. -->
+<resources>
+  <string name="qlottodc_folder_stays">La cartella resta dov’è: %1$d note su %2$d non si sono potute spostare nel cestino.</string>
+  <string name="qlottodc_folder_later">La cartella è tornata, ma %1$d note su %2$d non ancora: ci riprovo alla prossima apertura.</string>
+  <string name="qlottodc_in_both">La registrazione è già nell’altra nota, ma non si è potuta togliere da questa. Libera un po’ di spazio e spostala di nuovo: non diventerà doppia.</string>
+</resources>

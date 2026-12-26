@@ -68,6 +68,7 @@ import dev.pampa.pampanotes.core.quaderno.storage.ChangedTranscriptionReview
 import dev.pampa.pampanotes.core.quaderno.storage.ConflictDiffSummary
 import dev.pampa.pampanotes.core.quaderno.storage.ConflictSideStats
 import dev.pampa.pampanotes.core.quaderno.storage.RecordingQueueState
+import dev.pampa.pampanotes.core.quaderno.storage.RecordingInBoth
 import dev.pampa.pampanotes.core.quaderno.storage.RecordingToRecover
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.core.quaderno.storage.UnconfirmedPublication
@@ -1020,6 +1021,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** D52 · All'avvio, dopo tutto il resto: una prova la sostituisce per simulare un guasto. */
   private suspend fun upkeepTrash() {
     try {
+      finishFolders()
       val upkeep = trashUpkeep
       if (upkeep != null) upkeep() else expireTrash()
     } catch (cancelled: CancellationException) {
@@ -1183,10 +1185,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       leaveEditor(active)
       leftEditor = true
       val moving = active.state.value.document.recordings.firstOrNull { it.id == recordingId }
-      val (_, target) = withContext(Dispatchers.IO) {
+      val moved = withContext(Dispatchers.IO) {
         store.moveRecording(sourceId, targetNoteId, recordingId, allowedNote)
       }
-      if (moving != null) listeningPlaces.moved(moving, target)
+      if (moving != null) listeningPlaces.moved(moving, moved.target, moved.recordingId)
       message = context.getString(R.string.qlottoc_voice_moved)
     } finally {
       if (unlockedTarget && targetNoteId != sourceId) {
@@ -1399,6 +1401,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           error is NoRecordingSpace -> R.string.qn_record_space
           error is UnavailableAudio -> R.string.qn_save_error_audio
           error is MissingMedia -> R.string.qlottocu_share_missing
+          error is RecordingInBoth -> R.string.qlottodc_in_both
           error is StaleRevision && failure == R.string.qn_samsung_mismatch -> failure
           error is StaleRevision -> R.string.qn_export_changed
           error is SecurityException && failure == R.string.qn_import_failed -> R.string.qn_import_secure
@@ -2286,8 +2289,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       folders.requireFolder(id)
       require(id != NoteInfo.ROOT && !folders.inTrash(id))
       val scope = folders.subtree(id)
-      val moment = now()
       val listed = withContext(Dispatchers.IO) { store.catalog() }
+      // It is by this moment that they come back together: what was thrown away alone keeps its own.
+      val moment = listed.notes.mapNotNullTo(hashSetOf()) { it.trashedAt }.let { others -> generateSequence(now()) { it + 1 }.first { it !in others } }
       // M2 · Una nota che adesso non si legge potrebbe stare qui dentro e restarci, viva, in una cartella eliminata.
       if (listed.unreadable > 0) {
         refresh()
@@ -2297,6 +2301,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val targets = listed.notes.filter { it.folderId in scope && it.trashedAt == null }
       val voice = targets.firstOrNull { it.id in listed.recordingDrafts }
       recoverBeforeChanges(targets.map { it.id })
+      val moving = MovingFolders(context)
+      val move = MovingFolders.Move(id, moment)
       val (failed, total) = withContext(Dispatchers.IO) {
         // D54 · Non si sposta nel cestino una cartella che contiene una nota bloccata.
         if (targets.any { it.locked }) return@withContext -1 to targets.size
@@ -2306,6 +2312,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         }
         // Known before the first note moves: the folder stays whole instead of being half emptied.
         if (voice != null) return@withContext -3 to targets.size
+        moving.begin(move)
         targets.count { info ->
           ensureActive()
           try {
@@ -2336,10 +2343,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         return@operation
       }
       if (failed > 0) {
-        message = context.getString(R.string.qn_manage_failed, failed, total)
+        // Whole or not at all: the ones which had already gone come back.
+        if (bringBack(scope, moment).over) withContext(Dispatchers.IO) { moving.done(move) }
+        refresh()
+        message = context.getString(R.string.qlottodc_folder_stays, failed, total)
         return@operation
       }
       updateFolders { it.trashFolder(id, moment) }
+      withContext(Dispatchers.IO) { moving.done(move) }
       val name = folders.folders.getValue(id).name
       offerUndo(context.getString(R.string.qnav_folder_deleted, name)) { restoreFolder(id) }
     }
@@ -2352,26 +2363,58 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       folders.requireFolder(id)
       val moment = folders.folders.getValue(id).trashedAt ?: return@operation
       val scope = folders.subtree(id)
+      val moving = MovingFolders(context)
+      val move = MovingFolders.Move(id, moment)
+      withContext(Dispatchers.IO) { moving.begin(move) }
       updateFolders { it.restoreFolder(id) }
-      val (failed, total) = withContext(Dispatchers.IO) {
-        val targets = store.catalog().notes.filter { it.folderId in scope && it.trashedAt == moment }
-        targets.count { info ->
-          ensureActive()
-          try {
-            store.updateInfo(info.id) { listed ->
-              check(listed.trashedAt == moment)
-              listed.copy(trashedAt = null)
-            }
-            false
-          } catch (cancelled: CancellationException) {
-            throw cancelled
-          } catch (_: Exception) {
-            true
-          }
-        } to targets.size
-      }
+      recoverBeforeChanges(catalog.notes.filter { it.folderId in scope && it.trashedAt == moment }.map { it.id })
+      val back = bringBack(scope, moment)
+      if (back.over) withContext(Dispatchers.IO) { moving.done(move) }
       refresh()
-      if (failed > 0) message = context.getString(R.string.qn_manage_failed, failed, total)
+      if (back.failed > 0) message = context.getString(R.string.qlottodc_folder_later, back.failed, back.total)
+    }
+  }
+
+  /** [unread]: some note cannot be read now, and could be one of them. */
+  private class CameBack(val failed: Int, val total: Int, unread: Boolean) { val over = failed == 0 && !unread }
+
+  /** The notes of [scope] which went to the trash together at [moment] come out of it. */
+  private suspend fun bringBack(scope: Set<String>, moment: Long): CameBack = withContext(Dispatchers.IO) {
+    val listed = store.catalog()
+    val targets = listed.notes.filter { it.folderId in scope && it.trashedAt == moment }
+    val failed = targets.count { info ->
+      ensureActive()
+      try {
+        store.updateInfo(info.id) { now ->
+          check(now.trashedAt == moment)
+          now.copy(trashedAt = null)
+        }
+        false
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        true
+      }
+    }
+    CameBack(failed, targets.size, listed.unreadable > 0)
+  }
+
+  /** Lotto DB · A folder which was going to the trash, or coming back, when the app ended. Before anything in the trash expires. */
+  private suspend fun finishFolders() {
+    val moving = MovingFolders(context)
+    for (move in withContext(Dispatchers.IO) { moving.waiting }) {
+      val folders = context.notebookFolders()
+      // In the trash as a whole, or not there any more: nothing is halfway. Thrown away again since, with what is above it: what was left behind goes with it.
+      val over = !folders.classified(move.folder) || folders.inTrash(move.folder) || bringBack(folders.subtree(move.folder), move.at).over
+      if (over) withContext(Dispatchers.IO) { moving.done(move) }
+    }
+    refresh()
+    // Nobody throws away a folder and leaves a note in it: it came back alone, and here it would be neither in the library nor in the trash.
+    val folders = context.notebookFolders()
+    val nowhere = catalog.notes.filter { it.trashedAt == null && folders.classified(it.folderId) && folders.inTrash(it.folderId) }.map { it.id }
+    if (nowhere.isNotEmpty()) {
+      reviveFolders(nowhere)
+      refresh()
     }
   }
 
@@ -2406,7 +2449,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val moment = now()
     val (failed, unreadable) = withContext(Dispatchers.IO) {
       val listed = store.catalog()
+      // They are in the trash only because they could not come out of it yet: somebody wanted them back.
+      val coming = MovingFolders(context).waiting.filter { it.folder in folders.folders }.associate { it.at to folders.subtree(it.folder) }
       listed.notes.count { info ->
+        if (coming[info.trashedAt]?.contains(info.folderId) == true) return@count false
         // M3 / NUCLEO §5.1 · Note bloccate (D54) e documenti di tipi/versioni futuri non si purgano mai senza supporto.
         if (info.trashedAt == null || info.locked || info.id in listed.unsupported || !DocumentKind.isSupported(info.kind) ||
           !notes(info) || !folders.classified(info.folderId)

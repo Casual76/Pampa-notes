@@ -33,6 +33,7 @@ import java.nio.file.StandardOpenOption.READ
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.text.Normalizer
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -98,6 +99,16 @@ data class NotebookCatalog(
   /** NUCLEO §5.1 · Documenti validi nel catalogo che richiedono una versione più recente (tipo o contenitore futuri). */
   val unsupported: Set<String> = emptySet(),
 )
+
+/** Lotto DB · The recording has come into the other note, and could not leave its own. Moved again it only leaves: there are never two of them there. */
+class RecordingInBoth(cause: Throwable) : IOException(cause)
+
+/** The two notes after the move, and what the recording is called in the second one. */
+data class MovedRecording(val source: NotebookDocument, val target: NotebookDocument, val recordingId: String)
+
+/** The same recording moved to the same note is the same one, however many times it is tried. */
+fun movedRecordingId(from: String, recording: String, to: String): String =
+  UUID.nameUUIDFromBytes("moved-recording/$from/$recording/$to".encodeToByteArray()).toString()
 
 class NotebookStore internal constructor(
   private val directory: File,
@@ -1292,10 +1303,11 @@ class NotebookStore internal constructor(
     targetId: String,
     recordingId: String,
     allowed: (NoteInfo) -> Boolean = { true },
-  ): Pair<NotebookDocument, NotebookDocument> {
+  ): MovedRecording {
     require(sourceId != targetId && NotebookDocument.validId(sourceId) && NotebookDocument.validId(targetId))
     var savedTarget: NotebookDocument? = null
     var savedSource: NotebookDocument? = null
+    var arrivedAs = ""
     DocumentLocks.hold(directory, listOf(sourceId, targetId)) {
       val (srcZip, dstZip, scratch) = synchronized(monitor) {
         resumeImport()
@@ -1328,6 +1340,8 @@ class NotebookStore internal constructor(
         val dstNote: NotebookDocument
         val recording: Recording
         val missingForMoved = hashSetOf<String>()
+        val there: Recording?
+        val arrived: Boolean
         srcZip.use { sZip ->
           dstZip.use { dZip ->
             srcNote = NotebookArchive.read(sZip, NotebookArchive.Profile.PRIVATE, verifyAssets = false).single()
@@ -1350,7 +1364,14 @@ class NotebookStore internal constructor(
             if (recording.deferred.isNotEmpty()) {
               throw IllegalStateException("Trascrizione in corso sulla registrazione")
             }
+            there = dstNote.recordings.firstOrNull { it.id == movedRecordingId(sourceId, recordingId, targetId) }
+            // Another try has brought it there already: it only has to leave from here.
+            arrived = there != null && there.parts.map { it.asset } == recording.parts.map { it.asset } && recording.parts.all { part ->
+              val sha = part.asset.sha256
+              sha in srcNote.missingMedia || sha !in dstNote.missingMedia && dZip.getEntry(NotebookArchive.blob(sha)) != null
+            }
             for (part in recording.parts) {
+              if (arrived) break
               val sha = part.asset.sha256
               if (sha in srcNote.missingMedia) {
                 missingForMoved += sha
@@ -1389,7 +1410,7 @@ class NotebookStore internal constructor(
           )
         }
         val movedRecording = recording.copy(
-          id = newId(),
+          id = if (there == null) movedRecordingId(sourceId, recordingId, targetId) else newId(),
           parts = newParts,
           bookmarks = newBookmarks,
           versions = newVersions,
@@ -1435,8 +1456,20 @@ class NotebookStore internal constructor(
         // Riacquisisce `monitor` solo per il commit atomico (destinazione prima, poi sorgente).
         synchronized(monitor) {
           writable(sourceId)
-          savedTarget = saveLocked(updatedTarget, extracted, allowed = allowed)
-          savedSource = saveLocked(updatedSource, emptyMap(), allowed = allowed)
+          if (arrived) {
+            check(allowed(dstNote.info)) { "Nota non accessibile" }
+          } else {
+            savedTarget = saveLocked(updatedTarget, extracted, allowed = allowed)
+            // They are in the note now: on a disk which is nearly full the other one needs their room to be written.
+            extracted.values.forEach { it.delete() }
+          }
+          try {
+            savedSource = saveLocked(updatedSource, emptyMap(), allowed = allowed)
+          } catch (failure: Exception) {
+            throw RecordingInBoth(failure)
+          }
+          if (arrived) savedTarget = dstNote
+          arrivedAs = if (arrived) there!!.id else movedRecording.id
         }
       } finally {
         scratch.deleteRecursively()
@@ -1446,7 +1479,7 @@ class NotebookStore internal constructor(
         savedSource?.let(::notifyChanged)
       }
     }
-    return requireNotNull(savedSource) to requireNotNull(savedTarget)
+    return MovedRecording(requireNotNull(savedSource), requireNotNull(savedTarget), arrivedAs)
   }
 
   /**

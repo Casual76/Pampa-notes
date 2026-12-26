@@ -15,6 +15,8 @@ import dev.pampa.pampanotes.core.quaderno.output.NotebookMarkdown
 import dev.pampa.pampanotes.core.quaderno.samsung.SamsungFixture
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
+import dev.pampa.pampanotes.core.quaderno.storage.RecordingInBoth
+import dev.pampa.pampanotes.core.quaderno.storage.movedRecordingId
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptDiff
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptDiffKind
@@ -192,6 +194,45 @@ class LottoCCoreTest {
     assertThrows(SecurityException::class.java) {
       store.moveRecording(lockedSrc.info.id, dstDoc.info.id, "rec-sec")
     }
+  }
+
+  /** Lotto DB · The disk fills up between the two notes: the recording is in both, nobody has lost it, and moved again it is not there twice. */
+  @Test fun aRecordingWhichCouldNotLeaveItsNoteIsMovedOnlyOnce() {
+    val directory = temp.newFolder("half-moved")
+    val store = NotebookStore(directory)
+    val (voice, asset) = audioAsset("lezione.m4a", 7)
+    val source = store.save(NotebookDocument(info = NoteInfo(title = "Sorgente"),
+      recordings = listOf(Recording(id = "rec", title = "Lezione", parts = listOf(RecordingPart(id = "p", asset = asset, durationMs = 5_000L))))), mapOf(asset.sha256 to voice))
+    val target = store.save(NotebookDocument(info = NoteInfo(title = "Destinazione")))
+    fun move(allowed: (NoteInfo) -> Boolean = { true }) = store.moveRecording(source.info.id, target.info.id, "rec", allowed)
+    fun recordings(id: String) = store.load(id).recordings
+    // Its last question about the source is the one before writing it.
+    var asked = 0
+    assertThrows(RecordingInBoth::class.java) { move { it.id != source.info.id || ++asked < 2 } }
+    assertEquals(1, recordings(source.info.id).size)
+    assertEquals(1, recordings(target.info.id).size)
+    val (left, there) = move()
+    assertTrue(left.recordings.isEmpty() && recordings(source.info.id).isEmpty())
+    assertEquals(listOf(movedRecordingId(source.info.id, "rec", target.info.id)), there.recordings.map { it.id })
+    assertEquals(1, recordings(target.info.id).size)
+    store.verifyAsset(target.info.id, asset)
+    assertTrue(directory.listFiles()!!.none { it.name.startsWith(".move-rec-") })
+
+    // Back again and there again: each time it is another move.
+    val home = store.moveRecording(target.info.id, source.info.id, there.recordings.single().id).target.recordings.single()
+    val again = store.moveRecording(source.info.id, target.info.id, home.id).target.recordings.single()
+    assertEquals(3, setOf(there.recordings.single().id, home.id, again.id).size)
+    assertEquals(1, recordings(target.info.id).size)
+
+    // The one which is there already is only waiting for its voice: this is the only copy, and it goes with the move.
+    val lesson = store.save(NotebookDocument(info = NoteInfo(title = "Prima"),
+      recordings = listOf(Recording(id = "rec", parts = listOf(RecordingPart(id = "p", asset = asset, durationMs = 5_000L))))), mapOf(asset.sha256 to voice))
+    val card = NoteInfo(title = "Dopo")
+    val hollow = store.save(NotebookDocument(info = card, missingMedia = setOf(asset.sha256),
+      recordings = listOf(Recording(id = movedRecordingId(lesson.info.id, "rec", card.id), parts = listOf(RecordingPart(id = "q", asset = asset, durationMs = 5_000L))))))
+    val moved = store.moveRecording(lesson.info.id, hollow.info.id, "rec")
+    store.verifyAsset(hollow.info.id, asset)
+    assertTrue(moved.target.recordings.any { it.id == moved.recordingId } && asset.sha256 !in moved.target.missingMedia)
   }
 
   @Test fun q7TranscriptDiffDetectsAddedRemovedAndEqualSegmentsCleanly() {
