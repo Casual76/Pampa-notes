@@ -1,6 +1,9 @@
 package dev.pampa.pampanotes.core.quaderno.library
 
 import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.PageText
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -80,5 +83,15 @@ class LibraryOrderTest {
     val truncated = AutoTitle.firstLine(emojiPrefix)
     assertEquals("A".repeat(AutoTitle.MAX_LENGTH - 1), truncated)
     assertFalse(truncated.last().isHighSurrogate())
+  }
+
+  /** Lotto CZ · Which line gives the title, and whether somebody has gone on after it. */
+  @Test fun aTitleIsFinishedOnlyWhenSomethingFollowsIt() {
+    fun note(vararg pages: String) = NotebookDocument(pages = pages.map { NotePage(text = PageText(it)) })
+    for (unfinished in listOf(note(""), note("Lezi"), note("Lezi\n"), note("\n\nLezi"), note("\uFFFC\nLezi"), note("", "Lezi"), note("Lezi", "\n \u2028")))
+      assertFalse(unfinished.pages.joinToString("|") { it.text.value }, AutoTitle.isFinished(unfinished))
+    for (finished in listOf(note("Lezione 4\nIl primo principio"), note("Lezione 4", "Il primo principio"), note("", "Lezione 4", "Corpo"),
+      note("Lezione 4\u2028Corpo"), note("Lezi", "A\nB")))
+      assertTrue(finished.pages.joinToString("|") { it.text.value }, AutoTitle.isFinished(finished))
   }
 }

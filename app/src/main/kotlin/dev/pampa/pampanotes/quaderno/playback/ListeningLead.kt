@@ -23,6 +23,11 @@ internal class ListeningLead(context: Context) {
     get() = try { preferences.getBoolean(PASS, false) } catch (_: ClassCastException) { false }
     set(value) { preferences.edit { putBoolean(PASS, value) } }
 
+  /** Whoever studies at one and a half does it every evening, also after the app has been closed. */
+  var speed: Float
+    get() = try { preferences.getFloat(SPEED, 1f).takeIf { it in NotebookPlayer.SPEEDS } ?: 1f } catch (_: ClassCastException) { 1f }
+    set(value) { preferences.edit { putFloat(SPEED, value) } }
+
   fun startMs(anchor: AudioAnchor): Long = startMs(anchor.startMs, seconds)
 
   companion object {
@@ -33,5 +38,6 @@ internal class ListeningLead(context: Context) {
     private const val DEFAULT_SECONDS = 2
     private const val KEY = "leadSeconds"
     private const val PASS = "passSilences"
+    private const val SPEED = "speed"
   }
 }

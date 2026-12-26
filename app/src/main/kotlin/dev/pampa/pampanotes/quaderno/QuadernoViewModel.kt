@@ -2960,11 +2960,19 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     draft.problem = problem
   }
 
+  /** A picker, a scan or a printer is open, or something is at work, on the note as it is now: a title would make it another one under them. */
+  private val asksOutside: Boolean
+    get() = busy || printPreview != null || transcriptionReview != null || scanTarget != null || savingIds != null || preview != null ||
+      WAITS_OUTSIDE.any { saved.contains(it) }
+
   fun onAppBackground() {
     listeningPlaces.flush()
     // Of what was done in a note nothing is said over the cover of it, nor to who comes back later.
     passing = null
     keepTable()
+    // Whoever closes the cover at the end of a lesson never goes back to the library, and Android can close the app: that
+    // evening it would be one more note without a title.
+    if (!asksOutside) session?.takeUnless { activeLocked || relocked }?.let { suggestTitle(it, quietly = true) }
     // Android can close the app from here on, and coming back the clipboard is empty.
     if (activeLocked && !relocked) session?.let { putWordsBack(it, covering = true) }
     separateInk = null
@@ -3844,13 +3852,15 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     return true
   }
 
-  private fun suggestTitle(active: NotebookSession) {
+  private fun suggestTitle(active: NotebookSession, quietly: Boolean = false) {
     val state = active.state.value
     val doc = state.document
     if (!openedWithoutTitle || titleExplicitlyEdited || doc.info.locked ||
       state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) return
     val title = AutoTitle.derive(doc)
-    active.suggestTitle(if (title == openedFirstLine) "" else title)
+    // A line which is still being written is not a title yet: something has to follow it.
+    if (quietly && !AutoTitle.isFinished(doc)) return
+    active.suggestTitle(if (title == openedFirstLine) "" else title, quietly)
   }
 
   // Shortcuts and the split view can arrive before Android ends an IME batch. Settle
@@ -6252,6 +6262,8 @@ private const val MAX_SHARE_PDF_BYTES = 512L shl 20
 private const val MAX_SHARE_TOTAL_BYTES = 512L shl 20
 private const val SHARE_DIR = "incoming-share"
 private const val LONGEST_SHEET = 10_000_000f
+/** What is written down before another app is opened to answer. */
+private val WAITS_OUTSIDE = listOf("pdfNote", "imageNote", "micNote", "micCreateFolder", "export")
 private const val SLOW_SHARE_MS = 1_500L
 private const val PEN_WAIT_MS = 50L
 private const val RETRY_MS = 3_000L

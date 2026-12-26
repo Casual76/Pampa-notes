@@ -370,6 +370,47 @@ class N4bNavigationAndSettingsTest {
     assertEquals("n2", picked)
   }
 
+  /** Whoever closes the cover at the end of a lesson never goes back to the library. */
+  @Test fun aNoteLeftWithTheWholeAppHasItsTitleAndGoingBackStillTakesAwayTheWords() {
+    val model = newModel(SavedStateHandle())
+    awaitIdle(model)
+    model.createFromShortcut()
+    awaitIdle(model)
+    val session = requireNotNull(model.session)
+    fun write(text: String) = session.edit(session.state.value.page.copy(text = PageText(text)))
+    fun behind() {
+      rule.runOnUiThread { model.onAppBackground(); model.onAppResume() }
+      runBlocking { assertTrue(session.flush()) }
+    }
+    val stored = { model.store.load(session.noteId).info.title }
+    write("Lezi")
+    behind()
+    assertEquals("a line which is being written is not a title", "", stored())
+    Thread.sleep(700)
+    write("Lezione 4\nIl primo principio")
+    // Somebody is choosing a PDF for this note: it has to be the same note when they come back.
+    val here = runBlocking { session.flush(); session.state.value.document.revision }
+    assertTrue(runBlocking { model.expectPdf(here = false) })
+    behind()
+    assertEquals(here, session.state.value.document.revision)
+    model.addPdf(null)
+    awaitIdle(model)
+    behind()
+    assertEquals("Lezione 4", stored())
+    session.undo()
+    assertEquals("Lezi", session.state.value.page.text.value)
+    assertEquals("", session.state.value.document.info.title)
+    behind()
+    assertTrue("what was taken back can still be put again", session.state.value.canRedo)
+    session.redo()
+    assertEquals("Lezione 4\nIl primo principio", session.state.value.page.text.value)
+    assertEquals("Lezione 4", session.state.value.document.info.title)
+    write("Lezione 4 bis\nIl primo principio")
+    model.close()
+    awaitIdle(model)
+    assertEquals("Lezione 4 bis", stored())
+  }
+
   @Test fun shortcutUsesSettingsDefaultPaperInSubfolderAndAutoTitleRespectsExplicitClearAndProcessDeath() {
     runBlocking {
       context.libraryPreferences.updateData {

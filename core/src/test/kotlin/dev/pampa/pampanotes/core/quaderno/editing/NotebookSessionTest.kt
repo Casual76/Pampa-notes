@@ -369,4 +369,26 @@ class NotebookSessionTest {
     assertTrue(session.state.value.document.pages.first().images.isEmpty())
     assertTrue(session.flush())
   }
+
+  /** Lotto CZ · The title which comes by itself belongs to the last words, and never costs what could be put again. */
+  @Test fun aQuietTitleIsNotAStepOfItsOwn() {
+    val session = NotebookSession(NotebookDocument(pages = listOf(NotePage(id = "p")))) { next, _ -> next.copy(revision = next.revision + 1) }
+    fun write(text: String) = session.edit(session.state.value.page.copy(text = PageText(text)))
+    session.suggestTitle("Niente", quietly = true)
+    assertEquals("with nothing written it waits", "", session.state.value.document.info.title)
+    write("Uno\ndue")
+    write("Uno\ndue tre")
+    session.undo()
+    session.suggestTitle("Uno", quietly = true)
+    assertEquals("", session.state.value.document.info.title)
+    assertTrue(session.state.value.canRedo)
+    session.redo()
+    session.suggestTitle("Uno", quietly = true)
+    assertEquals("Uno", session.state.value.document.info.title)
+    session.undo()
+    assertEquals("", session.state.value.document.info.title)
+    session.rename("Mio")
+    session.suggestTitle("Uno", quietly = true)
+    assertEquals("Mio", session.state.value.document.info.title)
+  }
 }

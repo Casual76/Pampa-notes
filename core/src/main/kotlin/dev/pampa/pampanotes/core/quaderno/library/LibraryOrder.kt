@@ -110,6 +110,27 @@ object AutoTitle {
     return ""
   }
 
+  /** Something is written after the line which gives the title: whoever wrote it has gone on, and that line is finished. */
+  fun isFinished(document: NotebookDocument): Boolean {
+    var named = false
+    for (page in document.pages) {
+      var words = false
+      for (ch in page.text.value) {
+        if (isLineBreak(ch)) {
+          named = named || words
+          words = false
+        } else if (!isBlank(ch)) {
+          if (named) return true
+          words = true
+        }
+      }
+      named = named || words
+    }
+    return false
+  }
+
+  private fun isBlank(ch: Char) = ch == '\uFFFC' || ch.isISOControl() || ch.isWhitespace()
+
   private fun isLineBreak(ch: Char): Boolean =
     ch == '\n' || ch == '\r' || ch == '\u0085' || ch == '\u2028' || ch == '\u2029'
 
@@ -123,7 +144,7 @@ object AutoTitle {
       var pendingSpace = false
       while (i < n && !isLineBreak(text[i]) && out.length < MAX_LENGTH) {
         val ch = text[i++]
-        if (ch == '\uFFFC' || ch.isISOControl() || ch.isWhitespace()) {
+        if (isBlank(ch)) {
           if (out.isNotEmpty()) pendingSpace = true
         } else {
           if (pendingSpace) {

@@ -26,6 +26,16 @@ class ListeningLeadTest {
     assertEquals(AudioAnchor("second", 7_345, 8_900), word)
   }
 
+  @Test fun onlyASpeedWhichCanBeChosenIsKept() {
+    assertEquals(1f, ListeningLead(app).speed)
+    for (speed in NotebookPlayer.SPEEDS) {
+      ListeningLead(app).speed = speed
+      assertEquals(speed, ListeningLead(app).speed)
+    }
+    ListeningLead(app).speed = 7f
+    assertEquals(1f, ListeningLead(app).speed)
+  }
+
   @Test fun changesReachAnAlreadyOpenEditorAndSurviveReopening() {
     val editor = ListeningLead(app)
     val panel = ListeningLead(app)
