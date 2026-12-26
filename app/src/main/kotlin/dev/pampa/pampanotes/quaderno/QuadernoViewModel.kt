@@ -1417,8 +1417,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val before = catalog.notes.mapNotNullTo(hashSetOf()) { info -> info.id.takeIf { info.locked } }
     catalog = withContext(Dispatchers.IO) { store.catalog() }
     val (locked, open) = catalog.notes.partition { it.locked }
-    // Protected from somewhere else: nobody has said what is recorded in it.
-    if (locked.any { it.id !in before }) WaveformCache.clear()
+    // Protected from somewhere else: nobody has said what is recorded in it. Of the open one it is known, and the others keep their own.
+    val protectedNow = locked.filter { it.id !in before }
+    val heard = session?.state?.value?.document
+    if (protectedNow.any { it.id != heard?.info?.id }) WaveformCache.clear()
+    else if (protectedNow.isNotEmpty()) heard?.let { WaveformCache.forget(it.audioDigests()) }
     reading.protect(locked.mapTo(hashSetOf()) { it.id }, open.mapTo(hashSetOf()) { it.id })
     listeningPlaces.protect(locked.mapTo(hashSetOf()) { it.id }, open.mapTo(hashSetOf()) { it.id })
     // D54 · The pane still holds the copy read before the note was protected.
@@ -1532,6 +1535,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     recoverBeforeChanges(listOf(id))
     context.noteRevisions(store, listOf(id))
     val note = withContext(Dispatchers.IO) { store.load(id) }
+    // Whatever comes of it: it can have been protected by somebody else since its voice was drawn.
+    if (note.info.locked) WaveformCache.forget(note.audioDigests())
     val folders = context.notebookFolders()
     folders.requireFolder(note.info.folderId)
     if (folders.inTrash(note.info.folderId) || note.info.trashedAt != null) throw UnclassifiedFolder()
@@ -1592,6 +1597,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         generation != null && generation == foregroundGeneration.value && inkWindow === ticket
       }) { ensureActive() }
     }
+    if (opening.document.info.locked) WaveformCache.forget(opening.document.audioDigests())
     val folders = context.notebookFolders()
     val info = opening.document.info
     folders.requireFolder(info.folderId)
@@ -1670,10 +1676,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     saved.remove<String>("unsupported")
     previousNotes = returnTo
     // M5-a / H9 · Chiave dedicata (`autoTitleNote`); mai estrarre o salvare la prima riga di una nota bloccata in SavedStateHandle.
-    if (document.info.locked) {
-      forgetOpenedTitle()
-      WaveformCache.forget(document.audioDigests())
-    } else if (saved.get<String>("autoTitleNote") != document.info.id) {
+    if (document.info.locked) forgetOpenedTitle()
+    else if (saved.get<String>("autoTitleNote") != document.info.id) {
       saved["autoTitleNote"] = document.info.id
       openedWithoutTitle = document.info.title.isBlank()
       openedFirstLine = AutoTitle.derive(document)

@@ -992,7 +992,7 @@ class LottoGWaveformLockAppTest {
 
     // Protected by somebody else, who does not tell this screen.
     cache(parts[1])
-    NotebookStore(File(app.filesDir, "quaderno")).updateInfo(other.info.id) { it.copy(locked = true) }
+    NotebookStore(File(app.filesDir, "quaderno")).run { save(load(other.info.id).let { it.copy(info = it.info.copy(locked = true)) }) }
     rule.runOnUiThread { model.renameNote(lesson.info.id, "Lezione 2") }
     awaitIdle()
     assertNull(cached(parts[1]))
@@ -1000,6 +1000,17 @@ class LottoGWaveformLockAppTest {
     rule.runOnUiThread { model.open(secret.info.id, auth) }
     awaitIdle()
     assertNull(cached(parts[2]))
+    // While a protected note is still leaving the screen nothing is kept.
+    rule.runOnUiThread { model.switchTo(lesson.info.id, auth) }
+    awaitIdle()
+    assertEquals(lesson.info.id, model.session?.noteId)
+    cache(parts[0])
+    away()
+    assertNull(cached(parts[0]))
+    rule.runOnUiThread { model.settled() }
+    cache(parts[0])
+    away()
+    assertEquals(values, cached(parts[0]))
     rule.runOnUiThread { model.close() }
     awaitIdle()
   }
