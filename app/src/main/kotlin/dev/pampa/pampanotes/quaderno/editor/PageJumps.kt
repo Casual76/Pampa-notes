@@ -4,6 +4,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,6 +70,7 @@ internal fun GoToPage(count: Int, modifier: Modifier = Modifier, writing: (Boole
   var refused by rememberSaveable { mutableStateOf(false) }
   var refusals by remember { mutableIntStateOf(0) }
   val range = stringResource(R.string.qlottoda_range, count)
+  DisposableEffect(Unit) { onDispose { writing(false) } }
   FluidTextField(
     value = typed,
     onValueChange = { value ->
@@ -88,6 +90,7 @@ internal fun GoToPage(count: Int, modifier: Modifier = Modifier, writing: (Boole
       if (page in 1..count) go(page - 1) else {
         refused = true
         refusals++
+        writing(true)
       }
     }),
   )

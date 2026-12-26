@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
@@ -289,6 +290,17 @@ internal fun PageGrid(
     )
   }
 
+  // Back at the first page, by whatever way (TalkBack does not scroll with a finger), what stands over the pages is there.
+  if (over != null) LaunchedEffect(grid, over) {
+    var away = false
+    snapshotFlow { grid.canScrollBackward to grid.isScrollInProgress }.collect { (below, moving) ->
+      if (below) away = true else if (away && !moving) {
+        away = false
+        over.show()
+      }
+    }
+  }
+
   // Il foglio mette il fuoco su un vicino: la griglia lo prende, così Esc chiude e Inizio, Fine, Pagina su e giù
   // scorrono prima del primo Tab, come faceva l'elenco. Tab entra nelle pagine.
   val focus = remember { FocusRequester() }
@@ -299,7 +311,7 @@ internal fun PageGrid(
     when (event.key) {
       Key.MoveHome -> scope.launch { over?.show(); grid.scrollToItem(0) }
       Key.MoveEnd -> scope.launch { over?.hide(); grid.scrollToItem(ids.lastIndex) }
-      Key.PageUp -> scope.launch { grid.scrollBy(-height); if (!grid.canScrollBackward) over?.show() }
+      Key.PageUp -> scope.launch { grid.scrollBy(-height) }
       Key.PageDown -> scope.launch { grid.scrollBy(height); over?.hide() }
       else -> return@onKeyEvent false
     }

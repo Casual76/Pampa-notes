@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -278,6 +280,105 @@ class PageJumpsTest {
     rule.onNodeWithContentDescription(app.getString(R.string.qpage_done)).assertIsDisplayed().performClick()
     rule.waitForIdle()
     assertTrue(tools > 40f && number > 30f)
+  }
+
+  /** Not even a row left for the pages: a finger beside the buttons finds them all the same. */
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun withNoRoomAtAllAFingerFindsThePages() {
+    room = 230.dp
+    val session = session(25)
+    val open = list(session, fontScale = 2f)
+    val pages = hasContentDescription("Pagina", substring = true) and hasClickAction()
+    assertTrue("${seen(pages)}", tools > 40f && seen(pages) < 20f)
+    // Beside the buttons: one that is pressed keeps its finger, as everywhere.
+    val add = rule.onNodeWithContentDescription(app.getString(R.string.qn_add_page)).fetchSemanticsNode().boundsInRoot
+    rule.onRoot().performTouchInput { swipe(Offset(add.left - 60f, add.center.y), Offset(add.left - 60f, add.center.y - 500f), 600) }
+    rule.waitForIdle()
+    assertTrue("${seen(pages)}", seen(pages) > 70f && tools == 0f)
+    grid.performScrollToIndex(24)
+    grid.performScrollToIndex(0)
+    rule.waitForIdle()
+    assertTrue("back without a finger, as TalkBack does", open() && tools > 40f)
+  }
+
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun aPageIsCarriedAlsoInAGridLowerThanTwoEdges() {
+    val session = session(25)
+    list(session, fontScale = 2f)
+    val height = seen(hasScrollToIndexAction())
+    assertTrue("$height", height in 20f..90f)
+    rule.onNode(page(1)).performTouchInput {
+      down(Offset(centerX, 20f))
+      advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+      repeat(((height * 2 - 30) / 5).toInt()) { moveBy(Offset(0f, 5f), delayMillis = 4) }
+      advanceEventTime(6_000)
+      up()
+    }
+    rule.waitForIdle()
+    val at = session.state.value.document.pages.indexOfFirst { it.id == "p0" }
+    assertTrue("$at", at >= 10)
+  }
+
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun aButtonGoneUpIsNotPressedUnseen() {
+    val session = session(25)
+    list(session)
+    fun away() {
+      grid.performTouchInput { swipe(Offset(centerX, 200f), Offset(centerX, -200f), 600) }
+      rule.waitForIdle()
+      assertEquals(0f, tools, 0f)
+    }
+    rule.onNodeWithContentDescription(app.getString(R.string.qn_add_page)).performSemanticsAction(SemanticsActions.RequestFocus)
+    rule.waitForIdle()
+    away()
+    rule.onRoot().performKeyInput { pressKey(Key.Tab) }
+    rule.waitForIdle()
+    assertTrue(tools > 40f)
+    // A number refused after it went away says why where it is seen.
+    field.performTextInput("0")
+    rule.waitForIdle()
+    away()
+    field.performImeAction()
+    rule.waitForIdle()
+    assertTrue(number > 30f && seen(hasText(app.getString(R.string.qlottoda_range, 25))) > 12f)
+  }
+
+  /** Slides are low: with the buttons gone up they end before the window does, and the sheet stays where it is. */
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun theSheetDoesNotGoDownUnderTheFinger() {
+    val slides = NotebookDocument(info = NoteInfo(title = "Lucidi"), paginated = true, pages = List(11) { NotePage(id = "p$it", width = 1600f, height = 900f) })
+    list(NotebookSession(slides) { next, _ -> next.copy(revision = next.revision + 1) })
+    val title = rule.onNodeWithText(app.getString(R.string.qn_pages))
+    val before = title.getUnclippedBoundsInRoot().top
+    grid.performTouchInput { swipe(Offset(centerX, 150f), Offset(centerX, -250f), 600) }
+    rule.waitForIdle()
+    assertTrue(tools == 0f)
+    assertEquals(before.value, title.getUnclippedBoundsInRoot().top.value, 1f)
+  }
+
+  @Test fun whenTheWindowGrowsAgainEverythingIsBack() {
+    room = 330.dp
+    list(session(25))
+    grid.performTouchInput { swipe(Offset(centerX, 100f), Offset(centerX, -300f), 600) }
+    rule.waitForIdle()
+    assertEquals(0f, tools, 0f)
+    room = Dp.Unspecified
+    rule.waitForIdle()
+    assertTrue(tools > 40f && number > 30f)
+  }
+
+  @Test fun whatIsAwayStaysAwayWhenItsHeightChanges() {
+    val over = OverPages()
+    fun up(by: Float) = over.scrolling.onPreScroll(Offset(0f, -by), NestedScrollSource.UserInput).y
+    over.measured(280, true); over.needed(true)
+    assertEquals(-100f, up(100f), 0f)
+    over.hide()
+    over.measured(160, true)
+    assertEquals(160f, over.hidden, 0f)
+    assertEquals("nothing is given back to who goes up", 0f, up(10f), 0f)
+    over.measured(200, true)
+    assertEquals(200f, over.hidden, 0f)
+    over.show(); up(150f)
+    over.measured(120, true)
+    assertEquals(120f, over.hidden, 0f)
+    over.measured(120, false)
+    assertEquals(0f, over.hidden, 0f)
   }
 
   /** Where there is room nothing moves, large letters or not. */

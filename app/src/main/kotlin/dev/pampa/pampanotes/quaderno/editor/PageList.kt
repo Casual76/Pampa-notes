@@ -1,6 +1,10 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,12 +21,19 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.*
@@ -308,7 +319,8 @@ internal fun PageList(
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
     val heading = if ((editable || giving) && selecting) pluralStringResource(R.plurals.qpage_selected, chosen.size, chosen.size) else title
     val numbered = pages.size > FEW_PAGES && !selecting
-    val over = remember(visit, numbered) { OverPages() }
+    // It lives as long as the sheet is on screen: while it goes down nothing jumps back.
+    val over = remember(numbered) { OverPages() }
     fun goTo(at: Int) {
       if (!session.closed && onGrid() && current(PageReach.Sheet)) {
         onLeave(at)
@@ -474,7 +486,7 @@ internal fun PageList(
         }
       }
       // Opened again it is empty: the number of before is of another moment.
-      if (numbered) key(visit) { GoToPage(pages.size, writing = over::written, go = { goTo(it) }) }
+      if (numbered) key(visit) { GoToPage(pages.size, writing = { over.written(it) }, go = { goTo(it) }) }
     }) {
       PageGrid(
         over = over,
@@ -583,17 +595,25 @@ internal class OverPages {
   /** Its number is being written: whatever is left of the window shows that. */
   var writing by mutableStateOf(false)
     private set
+  /** The pages need its room. */
+  var low by mutableStateOf(false)
+    private set
+  internal var still = false
   private var height = 0
-  private var low = false
+  /** Each command and each finger ends the settling of before. */
+  private var turn = 0
 
-  fun measured(height: Int, low: Boolean) {
-    this.height = height
-    this.low = low
-    if (!low && hidden != 0f) hidden = 0f
+  /** Its height can change while it is away: a reason that appears, a window that turns. */
+  fun measured(now: Int, scarce: Boolean) {
+    val away = height > 0 && hidden >= height
+    height = now
+    val place = if (!scarce) 0f else if (away) now.toFloat() else minOf(hidden, now.toFloat())
+    if (place != hidden) hidden = place
   }
+  fun needed(now: Boolean) { if (now != low) low = now }
 
-  fun show() { hidden = 0f }
-  fun hide() { if (low) hidden = height.toFloat() }
+  fun show() { turn++; hidden = 0f }
+  fun hide() { turn++; if (low) hidden = height.toFloat() }
   fun written(now: Boolean) {
     writing = now
     if (now) show()
@@ -602,6 +622,7 @@ internal class OverPages {
   /** Up when [by] is negative. Says how much of it was used. */
   private fun move(by: Float): Offset {
     if (!low) return Offset.Zero
+    turn++
     val before = hidden
     hidden = (before - by).coerceIn(0f, height.toFloat())
     return Offset(0f, before - hidden)
@@ -611,6 +632,18 @@ internal class OverPages {
     override fun onPreScroll(available: Offset, source: NestedScrollSource) = if (available.y < 0f) move(available.y) else Offset.Zero
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
       if (available.y > 0f) move(available.y) else Offset.Zero
+
+    /** Never left cut in half. */
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+      val from = hidden
+      if (!low || from <= 0f || from >= height) return Velocity.Zero
+      val to = if (from * 2 < height) 0f else height.toFloat()
+      val mine = ++turn
+      if (still) hidden = to else animate(from, to, animationSpec = FluidMotion.standard()) { value, _ ->
+        if (mine == turn) hidden = value.coerceIn(0f, height.toFloat())
+      }
+      return Velocity.Zero
+    }
   }
 }
 
@@ -618,29 +651,47 @@ internal class OverPages {
 @Composable
 private fun PagesRoom(over: OverPages, numbered: Boolean, head: @Composable ColumnScope.() -> Unit, pages: @Composable () -> Unit) {
   var cut by remember { mutableStateOf(false) }
+  over.still = LocalFluidMotionPolicy.current.reducedMotion
+  // It can be all there is to see: the finger that pushes it up finds the pages. What it does not use closes the sheet, as elsewhere.
+  val push = rememberScrollableState { 0f }
   Layout(
     contents = listOf(
       {
-        Column(Modifier.fillMaxWidth().onFocusChanged { if (it.hasFocus) over.show() },
+        Column(Modifier.fillMaxWidth()
+          .onFocusChanged { if (it.hasFocus) over.show() }
+          // From a button gone up the keys go on to the next one, or press it: nobody presses what cannot be seen.
+          .onPreviewKeyEvent { if (over.hidden > 0f) over.show(); false }
+          .scrollable(push, Orientation.Vertical, enabled = over.low),
           verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.BodyGap), content = head)
       },
       pages,
     ),
-    modifier = Modifier.fillMaxWidth().graphicsLayer { clip = cut }.nestedScroll(over.scrolling),
+    modifier = Modifier.fillMaxWidth().graphicsLayer { clip = cut; shape = AboveAndBelow }.nestedScroll(over.scrolling),
   ) { (heads, grids), constraints ->
     val room = constraints.maxHeight
     val top = heads.single().measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
     val whole = if (top.height == 0) 0 else top.height + FluidSheetScaffoldDefaults.BodyGap.roundToPx()
-    val low = numbered && room - whole < PAGES_ROW.roundToPx()
-    over.measured(whole, low)
-    val up = if (low) maxOf(over.hidden.roundToInt(), if (over.writing) top.height - room else 0).coerceIn(0, whole) else 0
+    val scarce = numbered && room - whole < PAGES_ROW.roundToPx()
+    over.measured(whole, scarce)
+    val up = if (scarce) maxOf(over.hidden.roundToInt(), if (over.writing) top.height - room else 0).coerceIn(0, whole) else 0
+    val left = (room - whole + up).coerceAtLeast(0)
+    val grid = grids.single().measure(constraints.copy(minHeight = 0, maxHeight = left))
+    // Pages that are all in sight need nothing more.
+    over.needed(scarce && (up > 0 || grid.height >= left))
     cut = up > 0 || whole > room
-    val grid = grids.single().measure(constraints.copy(minHeight = 0, maxHeight = (room - whole + up).coerceAtLeast(0)))
-    layout(constraints.maxWidth, (whole - up + grid.height).coerceIn(constraints.minHeight, room)) {
+    // Its room is not taken from the sheet, which would go down under the finger that goes up.
+    val tall = if (up > 0) minOf(whole + grid.height, room) else whole + grid.height
+    layout(constraints.maxWidth, maxOf(tall, whole - up + grid.height).coerceIn(constraints.minHeight, room)) {
       top.placeRelative(0, -up)
       grid.placeRelative(0, whole - up)
     }
   }
+}
+
+/** Cuts what goes up under the title, and not the glass that swells at the sides. */
+private val AboveAndBelow = object : Shape {
+  override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
+    with(density) { FluidMetrics.TouchTarget.toPx() }.let { Outline.Rectangle(Rect(-it, 0f, size.width + it, size.height)) }
 }
 
 /** A row of pages with their numbers. With less than this, what stands over them goes up. */
