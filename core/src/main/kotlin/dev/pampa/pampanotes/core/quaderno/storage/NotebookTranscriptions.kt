@@ -11,6 +11,7 @@ import dev.pampa.pampanotes.core.quaderno.transcription.LocalMode
 import dev.pampa.pampanotes.core.quaderno.transcription.Media
 import dev.pampa.pampanotes.core.quaderno.transcription.Origin
 import dev.pampa.pampanotes.core.quaderno.transcription.Phase
+import dev.pampa.pampanotes.core.quaderno.transcription.Ticket
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionQueue
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOrder
@@ -61,6 +62,9 @@ class NotebookTranscriptions internal constructor(
     authorized: (NoteInfo) -> Boolean,
   ) : this(ledger, preferences, authorized, {})
 
+  /** Whether a recording is asked for as soon as it ends. The ones asked for by hand do not depend on it. */
+  @Volatile var automatic: () -> Boolean = { true }
+
   private var startup = true
   private var outstanding = false
   private var resultNote: String? = null
@@ -68,6 +72,7 @@ class NotebookTranscriptions internal constructor(
   internal fun library(root: File) = File(root, "profile-" + ledger.scope)
 
   val route get() = preferences().takeIf { it.available }
+  val owner get() = ledger.owner
 
   internal fun checkRoute(expected: TranscriptionPreferences?) {
     if (expected != null && expected != route) throw ChangedTranscriptionRoute()
@@ -103,7 +108,7 @@ class NotebookTranscriptions internal constructor(
   }
 
   internal fun completedRecording(note: NotebookDocument, draft: CaptureDraft): String? {
-    if (note.draft != null) return null
+    if (note.draft != null || !automatic()) return null
     val current = note.recordings.singleOrNull { it.id == draft.recordingId } ?: return null
     if (current.parts.lastOrNull()?.id != draft.partId) return null
     return stage(listOf(source(note, current)), order(Origin.NOTES_RECORDING))
@@ -176,6 +181,16 @@ class NotebookTranscriptions internal constructor(
       throw UnconfirmedPublication(failure)
     }
   }
+
+  /** A recording which still has to be heard. [failed]: only whoever uses the app can ask for it again. */
+  class Waiting(val key: String, val noteId: String, val recordingId: String, val failed: Boolean)
+
+  /** What is still to be heard, in the order in which it was asked. */
+  fun waiting(): List<Waiting> = ledger.read().jobs.values.filterNot { it.finished }
+    .map { Waiting(it.pending.requestKey, it.pending.noteId, it.pending.recordingId, it.failed) }
+
+  /** Nobody has cancelled it, and it has not been given to someone else. */
+  fun isActive(ticket: Ticket): Boolean = ledger.read().active(ticket) != null
 
   /**
    * Lotto F (Q7) · Legge in sola lettura lo stato delle registrazioni della nota [noteId] nella coda locale durevole.

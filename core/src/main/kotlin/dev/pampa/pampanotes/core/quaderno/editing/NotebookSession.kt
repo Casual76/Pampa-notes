@@ -706,6 +706,57 @@ class NotebookSession private constructor(
     return true
   }
 
+  /**
+   * The words of a recording which arrive from outside while its note is open. Nobody has done it on the page: Undo does not take them
+   * away, and going back to a step before them keeps them. [parts] is what has been heard.
+   */
+  suspend fun receiveTranscript(
+    id: String, parts: List<RecordingPart>, version: RecordingVersion,
+    /** Asked at the last moment, where the words are put: something may have begun in the meantime, as protecting the note. */
+    allowed: () -> Boolean = { true },
+    /** Whether somebody still waits for them. It may read the disk. */
+    wanted: () -> Boolean = { true },
+  ): Reception {
+    fun NotebookDocument.heard() = copy(recordings = recordings.map {
+      if (it.id != id || it.parts != parts || it.versions.any { old -> old.id == version.id }) it
+      else it.copy(versions = it.versions + version, currentVersion = it.currentVersion ?: version.id)
+    })
+    /** Null when it can be taken. */
+    fun refused(): Reception? {
+      val state = current.value
+      if (finished || !allowed() || pendingLock != null || state.document.draft != null || state.document.info.locked || state.document.info.trashedAt != null ||
+        state.save == SaveState.CONFLICT || state.save == SaveState.FAILED) return Reception.LATER
+      val recording = state.document.recordings.firstOrNull { it.id == id }
+      return if (recording == null || recording.parts != parts) Reception.GONE else null
+    }
+    repeat(3) {
+      val (note, number) = synchronized(this) { refused()?.let { return it }; current.value.document to changes }
+      // The whole retained history is looked at before touching the note or the steps: what a file cannot hold would stay in all of them.
+      val fits = withContext(Dispatchers.Default) {
+        val fits = try { note.heard().let { it.validate(); NotebookArchive.checkCorrection(it) }; true } catch (_: IllegalArgumentException) { false }
+        if (wanted()) fits else null
+      } ?: return Reception.GONE
+      synchronized(this) {
+        refused()?.let { return it }
+        if (number == changes) {
+          if (!fits) return Reception.TOO_LARGE
+          for (i in undo.indices) undo[i] = undo[i].copy(document = undo[i].document.heard())
+          for (i in redo.indices) redo[i] = redo[i].copy(document = redo[i].document.heard())
+          lastGroup = null
+          val state = current.value
+          val next = state.document.heard()
+          apply(Snapshot(next, state.index), aboutVoice = true)
+          return if (next.recordings.first { it.id == id }.currentVersion == version.id) Reception.TAKEN else Reception.BESIDE
+        }
+      }
+    }
+    // Somebody is writing without ever stopping.
+    return Reception.LATER
+  }
+
+  /** [BESIDE]: another version was in use, and still is. [GONE]: the recording is not the one which was heard. */
+  enum class Reception { TAKEN, BESIDE, LATER, GONE, TOO_LARGE }
+
   @Synchronized fun renameRecording(id: String, title: String) {
     val name = title.trim()
     if (name.length !in 1..512) return
