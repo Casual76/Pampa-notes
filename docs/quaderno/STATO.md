@@ -2,7 +2,142 @@
 
 [Piano principale](../../PIANO-QUADERNO.md) · [Decisioni](DECISIONI.md) · [Prova locale](VERIFICA-LOCALE.md) · [Criteri di accettazione](PROVE.md)
 
-**Punto di ripresa · 24/12/2026.** Ultimi lotti uniti da BS a BX, con la loro [verifica congiunta](#verifica-congiunta-dei-lotti-da-bs-a-bx-2412). Su `t3/notes-quaderno` sono uniti e verificati **tutti i pacchetti codice del nucleo (N1–N6 + D54)**, i **Lotti 1–6** (`4157d05`, `0a4d4fd`, `58f9bc8`, R38 `c3e0682`, `2e9546c`, `e2b3c6e`, `a5adf0b`), il **Fix glitch visivi scrittura (`e1ae0ca` / `ebea64a`)**, il **Fix applicazione nastri, quadratino fisso Evidenziatore/Nastro e accuratezza diagnostica N7 (`7004ae3` / `c852858`)**, il **Lotto A · Hardening prestazioni, privacy D54, foto 64 MP e audit visivo (`16820f1` / `a8648da`)**, il **Lotto B · Consegna Q8, Aria Offline v2 Q10 e Backup cifrato SAF / lapidi / conflitti Q9c (`22fe5c1` / `1afcfca`)**, il **Lotto C · Voce UX Q7, Report Samsung per pagina Q6, Markdown sicuro & MigrationCoordinator sandbox Q11 e Movimento ridotto T16 (`20f2ae6`, da `3a1145e`)**, il **Lotto D · Audit visivo 23 schermate, rifinitura D46 / accessibilità T16 / RTL e suite accettazione `PROVE.md` (`2573bc8`, da `t3/quaderno-lotto-d-visual-polish-qa` `679e51e`)**, il **Lotto E · Strumenti avanzati foglio/voce/pagine/split e produttività biblioteca (`dcd18be`, da `t3/quaderno-lotto-e-power-sheet-library` `990040f`)** il **Lotto F · Continuità voce, ritaglio T24, preferenze Q7, backup SAF e diagnostica (`a766d52`, da `t3/quaderno-lotto-f-voice-continuity-qa` `5c9d5b7`)**, il **Lotto G · Forma d'onda dall'audio vero e note lunghe S07 (`b3258d7`, da `t3/quaderno-lotto-g-waveform-long-notes` `9fbeb2b`)**, il **Lotto H · Disegno a freddo dei nastri nelle note lunghe (`1da82af`, da `t3/quaderno-lotto-h-cold-draw` `165df23`)** e il **Lotto I · Nastri a mano libera e tasti che nascono dal vicino (`3a1de4a`, da `t3/quaderno-lotto-i-tape-outline` `a635b0b`)**, tutti verdi su Gradle (3 split + lint 0 errori) + emulatori Android 8 e 11 (`0` crash). Sul Galaxy Tab S9 (`R52X50DKRBW`, Android 17) è aggiornato in loco **`a635b0b`** (18/12 02:58 CET, Lotti A–I, dati intatti, `CRASH_HITS=0`). Nel Lotto I i nastri a mano libera coprono tutto il percorso e le prove di velocità restano verdi: prima zona di S07 a p95 0,79 s (12,8 s nel Lotto G) e disegno a freddo a p95 0,12 s, 0,11 s anche coi nastri a mano libera. Sul tablet le strisce del vetro mostrano i tasti che nascono dal vicino (D66). I Lotti D+E+F avevano dato 7/7 con l'APK di prova su Espresso 3.7.0 (`f168a63` / `d0e87f3`). **12/12:** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. La migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
+**Punto di ripresa · 25/12/2026.** Ultimi lotti uniti da BY a CI, con la loro [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512). Su `t3/notes-quaderno` sono uniti e verificati **tutti i pacchetti codice del nucleo (N1–N6 + D54)**, i **Lotti 1–6** (`4157d05`, `0a4d4fd`, `58f9bc8`, R38 `c3e0682`, `2e9546c`, `e2b3c6e`, `a5adf0b`), il **Fix glitch visivi scrittura (`e1ae0ca` / `ebea64a`)**, il **Fix applicazione nastri, quadratino fisso Evidenziatore/Nastro e accuratezza diagnostica N7 (`7004ae3` / `c852858`)**, il **Lotto A · Hardening prestazioni, privacy D54, foto 64 MP e audit visivo (`16820f1` / `a8648da`)**, il **Lotto B · Consegna Q8, Aria Offline v2 Q10 e Backup cifrato SAF / lapidi / conflitti Q9c (`22fe5c1` / `1afcfca`)**, il **Lotto C · Voce UX Q7, Report Samsung per pagina Q6, Markdown sicuro & MigrationCoordinator sandbox Q11 e Movimento ridotto T16 (`20f2ae6`, da `3a1145e`)**, il **Lotto D · Audit visivo 23 schermate, rifinitura D46 / accessibilità T16 / RTL e suite accettazione `PROVE.md` (`2573bc8`, da `t3/quaderno-lotto-d-visual-polish-qa` `679e51e`)**, il **Lotto E · Strumenti avanzati foglio/voce/pagine/split e produttività biblioteca (`dcd18be`, da `t3/quaderno-lotto-e-power-sheet-library` `990040f`)** il **Lotto F · Continuità voce, ritaglio T24, preferenze Q7, backup SAF e diagnostica (`a766d52`, da `t3/quaderno-lotto-f-voice-continuity-qa` `5c9d5b7`)**, il **Lotto G · Forma d'onda dall'audio vero e note lunghe S07 (`b3258d7`, da `t3/quaderno-lotto-g-waveform-long-notes` `9fbeb2b`)**, il **Lotto H · Disegno a freddo dei nastri nelle note lunghe (`1da82af`, da `t3/quaderno-lotto-h-cold-draw` `165df23`)** e il **Lotto I · Nastri a mano libera e tasti che nascono dal vicino (`3a1de4a`, da `t3/quaderno-lotto-i-tape-outline` `a635b0b`)**, tutti verdi su Gradle (3 split + lint 0 errori) + emulatori Android 8 e 11 (`0` crash). Sul Galaxy Tab S9 (`R52X50DKRBW`, Android 17) è aggiornato in loco **`a635b0b`** (18/12 02:58 CET, Lotti A–I, dati intatti, `CRASH_HITS=0`). Nel Lotto I i nastri a mano libera coprono tutto il percorso e le prove di velocità restano verdi: prima zona di S07 a p95 0,79 s (12,8 s nel Lotto G) e disegno a freddo a p95 0,12 s, 0,11 s anche coi nastri a mano libera. Sul tablet le strisce del vetro mostrano i tasti che nascono dal vicino (D66). I Lotti D+E+F avevano dato 7/7 con l'APK di prova su Espresso 3.7.0 (`f168a63` / `d0e87f3`). **12/12:** Direzione [1 + 3](ESPERIENZA.md). Alessio ha autorizzato l'integrazione con subagenti Astra dopo Q1a. La variante di sviluppo `dev.pampa.pampanotes.quaderno` apre la biblioteca privata, distinta dall'app della release. Il [contratto PN v2](PN-V2.md) descrive i dati prodotti e i limiti attuali. La migrazione della biblioteca personale e la pubblicazione rimangono escluse. C2 resta rinviato.
+
+## Verifica congiunta dei lotti da BY a CI (25/12)
+
+I lotti BY, BZ, CA, CB, CC, CD, CE, CF, CG, CH e CI erano già passati da una revisione indipendente ciascuno e dalle controprove sul banco. Sono stati uniti nello stesso ordine, un merge per lotto, e verificati insieme sulla composizione finale. I passaggi intermedi non hanno una suite propria.
+
+- **Gradle tramite la coda condivisa.** 3.151 test core e 2.666 app superati, 13 opzionali saltati. Build Quaderno, Debug, APK strumentali e lint riusciti con 0 errori, 258 avvisi e un suggerimento.
+- **Android 8 e 11 emulati.** Stesso APK su entrambi i sistemi, 50 prove superate su 50 per ciascuno: AA01, AB01, AC01, AD01, AE01, AF01, AF02, AG01, AH01, AI01, AJ01, AK01, AL01, AM01, AN01, AO01, AP01, AP02, AQ01, AQ02, AR01, AS01, AT01, AT02, AZ01, BA01, BN01, BO01, BR01, BU01, BW01, BY01, CA01, CD01, CG01, CH01, L01, N01, N02, N03, O01, R01, S01, S02, T01, V01, W01, Y01, Y02, Z01. Le misure di velocità non sono comprese, perché su questi emulatori non rappresentano un dispositivo.
+- **APK di prova** `dev.pampa.pampanotes.quaderno`, `1.4.2-quaderno`, codice 25, 97.784.805 byte, SHA-256 `d11a75016e8ae0b97236542eeeb117a9e90073d9348b82244c40f1f8e62fee6c`. Firma v2, allineamento a 16 KiB e assenza del permesso Internet verificati.
+- **Due prove cambiate dopo il primo giro.** `CD01`, la pagina PDF raddrizzata, contava come scure solo le lettere quasi nere sotto l’evidenziatore: la pagina era giusta e la soglia no. `CG01`, la dispensa annotata di quaranta pagine, ha invece trovato un difetto vero, corretto nel lotto CI: le pagine PDF perdevano risoluzione una dopo l’altra. Tutte e due passano sull’APK finale.
+- **Una verifica al posto di tre.** Le unioni parziali BY–BZ, CA–CD e CE–CH avevano già la suite verde o un solo test da aggiornare; gli emulatori sono stati eseguiti per intero solo sulla composizione finale.
+- **Android 11, due prove ripetute.** Durante `BN01` e `BA01` è caduto il sistema emulato, non l’app: con la macchina molto carica il componente di rete di Android non partiva in tempo e il sistema si fermava («Lost network stack»). Il giro è ripreso dopo un riavvio pulito, senza rifare i casi già passati. `BN01` è passata nella ripresa, `BA01` dopo un altro riavvio del sistema emulato.
+- **Note affiancate su Android 11.** `AT01` e `AT02` sono state ripetute: nei primi giri il sistema emulato si riavviava prima che `AT01` cominciasse, e una volta il banco ha aspettato troppo a lungo il ritorno dello schermo dopo `AT02`, che era già passata. Con la macchina più libera sono passate tutte e due nello stesso giro, con lo stesso APK.
+
+## Lotto CI · Una frase fra due pagine (25/12)
+
+Unito su `t3/notes-quaderno` con `25056486` dal ramo `t3/quaderno-lotto-ci-one-text` a `a0b7b527`. Base `04ad96d8`.
+
+- **Da dove viene.** Dal lotto CH il testo battuto passa da una pagina all’altra. Cerca, Sostituisci e Word guardavano però una pagina per volta: una parola a cavallo non si trovava, e in Word una frase tagliata dal fondo diventava due paragrafi.
+- **Cerca e sostituisci.** Le pagine di un testo solo [si cercano insieme](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/editing/NotebookFind.kt), anche se le parole ne attraversano tre. «Mostra» porta al loro inizio e le segna senza selezionarle, così il tasto dopo non ne cancella metà. «Sostituisci» e «Sostituisci tutte» danno lo stesso testo che si avrebbe su una pagina sola; poi le righe tornano dove hanno posto. Annulla riporta tutto in un passo.
+- **Elenchi.** Una voce lunga che continua sulla pagina dopo resta una voce anche quando se ne cancella la prima metà.
+- **Word.** Una frase a cavallo fra due pagine è [un paragrafo solo](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/word/WordDocument.kt) con il cambio pagina nel punto giusto, e un elenco numerato continua. Dove la carta cambia misura restano due sezioni.
+- **Dispense lunghe.** La prova del lotto CG su Android 8 si fermava con «Resa PDF insufficiente». Il motore conta la memoria di ogni pagina PDF finché chi la usa non dice di aver finito, e Quaderno [non lo diceva](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/media/NotebookMedia.kt): dopo qualche pagina le successive arrivavano sempre più piccole. Ora ogni pagina la restituisce subito, a schermo, nelle miniature, in stampa e in Word.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512).
+- **Limiti e ripristino.** Tolta la prima voce di un elenco numerato, le voci sulla pagina dopo tengono il numero che avevano. La ricerca in tutte le note trova la nota anche se le parole sono su due pagine, e apre quella con più parole cercate. Formato PN, permessi e versione invariati.
+
+## Lotto CH · Il testo passa da una pagina all’altra (25/12)
+
+Unito su `t3/notes-quaderno` con `04ad96d8` dal ramo `t3/quaderno-lotto-ch-text-flow` a `9d934cb1`. Base `39dd34c9`.
+
+- **Da dove viene.** In una nota a pagine il testo scritto a tastiera restava sulla sua pagina: arrivati in fondo usciva dal foglio, e per andare avanti c’era un tasto da toccare ogni volta. Le note importate da Samsung Notes stavano peggio: tutto il testo finiva sulla prima pagina, sopra le altre, e il PDF non si riusciva a fare.
+- **Il testo va avanti da solo.** Quando una riga non ci sta più [passa alla pagina dopo](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/text/TextFlow.kt) insieme al cursore, senza perdere le lettere già battute. Se la pagina dopo è vuota si usa quella, altrimenti ne nasce una. Scrivendo in mezzo le righe sotto scendono; togliendo qualcosa risalgono, e la pagina nata per loro sparisce se non serve più. Annulla riporta tutto com’era in un passo.
+- **Una frase tagliata resta una frase.** Backspace all’inizio di una pagina la riunisce a quella prima, Canc in fondo fa lo stesso, e le frecce della tastiera passano da una pagina all’altra. Elenchi numerati, foto e tabelle dentro il testo vanno con la loro riga. La grafia non si sposta mai.
+- **Le note di Samsung Notes** arrivano con il testo distribuito sulle loro pagine, come si vedevano sul tablet. Quelle importate prima si sistemano con un tocco su «Continua il testo nelle pagine dopo», e nel PDF escono comunque intere. L’aggiornamento da una versione più nuova confronta il testo intero, non le pagine: averlo impaginato qui non conta come una modifica.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512).
+- **Limiti e ripristino.** Una selezione resta dentro una pagina. Chi scrive su un’altra pagina entro mezzo secondo può dover toccare Annulla una volta in più. Una riga più alta del foglio non si sposta e l’app lo dice. Il collegamento fra le pagine è un attributo in più nel file PN: una versione precedente dell’app lo conserva e mostra le pagine com’erano. Permessi invariati.
+
+## Lotto CG · La dispensa annotata esce intera (25/12)
+
+Unito su `t3/notes-quaderno` con `39dd34c9` dal ramo `t3/quaderno-lotto-cg-whole-handout` a `fb406101`. Base `59c945d4`.
+
+- **Da dove viene.** Lo stesso controllo della settimana di lezioni: una dispensa di 200 pagine annotata non si riusciva né a salvare come PDF, né a condividere, né a stampare. L’app si fermava prima di cominciare, perché voleva tenerla tutta in memoria.
+- **La dispensa esce intera.** Il PDF si scrive [poche pagine alla volta](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/output/JoinedPdf.kt) e i pezzi diventano un file solo, nell’ordine giusto. Le pagine con testo scritto a tastiera restano fatte di parole, da cercare e copiare. Mentre lavora l’app dice a che pagina è.
+- **Si legge meglio e pesa meno.** Ogni pagina della dispensa esce a circa 130 punti per pollice. Prima, con molte pagine, scendeva fino a 60. Le scansioni si salvano come fotografie, quindi il file da mandare a un compagno è molto più piccolo.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512).
+- **Limiti e ripristino.** Le pagine di una dispensa escono come immagini, come prima: il loro testo non si seleziona nel PDF esportato. Il file può arrivare a 512 MB e a 512 pagine. Formato PN e permessi invariati.
+
+## Lotto CF · Un tocco in meno (25/12)
+
+Unito su `t3/notes-quaderno` con `59c945d4` dal ramo `t3/quaderno-lotto-cf-one-touch-less` a `bb4a2b03`. Base `a26c63af`.
+
+- **Da dove viene.** Lo stesso controllo della settimana di lezioni: i tocchi di troppo ripetuti ogni giorno e i messaggi che non dicevano la cosa giusta.
+- **Le conferme passano da sole.** «Pagina aggiunta ai segnalibri», «Nota salvata», «Nota bloccata» e le altre conferme erano una finestra da chiudere con «Va bene». Ora sono un [avviso che se ne va da solo](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/QuadernoActivity.kt) in tre secondi. Restano finestre solo gli errori.
+- **In Lettura** dalla griglia si scelgono alcune pagine e si condividono senza tornare a scrivere.
+- **Tastiera e TalkBack.** Ctrl+V sul foglio incolla anche il testo copiato, senza prima mettere il cursore. In una lista lunga TalkBack offre le caselle vicine a quello che si vede.
+- **Cambiare nota.** Se la nota scelta non si apre, l’app lo dice e resta in quella dove si scriveva. Aggiungendo un’etichetta a molte note, dice quali non si sono potute cambiare.
+- **Altre correzioni.** Condividendo una pagina mentre si riascolta parte quella che si vede. L’anteprima di un ritaglio audio finisce dove finisce il ritaglio. «Inserisci spazio» non spinge più fuori dal foglio una foto ruotata. «Ricopri tutto» vale per la pagina che si guarda.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512).
+- **Limiti e ripristino.** Formato PN, permessi e preferenze invariati.
+
+## Lotto CE · Niente si perde per strada (25/12)
+
+Unito su `t3/notes-quaderno` con `a26c63af` dal ramo `t3/quaderno-lotto-ce-nothing-lost` a `75262da1`. Base `3a2a01b5`.
+
+- **Da dove viene.** Un controllo nuovo ha seguito nel codice una settimana di lezioni, dalla prima apertura al ripristino su un altro dispositivo, e ha trovato i punti in cui il lavoro spariva mentre passava da un posto all’altro.
+- **Taglia e incolla.** Uno schema tagliato e non ancora incollato [resta sul dispositivo](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/KeptCut.kt): se Android chiude l’app, riaprendo la nota si può ancora incollare. Torna solo nella nota da cui è stato tolto, anche se nel frattempo è stata protetta, e per una settimana. Spostato in un’altra pagina della stessa nota tiene il minuto della lezione.
+- **Tabelle.** Le celle che si stanno scrivendo entrano nella nota quando si esce dall’app, si torna indietro o si tocca fuori: solo «Annulla» le butta. Se non ci stanno, il pannello si riapre e lo dice.
+- **Evidenziare di nuovo** una riga della dispensa con un altro colore non le toglie più il minuto.
+- **Backup.** Un ripristino legge fino in fondo foto e voci: se quella sul dispositivo è guasta, dal backup torna una copia sana. Una nota ripristinata in una cartella cestinata si vede. Il backup dice quali note hanno tratti recuperati che non contiene. L’avviso sui tratti persi non viene più coperto da quello sulla voce.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512).
+- **Limiti e ripristino.** Il taglio si scrive mentre la nota si salva: se Android chiude l’app proprio in quell’istante, resta quello che faceva prima. Le celle di una nota protetta che non ci stanno tornano finché l’app è aperta. Tornando alla build precedente il taglio in attesa non si vede più. Formato PN e permessi invariati.
+
+## Lotto CD · Raddrizzare una pagina PDF (25/12)
+
+Unito su `t3/notes-quaderno` con `3a2a01b5` dal ramo `t3/quaderno-lotto-cd-turn-pdf` a `e0509e2d`. Base `1a8c8744`.
+
+- **Raddrizzare una scansione.** Una pagina PDF passata di lato nello scanner si [ruota di un quarto alla volta](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/model/PageTurn.kt), dal menu della nota o dalla griglia delle pagine. Insieme al foglio girano i tratti, gli evidenziati, i nastri e le foto; la penna stilografica gira anche il pennino, così la linea resta uguale.
+- **Molte pagine insieme.** Scegliendole nella griglia si ruotano tutte in un passo solo, e Annulla le rimette com’erano tutte insieme. Vale anche in una nota protetta.
+- **Le parole seguono la pagina.** Si scelgono, si evidenziano e si cercano dove si vedono adesso. Anche le miniature, la stampa, la condivisione e il ritaglio di una zona mostrano la pagina girata.
+- **Due versioni della stessa nota.** Se una pagina è stata ruotata qui e altrove ci si è scritto sopra, le due versioni restano separate e si sceglie: niente finisce al posto sbagliato. Vale anche per una nuova copia da Samsung Notes.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512).
+- **Limiti e ripristino.** Una pagina PDF con testo scritto a tastiera non si ruota, e l’app lo dice: le parole resterebbero di lato. Si gira solo in senso orario. Il PDF originale resta intatto: la rotazione è una proprietà della pagina, il formato PN non cambia ma una versione precedente dell’app mostrerebbe quella pagina deformata. Permessi invariati.
+
+## Lotto CC · Penne preferite e PDF nella nota (25/12)
+
+Unito su `t3/notes-quaderno` con `1a8c8744` dal ramo `t3/quaderno-lotto-cc-favourites-and-pdf` a `014d0077`. Base `340ab72b`.
+
+- **Da dove viene.** Le risposte di Alessio del 24/12 alle domande rimaste aperte: [D75–D77](DECISIONI.md).
+- **Tre preferiti nella barra.** Accanto alle penne ci sono i primi tre [preferiti](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/tools/NotebookWheel.kt): un tocco e si scrive con quella penna, anche venendo dalla gomma. Il pallino è largo come scrive la punta, quello dell’evidenziatore è piatto. Ci sono solo da 900 dp in su, dove il resto della barra non deve scorrere: sul Tab S9 in orizzontale sì, in verticale e sul telefono la barra resta com’era.
+- **Un PDF dentro la nota.** In una nota a pagine «Aggiungi un PDF» chiede dove metterlo: in questa nota, dopo la pagina che si guarda, oppure in una nota nuova. Le [pagine entrano](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/editing/NotebookSession.kt) tutte insieme, si annullano in un passo e arrivano anche mentre si registra una lezione. Sul foglio continuo resta sempre una nota nuova.
+- **Il mouse** segue la regola del dito: scorre, e scrive solo con «Disegna col dito». Lo faceva già, ora c’è una prova.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512).
+- **Limiti e ripristino.** I preferiti si scelgono come prima, con la stella nelle opzioni della penna o nella ruota: nella barra vanno i primi tre. Un PDF trascinato o scansionato resta una nota sua. Formato PN e permessi invariati.
+
+## Lotto CB · Molte note senza aprirle (25/12)
+
+Unito su `t3/notes-quaderno` con `340ab72b` dal ramo `t3/quaderno-lotto-cb-library` a `26463685`. Base `9d97bade`.
+
+- **Da dove viene.** Le due mancanze piccole rimaste nell’elenco del 24/12: per bloccare dieci note bisognava aprirle una per una, e dalla nota aperta si arrivava solo alle recenti e a quelle della stessa cartella.
+- **Blocca dalla biblioteca.** Si scelgono le note e «Blocca note» o «Rimuovi i blocchi» sta con le altre azioni. L’impronta si chiede [una volta per tutte](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/QuadernoViewModel.kt). In una scelta mista cambiano solo quelle ancora aperte. Come dall’editor, le parole escono dalla ricerca prima che la nota risulti protetta, e se il disco non lo permette la nota resta com’era. Se intanto la nota cambia, la conferma non vale più, e il messaggio dice quante sono rimaste indietro.
+- **Tutte le note da ovunque.** Passare a un’altra nota, affiancarla o mandarle delle pagine: accanto a «Recenti» e «In questa cartella» c’è [«Tutte»](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/RecentNotesSheet.kt), con la cartella su ogni riga e la ricerca per titolo o cartella. Una nota bloccata è nell’elenco e non si trova cercandola per nome.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512).
+- **Limiti e ripristino.** Una nota che aspetta la sua registrazione non si blocca finché la voce non è nel file. I tratti messi da parte dopo un arresto restano nella memoria privata dell’app anche per una nota bloccata: non si mostrano finché lo è, e toglierli perderebbe la grafia. Formato PN e permessi invariati.
+
+## Lotto CA · Le parole di una dispensa (25/12)
+
+Unito su `t3/notes-quaderno` con `9d97bade` dal ramo `t3/quaderno-lotto-ca-pdf-text` a `746c91e1`. Base `3a7fbf44`.
+
+- **Da dove viene.** Lo stesso confronto con Samsung Notes: su una dispensa il testo si leggeva soltanto. Per copiare una definizione bisognava aprire «Testo e indice del PDF», e per evidenziarla andare dritti a mano.
+- **Le parole si scelgono dove sono stampate.** Un dito fermo su una parola [la prende](../../app/src/main/kotlin/dev/pampa/pampanotes/quaderno/editor/PrintedChoice.kt), continua sulle successive, e le due gocce allungano o accorciano la scelta. La penna scrive come sempre, e la mano appoggiata accanto alla penna non sceglie niente. Vale anche dove il dito disegna.
+- **Che cosa ci si fa.** Copia, evidenzia, cerca in tutta la nota, scegli tutta la pagina. Un tocco usa l’ultimo colore, una pressione lunga ne offre sei. Lo stesso tasto toglie il colore. Copiata, una frase torna una frase: gli a capo della pagina e i trattini delle parole divise [non arrivano](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/text/PrintedText.kt) negli appunti.
+- **Anche dalla nota affiancata.** La dispensa di fianco dà le sue parole alla nota che si scrive.
+- **L’evidenziatore sono tratti come gli altri.** [Uno per riga](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/ink/PrintedHighlight.kt), alto quanto la riga: la gomma li toglie, il lazo li sposta, la stampa li ha, e durante una lezione restano legati alla registrazione.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512).
+- **Limiti e ripristino.** Una pagina che è un’immagine non ha parole da scegliere. In sola lettura si copia e si cerca, non si evidenzia. Formato PN e permessi invariati.
+
+## Lotto BZ · Unire le note (25/12)
+
+Unito su `t3/notes-quaderno` con `3a7fbf44` dal ramo `t3/quaderno-lotto-bz-join` a `68b33eb4`. Base `da994e14`.
+
+- **Da dove viene.** L’ultima mancanza dell’elenco che riguarda le note intere: più lezioni dello stesso argomento restavano separate per sempre.
+- **Unisci in una nota.** Dalla biblioteca si scelgono da due a venti note e ne nasce una nuova con [tutte le pagine](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/NotebookStore.kt), dalla più vecchia alla più recente, con le etichette di tutte, nella cartella della prima. Si apre subito. Le note di partenza restano com’erano, con le loro registrazioni.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512).
+- **Limiti e ripristino.** Per annullare basta cestinare la nota nuova. Le registrazioni e i loro collegamenti restano nelle note di partenza. Una nota protetta non si unisce. Formato PN e permessi invariati.
+
+## Lotto BY · Pagine da una nota all’altra (25/12)
+
+Unito su `t3/notes-quaderno` con `da994e14` dal ramo `t3/quaderno-lotto-by-pages` a `ebab9cae`. Base `3cfd672b`.
+
+- **Da dove viene.** Lo stesso elenco dei lotti BV, BW e BX: con le dispense e gli appunti di più lezioni, le pagine restavano chiuse nella nota in cui erano nate.
+- **Copia o sposta in un’altra nota.** Nella griglia delle pagine se ne scelgono quante si vuole, e si mandano in fondo a una nota recente, a una della stessa cartella o a una nuova fatta di quelle. Un avviso dice dove sono andate, con «Apri». Spostate, Annulla le riporta qui, e la [copia](../../core/src/main/kotlin/dev/pampa/pampanotes/core/quaderno/storage/NotebookStore.kt) resta dove è andata: non si perde mai una pagina.
+- **Condividi queste pagine.** Un PDF con le sole pagine scelte, col loro numero nel nome.
+- **Più note insieme.** Dalla biblioteca se ne condividono fino a dieci, un PDF ciascuna. Se una non può partire non parte nessuna.
+- **Dal Lotto BX.** Se la voce e una foto hanno qualcosa da dire nello stesso momento, si leggono tutti e due i messaggi.
+- **Verifica.** Suite, APK ed emulatori nella [verifica congiunta](#verifica-congiunta-dei-lotti-da-by-a-ci-2512).
+- **Limiti e ripristino.** I collegamenti fra scrittura e voce non seguono le pagine, perché la registrazione resta nella sua nota. La nota di arrivo si sceglie fra le recenti e quelle della stessa cartella. Con una registrazione in corso le pagine aspettano. Unire due note intere non c’è ancora. Formato PN e permessi invariati.
 
 ## Verifica congiunta dei lotti da BS a BX (24/12)
 
