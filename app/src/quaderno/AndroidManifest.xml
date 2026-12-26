@@ -107,6 +107,19 @@
         android:name="android.app.shortcuts"
         android:resource="@xml/shortcuts" />
     </activity>
+
+    <!-- Some words chosen in another app, from the menu which appears over them. -->
+    <activity-alias
+      android:name=".quaderno.SaveSelection"
+      android:exported="true"
+      android:label="@string/qlottocw_save_selection"
+      android:targetActivity=".quaderno.QuadernoActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.PROCESS_TEXT" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+      </intent-filter>
+    </activity-alias>
     <receiver
       android:name=".quaderno.widget.QuadernoWidgetProvider"
       android:exported="true"

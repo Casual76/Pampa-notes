@@ -40,6 +40,16 @@ class QuadernoManifestTest {
     })
   }
 
+  /** Lotto CW · Over the words chosen in another app there is a name which says what happens, and only for words. */
+  @Test fun theWordsChosenElsewhereCanBeSaved() {
+    val alias = manifest.all("activity-alias").single { it.named().endsWith(".SaveSelection") }
+    assertEquals(activity.named(), alias.getAttributeNS(android, "targetActivity"))
+    assertEquals("@string/qlottocw_save_selection", alias.getAttributeNS(android, "label"))
+    val filter = alias.all("intent-filter").single()
+    assertEquals(listOf("android.intent.action.PROCESS_TEXT"), filter.all("action").map { it.named() })
+    assertEquals(listOf("text/plain"), filter.all("data").map { it.getAttributeNS(android, "mimeType") })
+  }
+
   @Test fun itStillHasNoNetwork() {
     val permissions = manifest.all("uses-permission")
     assertEquals("removeAll", permissions.first().getAttributeNS("http://schemas.android.com/tools", "node"))

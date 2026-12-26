@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto CW · Going on from where it was. -->
+<resources>
+  <string name="qlottocw_resume_listening">Resume listening from %1$s</string>
+  <string name="qlottocw_resume_from">Resume from %1$s</string>
+  <string name="qlottocw_save_selection">Save to Pampa Notes</string>
+</resources>

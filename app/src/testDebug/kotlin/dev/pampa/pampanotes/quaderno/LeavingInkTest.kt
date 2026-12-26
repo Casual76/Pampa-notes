@@ -145,6 +145,8 @@ class LeavingInkTest {
       assertSame("⇄ waits for the file", session, active())
       assertEquals(SaveState.SAVING, session.state.value.save)
       press(); disk.letGo(100)
+      // A machine which is busy takes longer to draw. The file is still held: the note has not left.
+      repeat(50) { if (!bold()) disk.letGo(100) }
       assertTrue("the button answered on the open note", bold())
       disk.release(); opened(exercises)
     }

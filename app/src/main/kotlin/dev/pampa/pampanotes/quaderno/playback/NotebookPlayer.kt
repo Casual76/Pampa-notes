@@ -65,6 +65,10 @@ internal data class Playback(
   /** How long the last silence which was passed over is, until [positionMs] is a few seconds after it. */
   val skippedMs: Long = 0L,
   val rest: Rest = Rest.Never,
+  /** A cut which is being tried: nobody is listening to the lesson. */
+  val preview: Boolean = false,
+  /** The note it was asked from: the same part can be in a copy of it. */
+  val noteId: String? = null,
 ) {
   /** It sounds, or it will in a moment without asking anybody. */
   val going get() = playing || wanted && !waiting
@@ -216,10 +220,10 @@ internal class NotebookPlayer internal constructor(
         val current = active
         if (current != null && selected == source) {
           if (state.value.waiting) current.askAgain()
-          current.request(positionMs, true, cue)
+          current.request(positionMs, true, cue, preview)
         } else {
           val same = current?.handOver()
-          open(source, positionMs, true, cue, same)
+          open(source, positionMs, true, cue, same, preview)
           if (same?.mine == false) active?.askAgain()
         }
         return@trySend
@@ -234,7 +238,7 @@ internal class NotebookPlayer internal constructor(
     command {
       val source = selected ?: return@command
       chosen = positionMs
-      active?.request(positionMs) ?: open(source, positionMs, false)
+      active?.request(positionMs) ?: open(source, positionMs, false, preview = state.value.preview)
     }
   }
 
@@ -290,7 +294,7 @@ internal class NotebookPlayer internal constructor(
     val current = active
     if (current == null) {
       val start = if (state.value.failed) state.value.positionMs else source.part.effectiveStartMs
-      open(source, start, true)
+      open(source, start, true, preview = state.value.preview)
     } else {
       if (state.value.waiting) current.askAgain()
       current.goOn()
@@ -326,7 +330,7 @@ internal class NotebookPlayer internal constructor(
     status.value = Playback()
   }
 
-  private fun open(source: Source, positionMs: Long, play: Boolean, cue: Cue? = null, turn: Turn? = null) {
+  private fun open(source: Source, positionMs: Long, play: Boolean, cue: Cue? = null, turn: Turn? = null, preview: Boolean = false) {
     if (!source.available) {
       clear()
       if (turn != null) route.release()
@@ -353,6 +357,8 @@ internal class NotebookPlayer internal constructor(
       silences = !silences[part.id].isNullOrEmpty(),
       followed = source.next != null,
       rest = state.value.rest,
+      preview = preview,
+      noteId = source.noteId,
     ).forCue(cue)
     val session = Session(source, play, cue, turn)
     active = session
@@ -530,7 +536,7 @@ internal class NotebookPlayer internal constructor(
       }
     }
 
-    fun request(positionMs: Long, play: Boolean = playWhenReady, cue: Cue? = null) = guarded {
+    fun request(positionMs: Long, play: Boolean = playWhenReady, cue: Cue? = null, preview: Boolean = state.value.preview) = guarded {
       listen(play)
       playWhenReady = play
       if (state.value.playing) {
@@ -542,7 +548,7 @@ internal class NotebookPlayer internal constructor(
       again = false
       pendingCue = if (ready) null else cue
       status.value = at(positionMs).forCue(cue).copy(playing = false, loading = true, wanted = play,
-        waiting = play && !canPlay, skippedMs = 0L)
+        waiting = play && !canPlay, skippedMs = 0L, preview = preview)
       if (ready && seeking == null) seekTo(state.value.positionMs)
     }
 
@@ -672,9 +678,9 @@ internal class NotebookPlayer internal constructor(
         // The next one is ready, for the day after.
         release()
         status.value = state.value.copy(rest = Rest.Never)
-        open(next, next.part.effectiveStartMs, false)
+        open(next, next.part.effectiveStartMs, false, preview = state.value.preview)
       } else if (next != null) {
-        open(next, next.part.effectiveStartMs, true, turn = handOver())
+        open(next, next.part.effectiveStartMs, true, turn = handOver(), preview = state.value.preview)
       } else {
         val (_, maxPos) = bounds()
         val end = maxPos.takeIf { it > 0 } ?: maxOf(state.value.positionMs, track.positionMs)

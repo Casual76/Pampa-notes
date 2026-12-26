@@ -895,10 +895,9 @@ class QuadernoFlowTest {
     rule.runOnIdle { model.confirmBatch(false) }
     await()
     assertTrue(ledger.read().jobs.isEmpty())
+    // A note which is only a voice opens on it.
     rule.runOnIdle { model.open(model.catalog.notes.first().id) }
     await()
-    rule.onNodeWithContentDescription(application.getString(R.string.qn_voice)).performClick()
-    rule.waitForIdle()
     rule.onNodeWithText(application.getString(R.string.qn_transcribe_all)).performScrollTo().performClick()
     await()
     assertTrue(ledger.read().jobs.isEmpty())
