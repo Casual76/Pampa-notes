@@ -76,6 +76,8 @@ internal fun TranscriptionReviewPanel(
             { perform(BatchAction.START) }, enabled = !busy, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
           if (review.failed > 0) FluidButton(stringResource(R.string.qn_orders_retry, review.failed),
             { perform(BatchAction.RETRY) }, style = FluidButtonStyle.Tinted, enabled = !busy, fillWidth = true)
+          if (review.cancelled > 0) FluidButton(stringResource(R.string.qlottodd_restart_cancelled, review.cancelled),
+            { perform(BatchAction.RESTART) }, style = FluidButtonStyle.Tinted, enabled = !busy, fillWidth = true)
           if (review.pending > 0) {
             FluidButton(stringResource(R.string.qn_orders_refresh), refresh,
               style = FluidButtonStyle.Tinted, enabled = !busy, fillWidth = true)

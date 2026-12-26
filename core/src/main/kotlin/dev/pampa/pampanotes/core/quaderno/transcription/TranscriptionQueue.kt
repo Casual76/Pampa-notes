@@ -107,6 +107,13 @@ data class TranscriptionQueue(
     publishedOperationId: String,
     pending: List<PendingTranscription>,
     saved: List<TranscriptionSource>,
+  ): ConfirmedBatch = confirm(publishedOperationId, pending, saved, restartCancelled = false)
+
+  internal fun confirm(
+    publishedOperationId: String,
+    pending: List<PendingTranscription>,
+    saved: List<TranscriptionSource>,
+    restartCancelled: Boolean,
   ): ConfirmedBatch {
     val sources = saved.associateBy { it.document.info.id to it.recordingId }
     val updated = jobs.toMutableMap()
@@ -127,6 +134,17 @@ data class TranscriptionQueue(
       if (requested.finished || previous?.stillPresent(source, Pass.PC) == true ||
         !order.wantsPc && previous?.stillPresent(source, Pass.LOCAL) == true) {
         requests[key] = BatchStatus.AVAILABLE
+        continue
+      }
+      if (restartCancelled) {
+        if (order.origin != Origin.TRANSCRIBE_ALL || previous == null || !previous.cancelled) continue
+        // Keep the key and any saved local pass. A reply from the cancelled attempt must stay invalid.
+        val next = if (previous.stillPresent(source, Pass.LOCAL)) requested.copy(
+          local = Phase.DONE, localVersion = previous.localVersion, localAttempt = previous.localAttempt,
+          automaticLocal = previous.automaticLocal,
+        ) else requested
+        updated[key] = next.copy(attempt = Math.addExact(previous.attempt, 1L))
+        requests[key] = if (source.media == Media.MISSING) BatchStatus.WAITING_MEDIA else BatchStatus.ADDED
         continue
       }
       val lostResult = previous != null && previous.finished && !previous.cancelled &&

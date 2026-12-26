@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.transcription
 
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.BatchAction
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookTranscriptions
@@ -299,6 +300,27 @@ class ComputerTranscriberTest {
     assertEquals("Ciao a tutti.", session.state.value.document.recordings.single().versions.single().text)
     assertEquals(session.state.value.document.recordings, device.store.load(note.info.id).recordings)
     assertTrue(restarted.queue.waiting().isEmpty() && kept.list()!!.isEmpty())
+    assertEquals(1, arrived.size)
+  }
+
+  /** Lotto DD · The note was busy, somebody cancelled, and asked again: the same recording is not heard for another hour, and does not stay still either. */
+  @Test fun wordsWhichWereWaitingAreTheAnswerToWhoAsksAgain() = runBlocking {
+    answering()
+    val device = device()
+    val note = device.lesson("uno")
+    val session = NotebookSession(device.store.load(note.info.id), device.store::save)
+    val open = Screen(session).also { it.free = false }
+    val hears = transcriber(device, open)
+    hears.run()
+    assertTrue(hears.holding && kept.list()!!.size == 1)
+    val ids = listOf(note.info.id)
+    val stopped = device.store.applyTranscription(device.store.reviewTranscription(ids) { true }, BatchAction.CANCEL) { true }
+    device.store.applyTranscription(stopped, BatchAction.RESTART) { true }
+    open.free = true
+    hears.run()
+    assertEquals("Ciao a tutti.", session.state.value.document.recordings.single().versions.single().text)
+    assertEquals("heard once", 1, sent.get())
+    assertTrue(device.queue.waiting().isEmpty() && kept.list()!!.isEmpty() && !hears.holding)
     assertEquals(1, arrived.size)
   }
 

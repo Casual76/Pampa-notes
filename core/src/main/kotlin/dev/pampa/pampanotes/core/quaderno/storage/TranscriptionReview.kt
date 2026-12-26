@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.quaderno.storage
 
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.transcription.BatchStatus
+import dev.pampa.pampanotes.core.quaderno.transcription.Pass
 import dev.pampa.pampanotes.core.quaderno.transcription.PendingTranscription
 import dev.pampa.pampanotes.core.quaderno.transcription.Phase
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionJob
@@ -10,7 +11,7 @@ import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOrder
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionQueue
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionSource
 
-enum class BatchAction { START, RETRY, CANCEL }
+enum class BatchAction { START, RETRY, CANCEL, RESTART }
 
 class ChangedTranscriptionReview : IllegalStateException("Recording selection has changed")
 
@@ -31,7 +32,10 @@ class TranscriptionReview internal constructor(
   val recordings get() = statuses.size
   val available get() = statuses.values.count { it == BatchStatus.AVAILABLE }
   val waitingMedia get() = statuses.values.count { it == BatchStatus.WAITING_MEDIA }
-  val cancelled get() = statuses.values.count { it == BatchStatus.CANCELLED }
+  private val restartKeys = statuses.filter { (key, status) ->
+    status == BatchStatus.CANCELLED && previous[key]?.cancelled == true
+  }.keys
+  val cancelled get() = restartKeys.size
   private val failedKeys = statuses.filterValues { it == BatchStatus.FAILED }.keys
   private val retryKeys = failedKeys.filterTo(linkedSetOf()) { key ->
     val job = requireNotNull(previous[key])
@@ -66,14 +70,18 @@ class TranscriptionReview internal constructor(
       permitted()
     }
     return when (action) {
-      BatchAction.START -> {
-        require(startKeys.isNotEmpty())
-        val starting = requests.filter { it.requestKey in startKeys }.mapTo(hashSetOf()) { it.noteId to it.recordingId }
+      BatchAction.START, BatchAction.RESTART -> {
+        val restart = action == BatchAction.RESTART
+        val keys = if (restart) restartKeys else startKeys
+        require(keys.isNotEmpty())
+        val starting = requests.filter { it.requestKey in keys }.mapTo(hashSetOf()) { it.noteId to it.recordingId }
         val selected = sources.filter { (it.document.info.id to it.recordingId) in starting }
-        ledger.requestExisting(order, selected) { queue, added ->
+        ledger.requestExisting(order, selected, restartCancelled = restart) { queue, added ->
           checkNow(queue)
-          if (added.requests.keys != startKeys || added.requests.any { (key, status) -> statuses[key] != status })
-            throw ChangedTranscriptionReview()
+          if (added.requests.keys != keys) throw ChangedTranscriptionReview()
+          if (restart) {
+            if (added.added + added.waitingMedia != keys.size) throw ChangedTranscriptionReview()
+          } else if (added.requests.any { (key, status) -> statuses[key] != status }) throw ChangedTranscriptionReview()
         }.queue
       }
       BatchAction.RETRY -> ledger.update { queue ->
@@ -98,12 +106,16 @@ internal fun reviewOrders(
   order: TranscriptionOrder,
   queue: TranscriptionQueue,
 ): TranscriptionReview {
-  val requests = sources.mapNotNull(order::prepare)
+  val targets = sources.mapNotNull { source -> order.prepare(source)?.let { it to source } }
+  val requests = targets.map { it.first }
   val previous = requests.associate { it.requestKey to queue.jobs[it.requestKey] }
   // Imported or manually supplied text without a corresponding order is already
   // available. An explicit redo is a separate command, never implied by this selection.
-  val already = requests.filter { it.initialVersion != null && previous[it.requestKey] == null }
-    .associate { it.requestKey to BatchStatus.AVAILABLE }
+  // Nor is a cancelled one whose words came all the same, from another request or before it was cancelled.
+  val already = targets.filter { (request, source) ->
+    val job = previous[request.requestKey]
+    request.initialVersion != null && (job == null || job.cancelled && !job.stillPresent(source, Pass.LOCAL))
+  }.associate { it.first.requestKey to BatchStatus.AVAILABLE }
   val candidates = requests.filterNot { it.requestKey in already }
   val statuses = queue.confirm(order.operationId, candidates, sources).requests + already
   if (statuses.size != requests.size) throw ChangedTranscriptionReview()
