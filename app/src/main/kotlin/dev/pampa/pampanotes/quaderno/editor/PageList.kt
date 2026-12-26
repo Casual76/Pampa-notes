@@ -600,20 +600,33 @@ internal class OverPages {
     private set
   internal var still = false
   private var height = 0
+  private var beside = false
   /** Each command and each finger ends the settling of before. */
   private var turn = 0
+  /** Where it is settling, zero or all its height. */
+  private var goal = -1f
 
   /** Its height can change while it is away: a reason that appears, a window that turns. */
-  fun measured(now: Int, scarce: Boolean) {
-    val away = height > 0 && hidden >= height
+  fun measured(now: Int, scarce: Boolean, beside: Boolean) {
+    val away = height > 0 && (if (goal >= 0f) goal > 0f else hidden >= height)
+    if (goal >= 0f && (now != height || !scarce)) {
+      // It was going there: with another height it is there at once.
+      turn++
+      if (goal == 0f) hidden = 0f
+      goal = -1f
+    } else if (goal >= 0f) return
     height = now
+    this.beside = beside
     val place = if (!scarce) 0f else if (away) now.toFloat() else minOf(hidden, now.toFloat())
     if (place != hidden) hidden = place
   }
   fun needed(now: Boolean) { if (now != low) low = now }
 
-  fun show() { turn++; hidden = 0f }
-  fun hide() { turn++; if (low) hidden = height.toFloat() }
+  fun show() { stop(); hidden = 0f }
+  /** Not where it would take everything, and the first page with it. */
+  fun showIfThereIsRoom() { if (beside) show() }
+  fun hide() { stop(); if (low) hidden = height.toFloat() }
+  private fun stop() { turn++; goal = -1f }
   fun written(now: Boolean) {
     writing = now
     if (now) show()
@@ -622,7 +635,7 @@ internal class OverPages {
   /** Up when [by] is negative. Says how much of it was used. */
   private fun move(by: Float): Offset {
     if (!low) return Offset.Zero
-    turn++
+    stop()
     val before = hidden
     hidden = (before - by).coerceIn(0f, height.toFloat())
     return Offset(0f, before - hidden)
@@ -638,9 +651,15 @@ internal class OverPages {
       val from = hidden
       if (!low || from <= 0f || from >= height) return Velocity.Zero
       val to = if (from * 2 < height) 0f else height.toFloat()
-      val mine = ++turn
-      if (still) hidden = to else animate(from, to, animationSpec = FluidMotion.standard()) { value, _ ->
-        if (mine == turn) hidden = value.coerceIn(0f, height.toFloat())
+      stop()
+      if (still) hidden = to else {
+        val mine = turn
+        goal = to
+        try {
+          animate(from, to, animationSpec = FluidMotion.pixels()) { value, _ -> if (mine == turn) hidden = value.coerceIn(0f, height.toFloat()) }
+        } finally {
+          if (mine == turn) goal = -1f
+        }
       }
       return Velocity.Zero
     }
@@ -659,8 +678,12 @@ private fun PagesRoom(over: OverPages, numbered: Boolean, head: @Composable Colu
       {
         Column(Modifier.fillMaxWidth()
           .onFocusChanged { if (it.hasFocus) over.show() }
-          // From a button gone up the keys go on to the next one, or press it: nobody presses what cannot be seen.
-          .onPreviewKeyEvent { if (over.hidden > 0f) over.show(); false }
+          // The key that would press a button gone up brings it back, and presses nothing: nobody presses what cannot be seen.
+          .onPreviewKeyEvent { event ->
+            if (over.hidden <= 0f || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            over.show()
+            !over.writing && (event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar || event.key == Key.DirectionCenter)
+          }
           .scrollable(push, Orientation.Vertical, enabled = over.low),
           verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.BodyGap), content = head)
       },
@@ -672,7 +695,7 @@ private fun PagesRoom(over: OverPages, numbered: Boolean, head: @Composable Colu
     val top = heads.single().measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
     val whole = if (top.height == 0) 0 else top.height + FluidSheetScaffoldDefaults.BodyGap.roundToPx()
     val scarce = numbered && room - whole < PAGES_ROW.roundToPx()
-    over.measured(whole, scarce)
+    over.measured(whole, scarce, beside = room - whole >= FluidMetrics.TouchTarget.roundToPx())
     val up = if (scarce) maxOf(over.hidden.roundToInt(), if (over.writing) top.height - room else 0).coerceIn(0, whole) else 0
     val left = (room - whole + up).coerceAtLeast(0)
     val grid = grids.single().measure(constraints.copy(minHeight = 0, maxHeight = left))

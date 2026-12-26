@@ -12,11 +12,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -48,6 +52,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
@@ -102,12 +107,14 @@ class PageJumpsTest {
 
   /** What is left of the window over the keyboard. */
   private var room by mutableStateOf(Dp.Unspecified)
+  private lateinit var keyboard: InputModeManager
 
   private fun list(session: NotebookSession, readingOnly: Boolean = false, fontScale: Float = 1f): () -> Boolean {
     var open by mutableStateOf(true)
     val media = NotebookMedia(app, NotebookStore(File(app.filesDir, "jumps")))
     rule.setContent {
       PampaTheme(EngineSettings()) {
+        keyboard = LocalInputModeManager.current
         val host = rememberFluidGlassModalHostState()
         val backdrop = rememberGlassBackdrop()
         CompositionLocalProvider(LocalFluidGlassModalHostState provides host, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
@@ -294,10 +301,53 @@ class PageJumpsTest {
     rule.onRoot().performTouchInput { swipe(Offset(add.left - 60f, add.center.y), Offset(add.left - 60f, add.center.y - 500f), 600) }
     rule.waitForIdle()
     assertTrue("${seen(pages)}", seen(pages) > 70f && tools == 0f)
+    // Up and down among them, and back at the first one: they are still what is seen, not the buttons.
+    for (way in listOf(-150f, -150f, 150f, 150f, 150f)) {
+      grid.performTouchInput { swipe(center, center + Offset(0f, way), 300) }
+      rule.waitForIdle()
+      if (seen(page(1)) > 40f) break
+    }
+    assertTrue("${seen(pages)}", open() && seen(pages) > 60f)
+  }
+
+  private fun away(by: Float = 400f) {
+    grid.performTouchInput { swipe(Offset(centerX, 200f), Offset(centerX, 200f - by), 600) }
+    rule.waitForIdle()
+    assertEquals(0f, tools, 0f)
+  }
+
+  /** TalkBack goes back to the first page without a finger: what stands over the pages comes back by itself. */
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun whoeverListensFindsTheButtonsAgain() {
+    val listening = shadowOf(app.getSystemService(AccessibilityManager::class.java))
+    list(session(25))
+    away()
     grid.performScrollToIndex(24)
     grid.performScrollToIndex(0)
     rule.waitForIdle()
-    assertTrue("back without a finger, as TalkBack does", open() && tools > 40f)
+    assertEquals("for whoever sees, they stay where they were left", 0f, tools, 0f)
+    listening.setTouchExplorationEnabled(true)
+    grid.performScrollToIndex(24)
+    grid.performScrollToIndex(0)
+    rule.waitForIdle()
+    assertTrue(tools > 40f && number > 30f)
+  }
+
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun aPageIsCarriedBackToTheFirstPlace() {
+    val session = session(25)
+    list(session)
+    away()
+    grid.performScrollToIndex(15)
+    rule.waitForIdle()
+    rule.onNode(page(18)).performTouchInput {
+      down(center)
+      advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+      repeat(60) { moveBy(Offset(-if (it < 48) 6f else 0f, -4f), delayMillis = 4) }
+      advanceEventTime(5_000)
+      up()
+    }
+    rule.waitForIdle()
+    val at = session.state.value.document.pages.indexOfFirst { it.id == "p17" }
+    assertTrue("$at", at in 0..4)
   }
 
   @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun aPageIsCarriedAlsoInAGridLowerThanTwoEdges() {
@@ -320,17 +370,19 @@ class PageJumpsTest {
   @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun aButtonGoneUpIsNotPressedUnseen() {
     val session = session(25)
     list(session)
-    fun away() {
-      grid.performTouchInput { swipe(Offset(centerX, 200f), Offset(centerX, -200f), 600) }
+    val before = rule.onNodeWithContentDescription(app.getString(R.string.qlottoe_page_insert_before))
+    // With a finger as the last thing used, buttons do not take the focus.
+    rule.runOnUiThread { assertTrue(keyboard.requestInputMode(InputMode.Keyboard)) }
+    for (key in listOf(Key.Tab, Key.Enter, Key.Spacebar)) {
+      before.performSemanticsAction(SemanticsActions.RequestFocus)
       rule.waitForIdle()
-      assertEquals(0f, tools, 0f)
+      before.assertIsFocused()
+      away()
+      rule.onRoot().performKeyInput { pressKey(key) }
+      rule.waitForIdle()
+      assertTrue("$key", tools > 40f)
+      assertEquals("$key", 25, session.state.value.document.pages.size)
     }
-    rule.onNodeWithContentDescription(app.getString(R.string.qn_add_page)).performSemanticsAction(SemanticsActions.RequestFocus)
-    rule.waitForIdle()
-    away()
-    rule.onRoot().performKeyInput { pressKey(Key.Tab) }
-    rule.waitForIdle()
-    assertTrue(tools > 40f)
     // A number refused after it went away says why where it is seen.
     field.performTextInput("0")
     rule.waitForIdle()
@@ -350,6 +402,15 @@ class PageJumpsTest {
     rule.waitForIdle()
     assertTrue(tools == 0f)
     assertEquals(before.value, title.getUnclippedBoundsInRoot().top.value, 1f)
+    fun press(key: Key) { rule.onRoot().performKeyInput { pressKey(key) }; rule.waitForIdle() }
+    // They are all in sight once the buttons are away: no key brings the buttons back over them, but the ones that go up.
+    val last = hasContentDescription(app.getString(R.string.qn_page, 11, 11), substring = true) and hasClickAction()
+    for (key in listOf(Key.PageUp, Key.PageDown, Key.MoveHome, Key.MoveEnd, Key.PageUp)) {
+      press(key)
+      val up = key == Key.PageUp || key == Key.MoveHome
+      assertEquals("$key", up, tools > 40f)
+      if (!up) assertTrue("$key ${seen(last)}", seen(last) > 40f)
+    }
   }
 
   @Test fun whenTheWindowGrowsAgainEverythingIsBack() {
@@ -366,18 +427,18 @@ class PageJumpsTest {
   @Test fun whatIsAwayStaysAwayWhenItsHeightChanges() {
     val over = OverPages()
     fun up(by: Float) = over.scrolling.onPreScroll(Offset(0f, -by), NestedScrollSource.UserInput).y
-    over.measured(280, true); over.needed(true)
+    over.measured(280, true, true); over.needed(true)
     assertEquals(-100f, up(100f), 0f)
     over.hide()
-    over.measured(160, true)
+    over.measured(160, true, true)
     assertEquals(160f, over.hidden, 0f)
     assertEquals("nothing is given back to who goes up", 0f, up(10f), 0f)
-    over.measured(200, true)
+    over.measured(200, true, true)
     assertEquals(200f, over.hidden, 0f)
     over.show(); up(150f)
-    over.measured(120, true)
+    over.measured(120, true, true)
     assertEquals(120f, over.hidden, 0f)
-    over.measured(120, false)
+    over.measured(120, false, true)
     assertEquals(0f, over.hidden, 0f)
   }
 

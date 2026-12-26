@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -290,13 +292,16 @@ internal fun PageGrid(
     )
   }
 
-  // Back at the first page, by whatever way (TalkBack does not scroll with a finger), what stands over the pages is there.
+  // TalkBack goes back to the first page without a finger, and what stands over the pages would not come back with it.
+  // For everybody else it stays where the finger left it: over the pages it would cover the one about to be touched.
+  val context = LocalContext.current
+  val spoken = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
   if (over != null) LaunchedEffect(grid, over) {
     var away = false
     snapshotFlow { grid.canScrollBackward to grid.isScrollInProgress }.collect { (below, moving) ->
       if (below) away = true else if (away && !moving) {
         away = false
-        over.show()
+        if (spoken?.isTouchExplorationEnabled == true && dragged == null) over.showIfThereIsRoom()
       }
     }
   }
@@ -311,7 +316,7 @@ internal fun PageGrid(
     when (event.key) {
       Key.MoveHome -> scope.launch { over?.show(); grid.scrollToItem(0) }
       Key.MoveEnd -> scope.launch { over?.hide(); grid.scrollToItem(ids.lastIndex) }
-      Key.PageUp -> scope.launch { grid.scrollBy(-height) }
+      Key.PageUp -> scope.launch { grid.scrollBy(-height); if (!grid.canScrollBackward) over?.show() }
       Key.PageDown -> scope.launch { grid.scrollBy(height); over?.hide() }
       else -> return@onKeyEvent false
     }
