@@ -417,7 +417,7 @@ internal class NotebookFiles(
         require(ids.size <= 512)
         val notes = store.loadSelection(ids)
         if (notes.any { it.info.locked }) throw LockedNoteActionBlocked()
-        prepared.outputStream().buffered().use { printer.writePdf(notes, it, pageBreaks, oversizedPolicy) }
+        prepared.outputStream().buffered().use { printer.writePdf(notes, it, pageBreaks, oversizedPolicy, searchable = true) }
       }
       NotebookFormat.WORD -> {
         val note = store.load(ids.single())

@@ -13,6 +13,7 @@ import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageOutline
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageRead
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageSource
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageText
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageTextLayout
 import dev.antigravity.fluidengine.viewer.FluidViewerException
 import dev.antigravity.fluidengine.viewer.FluidViewerFailure
 import dev.antigravity.fluidengine.viewer.pdf.FluidPdfDocument
@@ -37,6 +38,7 @@ import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -234,7 +236,8 @@ class NotebookMedia internal constructor(
         val previous = current
         if (previous?.noteId != noteId || previous.asset != asset) {
           release()
-          onRead(asset.bytes)
+          if (paid != noteId to asset) onRead(asset.bytes)
+          paid = null
         }
         mediaLock.withLock {
           currentCoroutineContext().ensureActive()
@@ -251,6 +254,30 @@ class NotebookMedia internal constructor(
       } catch (failure: Throwable) {
         closeAfterFailure(failure)
         throw failure
+      }
+    }
+
+    /** A PDF which has been charged and is opened again, because its reader has stopped on the words. */
+    private var paid: Pair<String, Asset>? = null
+    private val silent = HashMap<Pair<String, Asset>, Int>()
+
+    override suspend fun words(noteId: String, asset: Asset, index: Int, onRead: (Long) -> Unit): FluidPageTextLayout? {
+      val source = noteId to asset
+      if ((silent[source] ?: 0) >= MAX_SILENT) return null
+      var asked = false
+      return try {
+        read(noteId, asset, index, onRead) { pdf ->
+          // Whoever made it did not want its words to be copied: they stay in the picture.
+          if (pdf.encrypted) null else { asked = true; (pdf as? FluidPageText)?.pageText(index) }
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (failure: Exception) {
+        // The PDF itself cannot be read, and its picture could not either.
+        if (!asked) throw failure
+        silent[source] = (silent[source] ?: 0) + 1
+        paid = source
+        null
       }
     }
 
@@ -410,6 +437,7 @@ class NotebookMedia internal constructor(
     const val PDF = "application/pdf"
     const val MAX_PDF_BYTES = 512L * 1024 * 1024
     const val MAX_EDGE = 2048
+    const val MAX_SILENT = 2
     val mediaLock = Mutex()
     val openCopies: MutableSet<File> = ConcurrentHashMap.newKeySet()
     val sweptAbandoned = AtomicBoolean(false)
@@ -435,6 +463,9 @@ internal interface PdfPages : Closeable {
   suspend fun <T> read(
     noteId: String, asset: Asset, index: Int, onRead: (Long) -> Unit = {}, block: suspend (NotebookPdf) -> T,
   ): T
+  /** The words of a page, or null when it has none or they cannot be read. The pictures come all the same, and after a few pages like that
+   * nobody asks any more. */
+  suspend fun words(noteId: String, asset: Asset, index: Int, onRead: (Long) -> Unit = {}): FluidPageTextLayout? = null
 }
 
 /** It opens only with its password: whoever has it can hand over a copy without one. */
@@ -442,6 +473,8 @@ internal class LockedPdf : IllegalArgumentException("PDF protetto da password")
 
 internal interface NotebookPdf : FluidPageSource, Closeable {
   val locked: Boolean
+  /** Also when it opens without a password: whoever made it has said what cannot be done with it. */
+  val encrypted: Boolean get() = locked
   val ownsDescriptor: Boolean get() = false
 }
 
@@ -451,6 +484,7 @@ private suspend fun openIsolatedPdf(context: Context, source: File): NotebookPdf
   return object : NotebookPdf, FluidPageSource by document, FluidPageText,
     FluidPageLinks by document, FluidPageOutline by document, Closeable by document {
     override val locked get() = document.locked
+    override val encrypted get() = document.encrypted
     override val ownsDescriptor = true
     override suspend fun pageText(index: Int) = document.pageText(index).printedWords { document.size(index) }
   }
