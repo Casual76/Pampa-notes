@@ -4,6 +4,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -12,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -61,21 +63,23 @@ internal class WayBack {
     page?.let { id -> state.document.pages.indexOfFirst { it.id == id } }?.takeIf { it >= 0 && it != state.index }
 }
 
-/** Lotto DA · The number of a page of a long note, on the keys for numbers. */
+/** Lotto DA · The number of a page of a long note, on the keys for numbers. [writing] hears when it is being written, and each time it changes. */
 @Composable
-internal fun GoToPage(count: Int, modifier: Modifier = Modifier, go: (Int) -> Unit) {
+internal fun GoToPage(count: Int, modifier: Modifier = Modifier, writing: (Boolean) -> Unit = {}, go: (Int) -> Unit) {
   var typed by rememberSaveable { mutableStateOf("") }
   var refused by rememberSaveable { mutableStateOf(false) }
   var refusals by remember { mutableIntStateOf(0) }
   val range = stringResource(R.string.qlottoda_range, count)
+  DisposableEffect(Unit) { onDispose { writing(false) } }
   FluidTextField(
     value = typed,
     onValueChange = { value ->
       // The label of a page can be pasted whole.
       typed = value.filter(Char::isDigit).take(6)
       refused = false
+      writing(true)
     },
-    modifier = modifier.fillMaxWidth().testTag("qpage:goto").semantics { if (refused) { error(range); liveRegion = LiveRegionMode.Polite } },
+    modifier = modifier.fillMaxWidth().onFocusChanged { writing(it.hasFocus) }.testTag("qpage:goto").semantics { if (refused) { error(range); liveRegion = LiveRegionMode.Polite } },
     label = stringResource(R.string.qlottoda_go),
     isError = refused,
     supportingText = if (refused) range else null,
@@ -86,6 +90,7 @@ internal fun GoToPage(count: Int, modifier: Modifier = Modifier, go: (Int) -> Un
       if (page in 1..count) go(page - 1) else {
         refused = true
         refusals++
+        writing(true)
       }
     }),
   )

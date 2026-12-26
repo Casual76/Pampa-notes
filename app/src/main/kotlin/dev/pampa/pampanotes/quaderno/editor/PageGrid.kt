@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
@@ -52,6 +54,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -151,6 +154,8 @@ internal fun PageGrid(
   onStartSelection: (String) -> Unit,
   /** Le pagine da spostare, nel loro ordine, e la posizione della prima fra quelle che restano. */
   onMove: (Set<String>, Int) -> Unit,
+  /** What stands over the grid, when the window is low: the keys take it away and back as the finger does. */
+  over: OverPages? = null,
 ) {
   val ids = remember(pages) { pages.map { it.id } }
   val byId = remember(pages) { pages.associateBy { it.id } }
@@ -234,6 +239,8 @@ internal fun PageGrid(
         scrolling = scope.launch {
           while (isActive && dragged != null) {
             val height = grid.layoutInfo.viewportSize.height
+            // A grid lower than two edges still scrolls both ways.
+            val edge = minOf(edge, height / 3f)
             val step = when {
               !moved -> 0f
               pointer.y < edge -> -edge / 4
@@ -285,6 +292,20 @@ internal fun PageGrid(
     )
   }
 
+  // TalkBack goes back to the first page without a finger, and what stands over the pages would not come back with it.
+  // For everybody else it stays where the finger left it: over the pages it would cover the one about to be touched.
+  val context = LocalContext.current
+  val spoken = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+  if (over != null) LaunchedEffect(grid, over) {
+    var away = false
+    snapshotFlow { grid.canScrollBackward to grid.isScrollInProgress }.collect { (below, moving) ->
+      if (below) away = true else if (away && !moving) {
+        away = false
+        if (spoken?.isTouchExplorationEnabled == true && dragged == null) over.showIfThereIsRoom()
+      }
+    }
+  }
+
   // Il foglio mette il fuoco su un vicino: la griglia lo prende, così Esc chiude e Inizio, Fine, Pagina su e giù
   // scorrono prima del primo Tab, come faceva l'elenco. Tab entra nelle pagine.
   val focus = remember { FocusRequester() }
@@ -293,10 +314,10 @@ internal fun PageGrid(
     if (event.type != KeyEventType.KeyDown || ids.isEmpty()) return@onKeyEvent false
     val height = grid.layoutInfo.viewportSize.height.toFloat()
     when (event.key) {
-      Key.MoveHome -> scope.launch { grid.scrollToItem(0) }
-      Key.MoveEnd -> scope.launch { grid.scrollToItem(ids.lastIndex) }
-      Key.PageUp -> scope.launch { grid.scrollBy(-height) }
-      Key.PageDown -> scope.launch { grid.scrollBy(height) }
+      Key.MoveHome -> scope.launch { over?.show(); grid.scrollToItem(0) }
+      Key.MoveEnd -> scope.launch { over?.hide(); grid.scrollToItem(ids.lastIndex) }
+      Key.PageUp -> scope.launch { grid.scrollBy(-height); if (!grid.canScrollBackward) over?.show() }
+      Key.PageDown -> scope.launch { grid.scrollBy(height); over?.hide() }
       else -> return@onKeyEvent false
     }
     true
