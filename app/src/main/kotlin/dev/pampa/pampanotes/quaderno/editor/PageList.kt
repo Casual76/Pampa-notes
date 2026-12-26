@@ -159,6 +159,8 @@ internal fun PageList(
   onNotice: (Int) -> Unit = {},
   thumbnails: PageThumbnails? = null,
   onJump: (Int) -> Unit = {},
+  /** Said before the open page changes because somebody chose another one. */
+  onLeave: (Int) -> Unit = {},
   isOpen: (() -> Boolean)? = null,
   isReadingOnly: (() -> Boolean)? = null,
   onSend: ((Set<String>, Boolean) -> Unit)? = null,
@@ -452,6 +454,16 @@ internal fun PageList(
           }
         }
       }
+      fun goTo(at: Int) {
+        if (!session.closed && onGrid() && current(PageReach.Sheet)) {
+          onLeave(at)
+          session.showPage(at)
+          onJump(at)
+          dismiss()
+        }
+      }
+      // Opened again it is empty: the number of before is of another moment.
+      if (pages.size > FEW_PAGES && !selecting) key(visit) { GoToPage(pages.size, go = { goTo(it) }) }
       PageGrid(
         pages = pages,
         current = state.index,
@@ -461,13 +473,8 @@ internal fun PageList(
         editable = editable,
         choosable = editable || giving,
         commandKey = controls,
-        onOpen = { at ->
-          if (onGrid() && current(PageReach.Sheet)) {
-            session.showPage(at)
-            onJump(at)
-            dismiss()
-          }
-        },
+        // Not a reference: Compose would keep the one of an earlier visit, which opens nothing any more.
+        onOpen = { goTo(it) },
         onToggle = { id ->
           if (canChoose(PageReach.Page) && selecting) {
             work.cancel()

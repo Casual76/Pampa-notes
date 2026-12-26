@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto DA · Una dispensa lunga, senza perdere il posto. -->
+<resources>
+  <string name="qlottoda_go">Vai a pagina</string>
+  <string name="qlottoda_range">Le pagine vanno da 1 a %1$d</string>
+  <string name="qlottoda_back">Torna a %1$d</string>
+  <string name="qlottoda_back_page">Torna a pagina %1$d</string>
+</resources>
