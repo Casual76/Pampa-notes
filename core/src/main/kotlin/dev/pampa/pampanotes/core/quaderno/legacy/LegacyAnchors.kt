@@ -21,7 +21,7 @@ internal fun legacyAnchors(
   val order = parts.keys.withIndex().associate { it.value to it.index }
   val segments = observations.sortedWith(compareBy({ order.getValue(it.partId) }, { it.indexInPart }))
   val phrases = segments.map { it.text.trim() }
-  val ranges = uniqueOffsets(text, phrases, checkpoint)
+  val ranges = joinedOffsets(text, phrases, checkpoint) ?: uniqueOffsets(text, phrases, checkpoint)
   if (ranges == null) {
     warnings.add(LegacyWarning.TIMINGS_PRIVATE_ONLY)
     return emptyList()
@@ -41,7 +41,7 @@ internal fun legacyAnchors(
         if (label.length <= 256) voices.add(VoiceSpan(start, start + phrase.length, part.id, label))
         else warnings.add(LegacyWarning.TIMINGS_PRIVATE_ONLY)
       }
-      val valid = segment.partStartMs < segment.partEndMs && segment.partEndMs <= part.durationMs
+      val valid = segment.partStartMs in 0 until segment.partEndMs && segment.partEndMs <= part.durationMs
       if (!valid) warnings.add(LegacyWarning.TIMINGS_PRIVATE_ONLY)
       if (!segment.wordsJson.isNullOrBlank()) {
         val words = if (segment.wordsEstimated) null else wordAnchors(segment, phrase, start, part, checkpoint)
@@ -54,6 +54,22 @@ internal fun legacyAnchors(
       if (valid) add(TextAnchor(start, start + phrase.length, AudioAnchor(part.id, segment.partStartMs, segment.partEndMs)))
     }
   }
+}
+
+/** A text nobody has touched is its phrases, one after the other: then each one is where it is, also when it was said twice. */
+private fun joinedOffsets(text: String, phrases: List<String>, checkpoint: () -> Unit): IntArray? {
+  val starts = IntArray(phrases.size)
+  var cursor = 0
+  for ((index, phrase) in phrases.withIndex()) {
+    checkpoint()
+    while (cursor < text.length && text[cursor].isWhitespace()) cursor++
+    if (phrase.isEmpty() || !text.startsWith(phrase, cursor)) return null
+    starts[index] = cursor
+    cursor += phrase.length
+    if (cursor < text.length && !text[cursor].isWhitespace()) return null
+  }
+  // Something comes after them: then it is not only them, and one of them could be somewhere else.
+  return starts.takeIf { (cursor until text.length).all { text[it].isWhitespace() } }
 }
 
 private fun uniqueOffsets(text: String, phrases: List<String>, checkpoint: () -> Unit): IntArray? {
@@ -105,7 +121,7 @@ private fun wordAnchors(
     checkpoint()
     while (cursor < phrase.length && phrase[cursor].isWhitespace()) cursor++
     val token = word.text.trim()
-    if (word.startMs >= word.endMs || word.endMs > part.durationMs || !phrase.startsWith(token, cursor)) return null
+    if (word.startMs < 0 || word.startMs >= word.endMs || word.endMs > part.durationMs || !phrase.startsWith(token, cursor)) return null
     val end = cursor + token.length
     if (end < phrase.length && !phrase[end].isWhitespace()) return null
     anchors.add(TextAnchor(start + cursor, start + end, AudioAnchor(part.id, word.startMs, word.endMs)))
