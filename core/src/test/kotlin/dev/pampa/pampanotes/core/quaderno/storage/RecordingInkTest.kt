@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -31,13 +32,13 @@ class RecordingInkTest {
   private fun NotebookStore.session(note: NotebookDocument = save(NotebookDocument(info = NoteInfo(id = "note"),
     pages = listOf(NotePage(id = "page"))))) = editSession(note, { page, _ -> page }, {})
 
-  private fun stroke(id: String, at: Long?) = PenStroke(id = id, audio = at?.let { AudioAnchor("live", it, it + 100) },
-    points = InkPoints.Builder().apply { add(30f, 20f, 1) }.buildOwned())
-  private fun NotebookSession.add(id: String, at: Long? = null) {
+  private fun stroke(id: String, at: Long?, x: Float = 30f) = PenStroke(id = id, audio = at?.let { AudioAnchor("live", it, it + 100) },
+    points = InkPoints.Builder().apply { add(x, 20f, 1) }.buildOwned())
+  private fun NotebookSession.add(id: String, at: Long? = null, x: Float = 30f) {
     val page = state.value.page
-    edit(page.copy(strokes = StrokeAppend(page.strokes, stroke(id, at))))
+    edit(page.copy(strokes = StrokeAppend(page.strokes, stroke(id, at, x))))
   }
-  private fun NotebookSession.saved() = assertTrue(runBlocking { flush() })
+  private fun NotebookSession.saved() = assertTrue(runBlocking { withTimeout(15_000) { flush() } })
   private fun NotebookSession.record(vararg ink: String) {
     assertTrue(reserveRecording(CaptureDraft(recordingId = "lesson", partId = "live", title = "Lezione", startedAt = 5)))
     saved()
@@ -55,17 +56,21 @@ class RecordingInkTest {
 
   private val journals get() = noBackup.walk().filter { it.extension == "head" }.toList()
 
-  /** Every open journal ends with this stroke. Without one, two seconds are enough to say that it is not there. */
-  private fun durable(id: String) {
+  /** Wait for both heads during a replacement. A missing file in the middle of a rename proves nothing. */
+  private fun durable(id: String?, runs: Int? = null) {
     val end = System.nanoTime() + 2_000_000_000L
     while (System.nanoTime() < end) {
       val last = runCatching { journals.map { head ->
+        check(head.parentFile!!.name in setOf("note", ".ahead.note"))
         val scope = InkJournalCodec.readHead(head.readBytes()).base.scope
-        InkJournal(head.parentFile!!, scope) { true }.read()?.additions?.lastOrNull()?.stroke?.id
+        val snapshot = checkNotNull(InkJournal(head.parentFile!!, scope) { true }.read())
+        check(snapshot.barrier == null)
+        snapshot.additions.lastOrNull()?.stroke?.id
       } }.getOrNull()
-      if (!last.isNullOrEmpty() && last.all { it == id }) return
+      if (!last.isNullOrEmpty() && (runs == null || last.size == runs) && last.all { it == id }) return
       Thread.sleep(2)
     }
+    fail("Ink was not committed through $id in ${runs ?: "all"} journals")
   }
 
   /** What the disk holds at this moment, for a process which does not see the next one. */
@@ -187,10 +192,11 @@ class RecordingInkTest {
       val session = store.session()
       session.record("s1"); wave(60_000)
       var died: (() -> (() -> Unit))? = null
-      store.observeInkPublication = { if (it == PREPARED && died == null) {
-        session.add("s2", 2_000); session.add("s3"); durable("s3")
-        died = store.dieAt(cut) { session.add("s4"); durable("s4") }
-      } }
+      store.observeInkPublication = {
+        if (it == PREPARED) { session.add("s2", 2_000); session.add("s3"); durable("s3") }
+        // Only now: the installation of the first one must not be taken for that of the second.
+        if (it == INSTALLED) died = store.dieAt(cut) { session.add("s4"); durable("s4") }
+      }
       session.finish()
       // The second publication is the one with the strokes written during the first.
       session.saved(); leave(session)
@@ -372,13 +378,7 @@ class RecordingInkTest {
       val session = store.session()
       session.record("s1"); wave(60_000)
       val died = store.dieAt(cut) {
-        session.add("s2"); durable("s2"); session.undo()
-        val end = System.nanoTime() + 2_000_000_000L
-        // The second run is leaving while this reads it: a file which is no longer there is not an answer yet.
-        while (System.nanoTime() < end && journals.any { head -> runCatching {
-            val scope = InkJournalCodec.readHead(head.readBytes()).base.scope
-            InkJournal(head.parentFile!!, scope) { true }.read()?.barrier == null
-          }.getOrDefault(true) }) Thread.sleep(2)
+        session.add("s2"); durable("s2"); session.undo(); durable(null, 2)
       }
       session.finish(); session.saved(); leave(session)
       died()()
@@ -386,6 +386,127 @@ class RecordingInkTest {
       assertEquals("$cut", listOf("s1"), note.ids())
       settled(note)
       library.deleteRecursively(); noBackup.deleteRecursively()
+    }
+  }
+
+  private fun whileFinishing(duringSave: NotebookSession.() -> Unit, check: (NotebookStore, NotebookDocument) -> Unit) {
+    for (cut in PublicationStep.entries) {
+      val store = open()
+      val session = store.session(store.save(NotebookDocument(info = NoteInfo(id = "note"), paginated = true)))
+      session.record("a"); wave(5_000)
+      val died = store.dieAt(cut) { session.duringSave() }
+      session.finish(); session.saved(); leave(session); died()()
+      val next = NotebookStore(library)
+      val note = reopen(next)
+      assertEquals("$cut", 5_000L, note.recordings.single().parts.single().durationMs)
+      check(next, note)
+      settled(note)
+      library.deleteRecursively(); noBackup.deleteRecursively(); voices.deleteRecursively()
+    }
+  }
+
+  // The old barrier discarded b together with c, including the run over the voice candidate.
+  @Test fun undoKeepsThePreviousStrokeWhileTheVoiceEnters() = whileFinishing({
+    add("b"); add("c"); durable("c", 2)
+    undo(); durable("b", 2)
+  }) { _, note -> assertEquals(listOf("a", "b"), note.ids()) }
+
+  // Previously neither d nor e reached a journal after Undo.
+  @Test fun inkAfterUndoStillFollowsTheSurvivingPrefix() = whileFinishing({
+    add("b"); add("c"); durable("c", 2)
+    undo(); durable("b", 2)
+    add("d"); add("e"); durable("e", 2)
+  }) { _, note -> assertEquals(listOf("a", "b", "d", "e"), note.ids()) }
+
+  // Redo used to leave the barrier in place too.
+  @Test fun redoRestoresTheStrokeOnceInBothRuns() = whileFinishing({
+    add("b"); add("c"); durable("c", 2)
+    undo(); durable("b", 2)
+    redo(); durable("c", 2)
+  }) { _, note -> assertEquals(listOf("a", "b", "c"), note.ids()) }
+
+  // Page insertion before the first pen lift used to disable the writer silently.
+  @Test fun threeStrokesOnANewPageSurviveTheVoicePublication() = whileFinishing({
+    assertTrue(insertPage())
+    add("b", x = 20f); add("c", x = 40f); add("d", x = 60f); durable("d", 2)
+  }) { store, note ->
+    assertEquals(listOf("a"), note.ids())
+    val copy = store.keepInk(checkNotNull(store.separateInk(note)), "Recuperata") { true }
+    assertEquals(listOf(20f, 40f, 60f), copy.pages.single().strokes.map { it.points.x(0) })
+    assertEquals(note.pages.single().width, copy.pages.single().width, 0f)
+    assertEquals(note.pages.single().height, copy.pages.single().height, 0f)
+    assertEquals(copy, store.load(copy.info.id))
+    assertNull(store.separateInk(note))
+  }
+
+  @Test fun strokesBetweenTheLettersAreAllInTheCopy() = whileFinishing({
+    fun type(text: String) = edit(state.value.page.copy(text = PageText(text)))
+    add("b"); type("A"); add("c"); durable("c", 2)
+    for (text in listOf("Ap", "App", "Appu")) type(text)
+    add("d"); durable("d", 2)
+  }) { store, note ->
+    assertEquals(listOf("a"), note.ids())
+    assertEquals(3, store.keepInk(checkNotNull(store.separateInk(note)), "Recuperata") { true }.pages.single().strokes.size)
+  }
+
+  // The candidate already contains c. A barrier alone lets PREPARED/INSTALLED bring it back.
+  @Test fun undoCanRemoveTheStrokeInsideTheCandidateEvenIfRecoveryAlsoDies() {
+    for (cut in listOf(PREPARED, INSTALLED)) {
+      val store = open()
+      val session = store.session()
+      session.add("a"); session.saved()
+      val died = store.dieAt(cut) {
+        session.undo(); durable(null, 2)
+        // The run over the candidate comes first. The other way round there is a moment when nothing on the disk knows that c was undone.
+        val (over, primary) = listOf(".ahead.note", "note").map { name -> journals.single { it.parentFile!!.name == name }.toPath() }
+        assertTrue(java.nio.file.Files.getLastModifiedTime(over) <= java.nio.file.Files.getLastModifiedTime(primary))
+      }
+      session.add("c"); session.saved(); leave(session); died()()
+      val next = NotebookStore(library)
+      val duringRepair = next.dieAt(INSTALLED)
+      assertEquals(InkRecoveryReport(), next.recoverInk(noBackup) { true })
+      duringRepair()()
+      val note = reopen()
+      assertEquals("$cut", listOf("a"), note.ids())
+      assertEquals(4L, note.revision)
+      settled(note)
+      library.deleteRecursively(); noBackup.deleteRecursively()
+    }
+  }
+
+  // The old barrier also spanned the second publication. Here only the second base already has the new page.
+  @Test fun theNewPageTakesItsInkOnceItHasBeenInstalled() {
+    for (cut in PublicationStep.entries) {
+      val store = open()
+      val session = store.session()
+      session.record("a"); wave(5_000)
+      var died: (() -> (() -> Unit))? = null
+      store.observeInkPublication = { step ->
+        if (step == PREPARED) {
+          assertTrue(session.insertPage())
+          session.add("b", 200); session.add("c", 500); durable("c", 2)
+          assertTrue(session.mark("live", 600))
+          session.finish()
+        }
+        // The installation of the first one must not be taken for that of the second.
+        if (step == INSTALLED) died = store.dieAt(cut) { session.add("d"); durable("d", 2) }
+      }
+      assertTrue(session.mark("live", 100))
+      session.saved(); leave(session); checkNotNull(died)()()
+      val next = NotebookStore(library)
+      val note = reopen(next)
+      if (cut == STAGED) {
+        assertEquals(listOf("a"), note.ids())
+        val copy = next.keepInk(checkNotNull(next.separateInk(note)), "Recuperata") { true }
+        assertEquals(3, copy.pages.single().strokes.size)
+      } else {
+        assertEquals(listOf("a", "b", "c", "d"), note.ids())
+        assertEquals(listOf("b", "c", "d"), note.pages.last().strokes.map { it.id })
+        assertEquals(200L to 300L, note.links()["b"])
+        assertEquals(500L to 600L, note.links()["c"])
+      }
+      settled(note)
+      library.deleteRecursively(); noBackup.deleteRecursively(); voices.deleteRecursively()
     }
   }
 

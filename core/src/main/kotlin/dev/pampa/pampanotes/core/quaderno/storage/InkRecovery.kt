@@ -86,6 +86,8 @@ internal class InkRecovery private constructor(
         when {
           NotebookDocument.validId(name) -> ids.add(name)
           name.startsWith(AHEAD) -> name.removePrefix(AHEAD).takeIf(NotebookDocument::validId)?.let { ids.add(it) }
+          name.startsWith(WRITING) -> name.removePrefix(WRITING).removePrefix(AHEAD)
+            .takeIf(NotebookDocument::validId)?.let { ids.add(it) }
           name.startsWith(DAMAGED) && validDirectory(entry) -> parseRun(name, DAMAGED)?.let { ids.add(it.first) }
           name.startsWith(SEPARATE) && validDirectory(entry) -> parseRun(name, SEPARATE)?.let { (id, run) ->
             remember(id, run)
@@ -134,7 +136,40 @@ internal class InkRecovery private constructor(
       return InkJournal(directory.toFile(), scope) { active[path] === this && !purgeOnRelease && allowed() }
     }
 
-    fun present(): Boolean = listOf(path, ahead).any { !Files.notExists(it, NOFOLLOW_LINKS) }
+    private fun staging(target: Path) = root.resolve("$WRITING${target.fileName}")
+
+    /** Staging starts beside an existing run. A missing target means we already retired the old run. */
+    private fun resume(target: Path) {
+      val next = staging(target)
+      if (Files.notExists(next, NOFOLLOW_LINKS)) return
+      if (Files.notExists(target, NOFOLLOW_LINKS)) {
+        checkOwner()
+        require(validDirectory(next))
+        Files.move(next, target, ATOMIC_MOVE)
+        sync(root)
+      } else retireDirectory(next)
+    }
+
+    fun present(): Boolean {
+      resume(path)
+      resume(ahead)
+      return listOf(path, ahead).any { !Files.notExists(it, NOFOLLOW_LINKS) }
+    }
+
+    /** Never retire a durable prefix until its entire replacement has a synced head. */
+    fun replace(index: Index, changes: InkChanges, forward: Boolean): InkJournal.Writer {
+      val target = if (forward) ahead else path
+      resume(target)
+      if (Files.notExists(target, NOFOLLOW_LINKS)) create(target)
+      val next = staging(target)
+      val base = InkJournal.Base(scope, UUID.randomUUID(), index)
+      val writer = create(next).start(base)
+      changes.edit?.let(writer::edit)
+      for (group in changes.additions.chunked(InkJournalCodec.MAX_GROUP)) writer.append(group)
+      retireDirectory(target)
+      resume(target)
+      return journal(target) { true }.start(base)
+    }
 
     /** A second run over a generation still being published. In the end only one of the two bases is installed. */
     fun createAhead(): InkJournal {
@@ -142,7 +177,10 @@ internal class InkRecovery private constructor(
       return create(ahead)
     }
 
-    fun dropAhead() = retireDirectory(ahead)
+    fun dropAhead() {
+      retireDirectory(staging(ahead))
+      retireDirectory(ahead)
+    }
 
     /** The second generation is installed, and the run over the previous one has nothing more to say. */
     fun advance(): InkJournal {
@@ -209,6 +247,7 @@ internal class InkRecovery private constructor(
     /** The run ahead goes first: alone it would look like the good one. */
     fun retire() {
       dropAhead()
+      retireDirectory(staging(path))
       retireDirectory(path)
     }
 
@@ -272,6 +311,7 @@ internal class InkRecovery private constructor(
     private const val SEPARATE = ".separate."
     private const val DAMAGED = ".damaged."
     private const val AHEAD = ".ahead."
+    private const val WRITING = ".writing."
     private val active = ConcurrentHashMap<Path, InkRecovery.Lease>()
     private fun validDirectory(path: Path) = Files.isDirectory(path, NOFOLLOW_LINKS)
     private fun sync(directory: Path) = FileChannel.open(directory, READ, NOFOLLOW_LINKS).use { it.force(true) }

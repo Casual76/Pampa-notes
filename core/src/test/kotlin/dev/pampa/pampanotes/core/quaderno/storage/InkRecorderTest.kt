@@ -22,7 +22,7 @@ class InkRecorderTest {
   private fun NotebookStore.session(note: NotebookDocument = save(origin)) = editSession(note, { page, _ -> page }, {})
   private fun NotebookSession.add(i: Int) {
     val page = state.value.page
-    val stroke = PenStroke(id = "s$i", points = InkPoints.Builder().apply { add(30f, 20f, 1) }.buildOwned())
+    val stroke = PenStroke(id = "s$i", points = InkPoints.Builder().apply { add(i.toFloat(), 20f, 1) }.buildOwned())
     edit(page.copy(strokes = StrokeAppend(page.strokes, stroke)))
   }
 
@@ -58,7 +58,7 @@ class InkRecorderTest {
     assertTrue(session.finishIfSaved(document.revision))
   }
 
-  @Test fun mixedCommandsBarrierTheOldRunAndWritingRestartsAfterACompleteSave() = runBlocking {
+  @Test fun mixedCommandsAndCompleteSavesDoNotChangeTheNumbersOfLaterPenLifts() = runBlocking {
     val store = open()
     val session = store.session()
     val synced = mutableListOf<Long>()
@@ -78,7 +78,8 @@ class InkRecorderTest {
     assertEquals(session.state.value.document, open().load("note"))
   }
 
-  @Test fun failedPnStillHasAnUndoBarrierAndRetriesNeverReturnDeletedInk() = runBlocking {
+  // Previously a clean return to the saved page counted as an interrupted recovery.
+  @Test fun undoOfTheOnlyPendingStrokeLeavesNothingToRecover() = runBlocking {
     val store = open()
     val session = store.session()
     store.observeInkPublication = { if (it == PublicationStep.STAGED) throw IOException("Storage unavailable") }
@@ -90,9 +91,131 @@ class InkRecorderTest {
     val reopened = NotebookStore(library)
     val report = reopened.recoverInk(noBackup) { true }
     assertEquals(0, report.restoredStrokes)
-    assertEquals(1, report.interrupted)
+    assertEquals(0, report.interrupted)
     assertTrue(reopened.load("note").pages.single().strokes.isEmpty())
     assertTrue(noBackup.walk().none { it.isFile })
+  }
+
+  private fun NotebookStore.noRoomForNote() {
+    observeInkPublication = { if (it == PublicationStep.STAGED) throw IOException("No space left on device") }
+  }
+
+  // The old barrier discarded s2 and disabled every later addition until a successful save.
+  @Test fun repeatedFullDiskFailuresKeepTheSurvivorsAndAllSubsequentStrokes() = runBlocking {
+    val store = open()
+    val session = store.session()
+    session.add(1)
+    assertTrue(session.flush())
+    store.noRoomForNote()
+    for (n in 2..3) { session.add(n); assertFalse(session.flush()) }
+    session.undo()
+    assertFalse(session.flush())
+    for (n in 4..12) { session.add(n); assertFalse(session.flush()) }
+    session.releaseInk()
+    val next = NotebookStore(library)
+    assertEquals(InkRecoveryReport(restoredStrokes = 10), next.recoverInk(noBackup) { true })
+    val restored = next.load("note")
+    assertEquals(listOf("s1", "s2") + (4..12).map { "s$it" }, restored.pages.single().strokes.map { it.id })
+    assertEquals(restored, open().load("note"))
+  }
+
+  // The eraser used to prevent s3 from ever reaching the journal.
+  @Test fun erasingAnOldStrokeThenWritingKeepsTheExactRemainingPage() = runBlocking {
+    val store = open()
+    val session = store.session()
+    session.add(1); session.add(2)
+    assertTrue(session.flush())
+    store.noRoomForNote()
+    val page = session.state.value.page
+    session.edit(page.copy(strokes = page.strokes.drop(1)))
+    assertFalse(session.flush())
+    session.add(3)
+    assertFalse(session.flush())
+    val expected = session.state.value.page
+    session.releaseInk()
+    val next = NotebookStore(library)
+    assertEquals(InkRecoveryReport(restoredStrokes = 1), next.recoverInk(noBackup) { true })
+    assertEquals(listOf("s2", "s3"), expected.strokes.map { it.id })
+    assertEquals(expected, next.load("note").pages.single())
+    assertEquals(expected, open().load("note").pages.single())
+  }
+
+  // Typing used to lose the run on both sides of the text change. Neither stroke belongs on the old words.
+  @Test fun textLeavesBothUnsavedStrokesInOneOfferAcrossTwoOpenings() = runBlocking {
+    val store = open()
+    val session = store.session()
+    session.add(1)
+    assertTrue(session.flush())
+    store.noRoomForNote()
+    session.add(2)
+    assertFalse(session.flush())
+    session.edit(session.state.value.page.copy(text = PageText("Appunti")))
+    assertFalse(session.flush())
+    session.add(3)
+    assertFalse(session.flush())
+    session.releaseInk()
+    val before = library.resolve("note.pn").readBytes()
+    assertEquals(InkRecoveryReport(interrupted = 1, aside = 1), NotebookStore(library).recoverInk(noBackup) { true })
+    val next = open()
+    val note = next.load("note")
+    assertEquals(listOf("s1"), note.pages.single().strokes.map { it.id })
+    val copy = next.keepInk(checkNotNull(next.separateInk(note)), "Recuperata") { true }
+    assertEquals(listOf(2f, 3f), copy.pages.single().strokes.map { it.points.x(0) })
+    assertArrayEquals(before, library.resolve("note.pn").readBytes())
+    assertNull(open().separateInk(note))
+  }
+
+  // With the old barrier even a device unable to rewrite the note could not offer the surviving ink.
+  @Test fun aSmallRewriteBudgetOffersOnlyTheSurvivorWithoutTheSavedOrUndoneStroke() = runBlocking {
+    val store = open()
+    val session = store.session()
+    session.add(1)
+    assertTrue(session.flush())
+    store.noRoomForNote()
+    session.add(2)
+    assertFalse(session.flush())
+    session.add(3)
+    assertFalse(session.flush())
+    session.undo()
+    assertFalse(session.flush())
+    session.releaseInk()
+    val next = NotebookStore(library).apply { inkRewriteBudget = 0 }
+    assertEquals(1, next.recoverInk(noBackup) { true }.aside)
+    val note = next.load("note")
+    assertEquals(listOf("s1"), note.pages.single().strokes.map { it.id })
+    val copy = next.keepInk(checkNotNull(next.separateInk(note)), "Recuperata") { true }
+    assertEquals(2f, copy.pages.single().strokes.single().points.x(0), 0f)
+    assertEquals(note, open().load("note"))
+  }
+
+  // The protected half is a control. Previously the same sequence after confirmed unlock had no offer either.
+  @Test fun mixedCommandsRespectProtectionUntilUnlockIsPublished() = runBlocking {
+    val store = open()
+    val session = store.session()
+    assertTrue(session.changeLock(true) { error("No reread") }.commandSaved)
+    store.noRoomForNote()
+    assertTrue(session.insertPage())
+    assertFalse(session.flush())
+    session.add(1)
+    assertFalse(session.flush())
+    session.undo()
+    assertFalse(session.flush())
+    session.add(2)
+    assertFalse(session.flush())
+    assertTrue(noBackup.walk().none { it.isFile })
+    store.observeInkPublication = null
+    assertTrue(session.changeLock(false) { error("No reread") }.commandSaved)
+    store.noRoomForNote()
+    assertTrue(session.insertPage())
+    assertFalse(session.flush())
+    session.add(3)
+    assertFalse(session.flush())
+    session.releaseInk()
+    val next = NotebookStore(library)
+    assertEquals(1, next.recoverInk(noBackup) { true }.aside)
+    val note = next.load("note")
+    assertEquals(listOf("s2"), note.pages.flatMap { it.strokes }.map { it.id })
+    assertEquals(1, next.keepInk(checkNotNull(next.separateInk(note)), "Nuova") { true }.pages.single().strokes.size)
   }
 
   @Test fun aFailedSaveMayBeRetriedOrRecoveredEvenWhenTheCandidateChanges() = runBlocking {

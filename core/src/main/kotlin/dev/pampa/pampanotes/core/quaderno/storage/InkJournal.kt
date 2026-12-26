@@ -50,9 +50,12 @@ internal class InkJournal(
   ) : Record
   data class Barrier(val command: Long) : Record
   data class Receipt(val through: Long, val candidate: Index, val prefixSha256: String) : Record
+  /** Applies only to the exact base, before any additions. A receipt includes this change too. */
+  data class Edit(val updatedAt: Long, val separate: Boolean, val removed: Set<String>, val height: Float?) : Record
 
   data class Snapshot(
     val base: Base, val additions: List<Addition>, val barrier: Long?, val receipts: List<Receipt>,
+    val edit: Edit? = null,
   )
 
   internal enum class Step { RECORD_WRITTEN, DATA_SYNCED, HEAD_SYNCED, RENAMED, DIRECTORY_SYNCED }
@@ -85,7 +88,7 @@ internal class InkJournal(
     val additions = mutableListOf<Addition>()
     val cursor = FileChannel.open(records, READ, NOFOLLOW_LINKS).use { load(it, committed, additions) }
     checkAccess()
-    return Snapshot(committed.base, additions, cursor.barrier, cursor.receipts.values.toList())
+    return Snapshot(committed.base, additions, cursor.barrier, cursor.receipts.values.toList(), cursor.edit)
   }
 
   /** Reopening requires the very same base, including session, library generation and private index. */
@@ -163,7 +166,7 @@ internal class InkJournal(
   }
 
   /** Synchronous, for the I/O worker. Retry the same call on failure, including a lost reply after rename. */
-  inner class Writer internal constructor(private val base: Base) {
+  inner class Writer internal constructor(val base: Base) {
     private var cached: Cached? = null
 
     init {
@@ -196,6 +199,16 @@ internal class InkJournal(
 
     /** Suspends additions for this session. Earlier prefixes can still have outstanding receipts. */
     fun barrier(command: Long) = change { cursor, output -> cursor.write(Barrier(command), output) }
+
+    fun edit(edit: Edit) = change { cursor, output -> cursor.write(edit, output) }
+
+    /** After a mixed command the two bases can have different numbers of missing strokes. */
+    fun appendTail(group: List<Addition>) = change { cursor, output ->
+      require(group.size in 1..InkJournalCodec.MAX_GROUP)
+      for (item in group) cursor.write(item.copy(command = cursor.nextCommand), output)
+    }
+
+    fun stop() = change { cursor, output -> cursor.write(Barrier(cursor.nextCommand), output) }
 
     /** Before PREPARED. A receipt records a candidate, never proof that the PN was installed. */
     fun receipt(through: Long, candidate: Index, recovery: Boolean = false) = change { cursor, output ->
