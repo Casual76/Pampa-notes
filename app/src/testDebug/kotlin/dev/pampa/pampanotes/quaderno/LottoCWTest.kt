@@ -264,7 +264,7 @@ class LottoCWTest {
     assertEquals(360_000L, ListeningPlaces(preferences).newest().single().heardMs)
     // In another note it has another name, and so have its parts.
     val there = lesson("b").let { it.copy(recordings = listOf(Recording("altra", "Altra", emptyList()), voice.copy(id = "nuova", parts = voice.parts.map { part -> part.copy(id = "n-${part.id}") }))) }
-    places.moved(voice, there)
+    places.moved(voice, there, "nuova")
     assertEquals(listOf("b", "nuova", "n-p2-a"), ListeningPlaces(preferences).newest().single().run { listOf(noteId, recordingId, partId) })
     assertNotNull(places.of(there, there.recordings.last()))
     // Its file is away: it is not offered, and it is not forgotten.

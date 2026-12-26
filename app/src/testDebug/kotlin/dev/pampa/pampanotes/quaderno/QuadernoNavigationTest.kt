@@ -120,6 +120,38 @@ class QuadernoNavigationTest {
     assertTrue(library().folders.values.all { it.trashedAt == null })
   }
 
+  /** Lotto DB · The app ended while the folder was coming back, or going: what was left in the trash does not stay there to expire. */
+  @Test fun aFolderWhichWasHalfwayWhenTheAppEndedIsWholeTheNextTime() {
+    folders {
+      LibraryPreferences().put("back", LibraryFolder("Storia")).put("under", LibraryFolder("Moderna", "back")).put("gone", LibraryFolder("Fisica"))
+        .put("half", LibraryFolder("Greco")).trashFolder("gone", 7_000L).trashFolder("half", 6_000L)
+    }
+    val out = note("Kant", "back").info.id
+    val left = note("Hegel", "under", trashedAt = 5_000L).info.id
+    val before = note("Buttata prima", "under", trashedAt = 4_000L).info.id
+    val whole = note("Onde", "gone", trashedAt = 7_000L).info.id
+    // A backup which was being restored left this one out of the trash, and its folder in it.
+    val alone = note("Tornata sola", "half").info.id
+    val moving = MovingFolders(application)
+    moving.begin(MovingFolders.Move("back", 5_000L))
+    moving.begin(MovingFolders.Move("gone", 7_000L))
+    launch()
+    await()
+    val now = model.catalog.notes.associate { it.id to it.trashedAt }
+    assertEquals(mapOf(out to null, left to null, before to 4_000L, whole to 7_000L, alone to null), now)
+    assertFalse(library().inTrash("half"))
+    assertEquals(7_000L, library().folders.getValue("gone").trashedAt)
+    assertTrue(moving.waiting.isEmpty())
+    // And nothing waits after an ordinary round.
+    rule.runOnIdle { model.deleteFolder("back") }
+    await()
+    assertTrue(moving.waiting.isEmpty())
+    rule.runOnIdle { model.restoreFolder("back") }
+    await()
+    assertTrue(moving.waiting.isEmpty())
+    assertEquals(setOf(before, whole), model.catalog.notes.filter { it.trashedAt != null }.mapTo(hashSetOf()) { it.id })
+  }
+
   @Test fun restoringOneNoteBringsBackItsFolderButNotTheOthers() {
     folders { LibraryPreferences().put("subject", LibraryFolder("Storia")).put("one", LibraryFolder("Moderna", "subject")) }
     val kept = note("Kant", "one").info.id

@@ -30,6 +30,7 @@ import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.quaderno.notebookFolders
 import dev.pampa.pampanotes.quaderno.syntheticSamsung
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -225,6 +226,36 @@ class OldLibraryImportTest {
     for (one in all()) store.save(one.copy(info = one.info.copy(trashedAt = 9_000)), emptyMap())
     old.notes["n"] = old.notes.getValue("n").copy(updatedAt = 5_000)
     assertEquals(0, opened(old.backup("9.zip")) { it.review() }.counts(true).coming)
+  }
+
+  /** Lotto DB · What has come in is written down once: when it cannot be read nobody starts again from nothing, and nobody writes over it. */
+  @Test fun aRegisterWhichCannotBeReadIsNotAnEmptyOne() {
+    val old = lesson()
+    bring(old.backup("1.zip"))
+    val register = File(app.filesDir, "quaderno-old-library.json")
+    val written = register.readBytes()
+    assertTrue(written.isNotEmpty())
+    old.notes["n"] = old.notes.getValue("n").copy(body = "Nuovo testo", updatedAt = 3_000)
+    old.note("m", "Lezione 8", "Altro")
+    val later = old.backup("2.zip")
+    org.junit.Assume.assumeTrue(register.setReadable(false) && !register.canRead())
+    try {
+      assertThrows(IOException::class.java) { bring(later) }
+    } finally { register.setReadable(true) }
+    assertArrayEquals(written, register.readBytes())
+    assertEquals("nothing came in without it", 1, all().size)
+    val result = bring(later)
+    assertEquals(1 to 1, result.fresh to result.changed)
+  }
+
+  /** Rotten for good: it does not stop who wants the rest of the library, and it is not thrown away. */
+  @Test fun aRegisterWhichSaysNothingIsPutAside() {
+    val old = lesson()
+    bring(old.backup("1.zip"))
+    File(app.filesDir, "quaderno-old-library.json").writeText("{")
+    assertEquals("they are known by their own name", 0, bring(old.backup("2.zip")).fresh)
+    assertEquals("{", File(app.filesDir, "quaderno-old-library.json.unread").readText())
+    assertEquals(1, all().size)
   }
 
   @Test fun theFilesOfANoteAreItsPages() {

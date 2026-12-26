@@ -464,7 +464,8 @@ class OtherAppsTest {
     note("libera", "Qui sì")
     note("segreta", "Qui no") { copy(locked = true) }
     note("cestino", "Qui no") { copy(trashedAt = 10L) }
-    note("buttata", "Qui no") { copy(folderId = "del") }
+    // With its folder: one which had stayed alive in there would have brought it back (Lotto DC).
+    note("buttata", "Qui no") { copy(folderId = "del", trashedAt = 100L) }
     note("orfana", "Qui no") { copy(folderId = "rec") }
     futureNote("lavagna")
     val closed = listOf("segreta", "cestino", "buttata", "orfana", "lavagna")

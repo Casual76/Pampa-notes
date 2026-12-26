@@ -129,14 +129,15 @@ internal class ListeningPlaces(private val preferences: SharedPreferences, priva
   }
 
   /** [before] is in [target] now, the last one of its recordings, and there it has another name, and its parts too. */
-  fun moved(before: Recording, target: NotebookDocument) {
+  fun moved(before: Recording, target: NotebookDocument, id: String) {
     val old = secret[before.id] ?: places[before.id] ?: return
     val locked = target.info.locked
-    val part = target.recordings.lastOrNull()?.parts?.getOrNull(before.parts.indexOfFirst { it.id == old.partId })
+    val there = target.recordings.firstOrNull { it.id == id }
+    val part = there?.parts?.getOrNull(before.parts.indexOfFirst { it.id == old.partId })
     if (locked) hidden += target.info.id
     change { kept ->
       kept.remove(before.id)
-      if (part != null && (kept === secret) == locked) kept.add(old.copy(noteId = target.info.id, recordingId = target.recordings.last().id, partId = part.id))
+      if (part != null && (kept === secret) == locked) kept.add(old.copy(noteId = target.info.id, recordingId = id, partId = part.id))
     }
   }
 

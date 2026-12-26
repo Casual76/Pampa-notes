@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto DC · Undo means undo. -->
+<resources>
+  <string name="qlottodc_folder_stays">The folder stays where it is: %1$d of %2$d notes could not be moved to the trash.</string>
+  <string name="qlottodc_folder_later">The folder is back, but %1$d of %2$d notes are not yet: it will try again the next time the app opens.</string>
+  <string name="qlottodc_in_both">The recording is already in the other note, but it could not be removed from this one. Free up some space and move it again: there will not be two of them.</string>
+</resources>

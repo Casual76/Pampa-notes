@@ -132,6 +132,23 @@ class LottoCRTest {
     for (wrong in listOf("", "  ", "casa mia", "ftp://casa", "http://chi:segreto@casa", "casa?x=1", "casa:70000", "casa/altro/..")) assertNull(wrong, ComputerLink.addressOf(wrong))
   }
 
+  /** Lotto DB · The key of the device is not ready for a moment, just after it has been unlocked: the code is asked for again, not forgotten until the app closes. */
+  @Test fun aKeyWhichIsNotReadyIsAskedForAgain() = runBlocking {
+    var ready = true
+    val cipher = object : SecretCipher {
+      override fun encrypt(plain: String) = Closed.encrypt(plain)
+      override fun decrypt(blob: String) = if (ready) Closed.decrypt(blob) else error("Keystore")
+    }
+    assertEquals(ComputerLink.Answer.LINKED, ComputerLink(app, cipher) { _, _ -> emptySet() }.link("casa:1", "", "segreto"))
+    val again = ComputerLink(app, cipher) { _, _ -> emptySet() }
+    ready = false
+    assertEquals("", again.computer()!!.code)
+    ready = true
+    assertEquals("segreto", again.computer()!!.code)
+    ready = false
+    assertEquals("read once, it is kept", "segreto", again.computer()!!.code)
+  }
+
   @Test fun itIsKeptOnlyWhenItAnswersAndItsCodeIsClosed() = runBlocking {
     val asked = mutableListOf<Pair<String, String>>()
     val link = link { address, code ->
