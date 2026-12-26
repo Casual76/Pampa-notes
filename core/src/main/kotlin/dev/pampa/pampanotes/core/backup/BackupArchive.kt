@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.core.backup
 
+import dev.pampa.pampanotes.core.files.LevelZip
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -119,7 +120,7 @@ object BackupArchive {
     var done = 0L
     var trailer = BackupTrailer()
 
-    ZipOutputStream(out.buffered()).use { zip ->
+    LevelZip(out.buffered()).use { zip ->
       zip.putNextEntry(ZipEntry(BackupEntries.MANIFEST))
       zip.write(json.encodeToString(BackupManifest.serializer(), manifest.copy(sealed = true)).toByteArray(Charsets.UTF_8))
       zip.closeEntry()

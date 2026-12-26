@@ -102,6 +102,9 @@ internal object VoiceConvert {
 
     fun finish() {
       require(samples > 0) { "No sound" }
+      // From Android 10 the encoder gives back whole frames only, and keeps what it is still looking at: without some silence after it the last word would stay in there.
+      val spoken = samples
+      write(ShortArray(((FRAME - spoken % FRAME) % FRAME + 2 * FRAME).toInt()))
       while (true) {
         checkCancelled()
         val index = codec.dequeueInputBuffer(WAIT_US)
@@ -117,7 +120,7 @@ internal object VoiceConvert {
         check(System.nanoTime() - asked < MAX_SILENCE_NS) { "The encoder has stopped" }
       }
       // Some encoders could put two frames together: then the times would not be true.
-      require(track >= 0 && frames * FRAME >= samples) { "No sound" }
+      require(track >= 0 && frames * FRAME >= spoken) { "No sound" }
       info.set(0, 0, frames * FRAME * 1_000_000L / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
       muxer.writeSampleData(track, ByteBuffer.allocateDirect(1), info)
       muxer.stop()
