@@ -1457,8 +1457,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   private suspend fun refresh() {
+    val before = catalog.notes.mapNotNullTo(hashSetOf()) { info -> info.id.takeIf { info.locked } }
     catalog = withContext(Dispatchers.IO) { store.catalog() }
     val (locked, open) = catalog.notes.partition { it.locked }
+    // Protected from somewhere else: nobody has said what is recorded in it. Of the open one it is known, and the others keep their own.
+    val protectedNow = locked.filter { it.id !in before }
+    val heard = session?.state?.value?.document
+    if (protectedNow.any { it.id != heard?.info?.id }) WaveformCache.clear()
+    else if (protectedNow.isNotEmpty()) heard?.let { WaveformCache.forget(it.audioDigests()) }
     reading.protect(locked.mapTo(hashSetOf()) { it.id }, open.mapTo(hashSetOf()) { it.id })
     listeningPlaces.protect(locked.mapTo(hashSetOf()) { it.id }, open.mapTo(hashSetOf()) { it.id })
     // D54 · The pane still holds the copy read before the note was protected.
@@ -1572,6 +1578,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     recoverBeforeChanges(listOf(id))
     context.noteRevisions(store, listOf(id))
     val note = withContext(Dispatchers.IO) { store.load(id) }
+    // Whatever comes of it: it can have been protected by somebody else since its voice was drawn.
+    if (note.info.locked) WaveformCache.forget(note.audioDigests())
     val folders = context.notebookFolders()
     folders.requireFolder(note.info.folderId)
     if (folders.inTrash(note.info.folderId) || note.info.trashedAt != null) throw UnclassifiedFolder()
@@ -1632,6 +1640,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         generation != null && generation == foregroundGeneration.value && inkWindow === ticket
       }) { ensureActive() }
     }
+    if (opening.document.info.locked) WaveformCache.forget(opening.document.audioDigests())
     val folders = context.notebookFolders()
     val info = opening.document.info
     folders.requireFolder(info.folderId)
@@ -2672,6 +2681,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private fun clearReference() {
     val previous = referenceDoc ?: return
+    if (previous.info.locked) WaveformCache.forget(previous.audioDigests())
     showReference(null)
     referenceDark = null
     saved.remove<Boolean>("referenceDark")
@@ -2982,8 +2992,6 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private fun clearSensitiveOverlaysAndCaches() {
     dropInkWindow()
-    // Anche la nota di riferimento può essere già stata sganciata. La LRU ha al massimo 256 voci.
-    WaveformCache.clear()
     conflictPromptOpen = false
     conflictDiffJob?.cancel()
     conflictDiffJob = null
@@ -2995,6 +3003,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (noteDetails?.first?.info?.locked == true && noteDetails?.first?.contentProtected == false) {
       noteDetails = null
     }
+    // What a protected note sounds like is never kept (D54). Only of the open one, which anybody may see, the shape stays: a
+    // lesson of four hours took half a minute to be read again after every look at another app.
+    val heard = session?.takeUnless { activeLocked || relocked || closingLocked }?.state?.value?.document
+    if (heard == null || heard.info.locked) WaveformCache.clear() else WaveformCache.keepOnly(heard.audioDigests())
     if (activeLocked) {
       // H7 / H1 / H2 / L4 · Chiude modali/anteprime sensibili e rimuove eventuali cache e bozze in chiaro della nota bloccata.
       savingIds = null
@@ -4941,7 +4953,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     context.notebookFolders().requireFolder(pending.folder)
     if (transcribe && (route == null || route != transcriptionRoute)) throw ChangedTranscriptionRoute()
     check(!transcribe || pending.documents.any { it.recordings.any { voice -> voice.canTranscribe } })
-    val created = withContext(Dispatchers.IO) { files.confirm(pending, transcribe, route) }
+    val created = try {
+      withContext(Dispatchers.IO) { files.confirm(pending, transcribe, route) }
+    } finally {
+      // They can be there even if something went wrong after, and then nobody says so.
+      for (note in pending.documents) if (note.info.locked) WaveformCache.forget(note.audioDigests())
+    }
     cancelImport()
     refresh()
     created.singleOrNull()?.let(::activate)
@@ -6128,9 +6145,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     while (true) {
       val generation = foregroundGeneration.filterNotNull().first()
       if (!canHear(active, part)) return emptyList()
-      val peaks = extract(active.noteId) {
-        foregroundGeneration.value == generation && canHear(active, part) && !activeLocked && !active.state.value.document.info.locked
-      }
+      // Finished behind another app it is good for when one comes back.
+      val peaks = extract(active.noteId) { canHear(active, part) && !activeLocked && !active.state.value.document.info.locked }
       // Un risultato invalidato lascia il produttore sospeso sul segnaposto fino al rientro, anche per stop brevi.
       if (foregroundGeneration.value != generation) continue
       return if (canHear(active, part)) peaks else emptyList()

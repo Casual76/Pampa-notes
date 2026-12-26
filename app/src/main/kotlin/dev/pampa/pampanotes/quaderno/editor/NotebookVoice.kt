@@ -681,7 +681,6 @@ private fun VoiceDetails(
   var compareWithCurrent by remember(recording.id, choice) { mutableStateOf(false) }
   var trimOpen by remember(recording.id) { mutableStateOf(false) }
   var copiedNotice by remember(recording.id, choice) { mutableStateOf(false) }
-  val playback by player.state.collectAsStateWithLifecycle()
   val work = rememberCoroutineScope()
   val original = correction.source
   if (original != null) {
@@ -840,6 +839,8 @@ private fun VoiceDetails(
         FluidButton(
           text = stringResource(R.string.qlottoc_bookmark_add),
           onClick = {
+            // Read when it is asked for: the player says where it is seven times a second.
+            val playback = player.state.value
             val activePart = playback.partId?.let { pid -> recording.parts.firstOrNull { it.id == pid } }
             val targetPart = activePart ?: recording.parts.first()
             val targetTime = if (activePart != null) playback.positionMs.coerceIn(0L, targetPart.durationMs)

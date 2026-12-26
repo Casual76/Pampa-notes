@@ -48,10 +48,19 @@ object TranscriptFormatter {
       cumulative += part.effectiveDurationMs
     }
 
+    // The passages are asked for from the first to the last: what ended before one of them is never looked at again. A
+    // lesson of four hours has forty thousand words and two thousand turns, and going back to the first word at each of
+    // them stopped the app for seconds.
+    val written = version.anchors
+    val anchors = if ((1 until written.size).all { written[it - 1].start <= written[it].start }) written else written.sortedBy { it.start }
+    var past = 0
     fun earliestTimestampMs(start: Int, end: Int): Long? {
+      while (past < anchors.size && anchors[past].end <= start) past++
       var best: Long? = null
-      for (anchor in version.anchors) {
-        if (anchor.end <= start || anchor.start >= end) continue
+      var next = past
+      while (next < anchors.size && anchors[next].start < end) {
+        val anchor = anchors[next++]
+        if (anchor.end <= start) continue
         val offset = partOffsets[anchor.audio.partId]
         val ms = if (offset != null) {
           offset.first + (anchor.audio.startMs - offset.second).coerceIn(0L, offset.third)

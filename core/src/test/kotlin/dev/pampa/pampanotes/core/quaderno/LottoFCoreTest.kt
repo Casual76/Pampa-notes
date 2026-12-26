@@ -313,6 +313,44 @@ class LottoFCoreTest {
     assertTrue("Timestamp oltre trimEndMs deve fermarsi a 00:07: $clampedTxt", clampedTxt.contains("[00:07]"))
   }
 
+  /** Copying what was said in a long lesson looked at each word once for every turn of the voices: seconds of a still app. */
+  @Test fun transcriptOfALongLessonLooksAtEachWordOnlyOnce() {
+    val words = 40_000
+    val text = buildString { repeat(words) { append("voce").append(if (it % 20 == 19) '\n' else ' ') } }
+    var seen = 0L
+    val anchors = List(words) { TextAnchor(it * 5, it * 5 + 4, AudioAnchor("p1", it * 300L, it * 300L + 280L)) }
+    val counted = object : AbstractList<TextAnchor>() {
+      override val size get() = anchors.size
+      override fun get(index: Int): TextAnchor { seen++; return anchors[index] }
+    }
+    val asset = Asset("a".repeat(64), 1000L, "audio/wav")
+    val spoken = Recording("r1", "Lezione", parts = listOf(RecordingPart("p1", asset, words * 300L)))
+    val turns = List(words / 20) { VoiceSpan(it * 100, it * 100 + 99, "p1", if (it % 2 == 0) "Docente" else "Studente") }
+    for (voices in listOf(turns, emptyList())) {
+      seen = 0L
+      val out = TranscriptFormatter.format(spoken, RecordingVersion("v1", text, "locale", counted, voices), TranscriptExportFormat.PLAIN_TEXT)
+      assertTrue(out, out.contains("[01:00] "))
+      assertTrue(out.trimEnd().endsWith("voce"))
+      assertEquals(words / 20, out.lines().count { it.startsWith("[") })
+      assertTrue("$seen", seen <= 10L * words)
+    }
+  }
+
+  /** The words are asked for in the order of the text, but nothing says that they are written in it, nor that they do not overlap. */
+  @Test fun transcriptMinutesDoNotDependOnTheOrderOfTheWords() {
+    val asset = Asset("a".repeat(64), 1000L, "audio/wav")
+    val spoken = Recording("r1", "Lezione", parts = listOf(RecordingPart("p1", asset, 100_000L)))
+    val text = "Uno due.\nTre quattro.\nCinque."
+    val anchors = listOf(
+      TextAnchor(9, 12, AudioAnchor("p1", 30_000L, 31_000L)), TextAnchor(0, 20, AudioAnchor("p1", 20_000L, 40_000L)),
+      TextAnchor(4, 7, AudioAnchor("p1", 5_000L, 6_000L)), TextAnchor(22, 28, AudioAnchor("p1", 50_000L, 51_000L)),
+    )
+    val out = TranscriptFormatter.format(spoken, RecordingVersion("v1", text, "locale", anchors), TranscriptExportFormat.PLAIN_TEXT)
+    assertTrue(out, out.contains("[00:05] Uno due."))
+    assertTrue(out, out.contains("[00:20] Tre quattro."))
+    assertTrue(out, out.contains("[00:50] Cinque."))
+  }
+
   @Test fun missingMediaReportCategorizesPdfImageAudioAndOriginalDeterministically() {
     val (_, pdfAsset) = dummyAsset("m.pdf", "%PDF-1.4\n".encodeToByteArray(), "application/pdf")
     val (_, imgAsset) = dummyAsset("m.png", byteArrayOf(1, 2, 3, 4), "image/png")

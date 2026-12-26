@@ -49,6 +49,8 @@ import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
 import dev.pampa.pampanotes.core.quaderno.storage.StaleRevision
 import dev.pampa.pampanotes.core.quaderno.storage.UnsupportedDocument
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.voiceexport.WaveformCache
+import dev.pampa.pampanotes.quaderno.voiceexport.audioDigests
 import java.io.File
 import java.io.IOException
 import java.nio.charset.Charset
@@ -366,7 +368,12 @@ internal class NotebookFiles(
           val review = ImportPreview(temp, folder, prepared.documents, emptyMap(), IncomingKind.PORTABLE, portable = prepared)
           if (review.unverifiedRecordings > 0 ||
             reviewVoice && prepared.documents.any { it.recordings.any { voice -> voice.canTranscribe } }) return review
-          return ImportPreview(temp, folder, prepared.commit(store, folder) { task.ensureActive() }, emptyMap(), IncomingKind.PUBLISHED)
+          val stored = try {
+            prepared.commit(store, folder) { task.ensureActive() }
+          } finally {
+            for (note in prepared.documents) if (note.info.locked) WaveformCache.forget(note.audioDigests())
+          }
+          return ImportPreview(temp, folder, stored, emptyMap(), IncomingKind.PUBLISHED)
         }
         if (WordHtml.isWord(source)) {
           val original = Asset(NotebookArchive.sha256(source), source.length(), NotebookFormat.WORD.mime)

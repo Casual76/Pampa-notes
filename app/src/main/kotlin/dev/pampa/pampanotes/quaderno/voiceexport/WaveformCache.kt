@@ -29,5 +29,9 @@ internal object WaveformCache {
     if (digests.isNotEmpty()) entries.keys.removeAll { it.sha256 in digests }
   }
 
+  @Synchronized fun keepOnly(digests: Set<String>) {
+    entries.keys.retainAll { it.sha256 in digests }
+  }
+
   @Synchronized fun clear() = entries.clear()
 }

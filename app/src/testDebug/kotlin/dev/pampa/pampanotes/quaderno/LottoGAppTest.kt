@@ -840,7 +840,8 @@ class LottoGWaveformLockAppTest {
             assertEquals(!locked, allowed())
             if (++attempts == 1) {
               release.await()
-              assertFalse(allowed())
+              // Finished behind another app, the shape of an ordinary note is kept, and is there when one comes back.
+              assertEquals(!locked, allowed())
               List(16) { 1f }
             } else values
           }
@@ -858,9 +859,13 @@ class LottoGWaveformLockAppTest {
     }
     interrupt(locked = false)
     assertEquals(AudioWaveform.extractFromFile(file, 1000), runBlocking { model.loadRecordingWaveform(part) })
+    val drawn = WaveformCache.Key(asset.sha256, 64, 1000)
+    rule.runOnUiThread { model.onAppBackground(); model.onAppResume() }
+    assertNotNull("a look at another app does not cost the whole lesson again", WaveformCache.read(drawn) { true })
     rule.runOnUiThread { model.toggleActiveNoteLock(auth) }
     awaitIdle()
     assertTrue(store.inspect(note.info.id).info.locked)
+    assertNull(WaveformCache.read(drawn) { true })
     interrupt(locked = true)
     rule.runOnUiThread { model.close() }
     awaitIdle()
@@ -949,6 +954,63 @@ class LottoGWaveformLockAppTest {
     cache(part)
     rule.runOnUiThread { model.onAppBackground() }
     assertNull(cached(part))
+    rule.runOnUiThread { model.close() }
+    awaitIdle()
+  }
+
+  /** Lotto CY · The shape stays for the note which is open and which anybody may see, and for no other. */
+  @Test fun afterALookAtAnotherAppOnlyTheOpenNoteIsStillDrawn() {
+    val store = NotebookStore(File(app.filesDir, "quaderno"))
+    val files = List(3) { i -> temp.newFile().apply { writeBytes(ByteArray(128) { i.toByte() }) } }
+    val parts = files.map { RecordingPart(asset = Asset(NotebookArchive.sha256(it), it.length(), "audio/mp4"), durationMs = 1000) }
+    val assets = parts.map { it.asset.sha256 }.zip(files).toMap()
+    fun note(title: String, part: RecordingPart, locked: Boolean = false) =
+      store.save(NotebookDocument(info = NoteInfo(title = title, locked = locked), recordings = listOf(Recording(parts = listOf(part)))), assets)
+    val lesson = note("Lezione", parts[0])
+    val other = note("Altra", parts[1])
+    val secret = note("Diario", parts[2], locked = true)
+    val copy = note("Copia della lezione", parts[0], locked = true)
+    launch()
+    fun away() = rule.runOnUiThread { model.onAppBackground(); model.onAppResume() }
+    rule.runOnUiThread { model.open(lesson.info.id, auth) }
+    awaitIdle()
+    parts.forEach(::cache)
+    away()
+    assertEquals(values, cached(parts[0]))
+    assertNull(cached(parts[1]))
+    assertNull(cached(parts[2]))
+    // Beside it a protected note with the same voice: when that one goes, its shape goes too.
+    rule.runOnUiThread { model.openReference(copy.info.id, auth) }
+    awaitIdle()
+    assertEquals(copy.info.id, model.referenceDoc?.info?.id)
+    cache(parts[0])
+    away()
+    assertNull(model.referenceDoc)
+    assertNull(cached(parts[0]))
+    rule.runOnUiThread { model.close() }
+    awaitIdle()
+
+    // Protected by somebody else, who does not tell this screen.
+    cache(parts[1])
+    NotebookStore(File(app.filesDir, "quaderno")).run { save(load(other.info.id).let { it.copy(info = it.info.copy(locked = true)) }) }
+    rule.runOnUiThread { model.renameNote(lesson.info.id, "Lezione 2") }
+    awaitIdle()
+    assertNull(cached(parts[1]))
+    cache(parts[2])
+    rule.runOnUiThread { model.open(secret.info.id, auth) }
+    awaitIdle()
+    assertNull(cached(parts[2]))
+    // While a protected note is still leaving the screen nothing is kept.
+    rule.runOnUiThread { model.switchTo(lesson.info.id, auth) }
+    awaitIdle()
+    assertEquals(lesson.info.id, model.session?.noteId)
+    cache(parts[0])
+    away()
+    assertNull(cached(parts[0]))
+    rule.runOnUiThread { model.settled() }
+    cache(parts[0])
+    away()
+    assertEquals(values, cached(parts[0]))
     rule.runOnUiThread { model.close() }
     awaitIdle()
   }
