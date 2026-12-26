@@ -16,6 +16,7 @@ internal object InkJournalCodec {
   private const val STOP = 2
   private const val PLAN = 3
   private const val ADD_WITH_WIDTH = 4
+  private const val EDIT = 5
   private const val HASH_BYTES = 32
   private const val FRAME_OVERHEAD = 8 + HASH_BYTES // sequence, length, chained SHA-256
   private const val MAX_BODY = InkBlocks.MAX_BYTES + 256
@@ -110,6 +111,15 @@ internal object InkJournalCodec {
         writeByte(STOP)
         writeLong(record.command)
       }
+      is Edit -> {
+        require(record.removed.size <= MAX_RECORDS)
+        writeByte(EDIT)
+        writeLong(record.updatedAt)
+        writeBoolean(record.separate)
+        writeFloat(record.height ?: 0f)
+        writeInt(record.removed.size)
+        record.removed.forEach { writeUTF(it) }
+      }
       is Receipt -> {
         writeByte(PLAN)
         writeLong(record.through)
@@ -134,6 +144,13 @@ internal object InkJournalCodec {
         Addition(command, page, height, updated, stroke, width).also { it.validate() }
       }
       STOP -> Barrier(command)
+      EDIT -> {
+        val separate = readBoolean()
+        val height = readFloat().takeUnless { it == 0f }
+        val removed = linkedSetOf<String>()
+        repeat(readInt().also { require(it in 0..MAX_RECORDS) }) { require(removed.add(readUTF())) }
+        Edit(command, separate, removed, height)
+      }
       PLAN -> Receipt(command, index(), hash())
       else -> throw IllegalArgumentException("Unknown ink journal record")
     }
@@ -142,7 +159,7 @@ internal object InkJournalCodec {
   }
 
   /**
-   * Writers keep hashes and counters only. The physical chain includes barriers and receipts.
+   * Writers retain no points. The physical chain includes barriers and receipts.
    * A separate prefix hash covers just the base and commands, independent of when a plan arrived.
    */
   class Cursor(private val base: Base) {
@@ -153,7 +170,10 @@ internal object InkJournalCodec {
       private set
     var barrier: Long? = null
       private set
+    var edit: Edit? = null
+      private set
     val receipts = linkedMapOf<Index, Receipt>()
+    val nextCommand get() = base.afterCommand + prefixes.size
 
     private fun offset(command: Long): Int {
       require(command > base.afterCommand && command - base.afterCommand <= prefixes.size)
@@ -161,6 +181,7 @@ internal object InkJournalCodec {
     }
 
     fun prefix(command: Long): String {
+      if (command == base.afterCommand && edit != null) return prefixes.first()
       val position = offset(command)
       require(position < prefixes.size)
       return prefixes[position]
@@ -169,6 +190,14 @@ internal object InkJournalCodec {
     /** False only for an identical retry. Duplicate frames on disk are always invalid. */
     private fun accept(record: Record, body: ByteArray): Boolean {
       when (record) {
+        is Edit -> {
+          require(head.count == 0 && record.updatedAt >= 0)
+          require(record.removed.all(NotebookDocument::validId))
+          require(record.height == null || record.height in 1f..10_000_000f)
+          require(!record.separate || record.removed.isEmpty() && record.height == null)
+          edit = record
+          prefixes[0] = sha256(body, prefixes.first())
+        }
         is Addition -> {
           val position = offset(record.command)
           val hash = sha256(body, prefixes[position - 1])
@@ -187,6 +216,7 @@ internal object InkJournalCodec {
           barrier = record.command
         }
         is Receipt -> {
+          require(edit?.separate != true)
           require(record.candidate.revision > base.index.revision && record.prefixSha256 == prefix(record.through))
           val previous = receipts.putIfAbsent(record.candidate, record)
           if (previous != null) {

@@ -1788,6 +1788,7 @@ class NotebookSession private constructor(
       return false
     }
     finished = true
+    inkCopied = true
     if (inkRecorder != null) writer.launch { inkRecorder.release(retire = true); writer.cancel() }
     else writer.cancel()
     for ((part, clean) in pendingCleanup) if (part !in leave) runCatching { clean() }
@@ -1804,12 +1805,15 @@ class NotebookSession private constructor(
     return true
   }
 
+  /** The strokes are in a copy already: whoever lets go of the journal first must not leave them to be offered again. */
+  @Volatile private var inkCopied = false
+
   /** Called by the owner after detaching the editor. It can outlive the UI during the last write. */
   suspend fun releaseInk() {
     val ink = inkRecorder ?: return
     withContext(Dispatchers.IO) {
       flush()
-      ink.release()
+      ink.release(retire = inkCopied)
     }
   }
 

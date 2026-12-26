@@ -91,6 +91,31 @@ class InkRecoveryTest {
     assertTrue(privateDir.walk().none { it.isFile })
   }
 
+  // Previously a surviving directory between the two renames was never considered at startup.
+  @Test fun aReplacementWinsOnlyAfterThePreviousDirectoryHasGone() {
+    NotebookStore(library).save(seed)
+    start()
+    val active = privateDir.walk().single { it.name == "note" }
+    val next = active.resolveSibling(".writing.note")
+    val scope = InkJournalCodec.readHead(active.resolve(".ink-note.head").readBytes()).base.scope
+    fun stage() {
+      check(next.mkdir())
+      InkJournal(next, scope) { true }.start(Base(scope, UUID.randomUUID(), identity())).append(listOf(first))
+    }
+    stage()
+    assertEquals(2, recover().restoredStrokes)
+    assertFalse(next.exists())
+    val store = NotebookStore(library)
+    store.save(store.load("note").copy(pages = listOf(page)))
+    start()
+    stage()
+    check(active.renameTo(active.resolveSibling(".retired.note.${UUID.randomUUID()}")))
+    assertEquals(1, recover().restoredStrokes)
+    assertEquals(listOf(first.stroke), store.load("note").pages.single().strokes)
+    assertEquals(InkRecoveryReport(), recover())
+    assertTrue(privateDir.walk().none { it.isFile })
+  }
+
   @Test fun sameRevisionDifferentTitleAndLaterDivergenceDoNotReceiveAnything() {
     val store = NotebookStore(library)
     val saved = store.save(seed)

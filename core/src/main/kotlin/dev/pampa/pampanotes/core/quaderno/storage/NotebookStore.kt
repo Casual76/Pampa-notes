@@ -383,20 +383,23 @@ class NotebookStore internal constructor(
       }
       lease.checkOwner()
       if (snapshot.barrier != null) return ReconciledInk(interrupted = true)
-      if (snapshot.additions.isEmpty()) return ReconciledInk()
       val divergent = installed != snapshot.base.index && snapshot.receipts.none { it.candidate == installed }
       val prefix = if (divergent) 0 else snapshot.installedPrefix(installed)
       val count = snapshot.additions.size - prefix
-      if (count == 0) return ReconciledInk()
+      val edit = snapshot.edit?.takeIf { installed == snapshot.base.index }
+      if (count == 0 && (edit == null || edit.separate)) return ReconciledInk()
+      fun separate(): ReconciledInk {
+        if (!allowed(entry.info)) throw SecurityException("Ink recovery unavailable")
+        if (count == 0) return ReconciledInk(interrupted = true)
+        lease.setAside(InkRun(snapshot.base.session, prefix))
+        return ReconciledInk(interrupted = true, aside = true)
+      }
+      if (divergent || edit?.separate == true) return separate()
       // Decoding and then serializing a very large text body can require several UTF-8/UTF-16 buffers.
       // Keep the drawings separate on small heaps and leave the installed PN untouched.
       val body = NotebookArchive.blob(checkNotNull(entry.indexRecord).content)
       val bytes = checkNotNull(zip.getEntry(body)).size
-      if (divergent || bytes > inkRewriteBudget) {
-        if (!allowed(entry.info)) throw SecurityException("Ink recovery unavailable")
-        lease.setAside(InkRun(snapshot.base.session, prefix))
-        return ReconciledInk(interrupted = true, aside = true)
-      }
+      if (bytes > inkRewriteBudget) return separate()
       val note = NotebookArchive.read(zip, NotebookArchive.Profile.PRIVATE, verifyAssets = false) {
         if (!allowed(entry.info)) throw SecurityException("Ink recovery unavailable")
       }.single()
@@ -404,11 +407,10 @@ class NotebookStore internal constructor(
         snapshot.replay(note, installed) ?: return ReconciledInk()
       } catch (_: IllegalArgumentException) {
         // Beyond the limit of points, for instance. No later attempt can end otherwise, and waiting would close the note for good.
-        lease.setAside(InkRun(snapshot.base.session, prefix))
-        return ReconciledInk(interrupted = true, aside = true)
+        return separate()
       }
       val writer = journal.start(snapshot.base)
-      val through = snapshot.additions.last().command
+      val through = snapshot.additions.lastOrNull()?.command ?: snapshot.base.afterCommand
       PendingInk(replay, installed, count) { writer.receipt(through, it, recovery = true) }
     }
     lease.checkOwner()

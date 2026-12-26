@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 internal class SupersededInkSnapshot(cause: Exception) : IOException(cause)
 
 /**
- * The UI offers immutable, already accepted additions. Only the PN writer can take both the store
+ * The UI offers immutable pages and additions. Only the PN writer can take both the store
  * lock and [disk], in that order. The independent pump never opens a PN or waits on the editor.
  */
 internal class InkRecorder(
@@ -23,16 +23,23 @@ internal class InkRecorder(
 ) {
   private val noteId = initial.info.id
   private class Pending(val change: Addition, val timeNs: Long)
-  private val queue = ArrayDeque<Pending>()
+  private val gate = Any()
+  private var queue = ArrayDeque<Pending>()
+  private var tip = initial
+  private var tipNumber = 0L
+  // Also what was not accepted: once the disk answers again the comparison starts from here.
+  private var newest = initial
+  private var newestNumber = 0L
+  private var refresh = false
   // Commands about the voice have no record. The numbers of the run skip them and stay contiguous.
   private val aboutVoice = ArrayDeque<Long>()
 
-  // Only short operations under queue. A gap stops additions, but a subsequent undo must still invalidate the run.
+  // Only short operations under gate. A change of protection stops even the comparison of pages.
   private var latest = 0L
   private var after = 0L
   private var queuedPoints = 0
-  private var accepting = initial.canJournalInk() && initial.inkIndex() != null
-  private var began = false
+  private var enabled = initial.canJournalInk() && initial.inkIndex() != null
+  private var accepting = enabled
   private var needBarrier = false
   private var overflow = false
   private var pumping = false
@@ -41,9 +48,20 @@ internal class InkRecorder(
   // Only I/O workers take disk.
   private val disk = Any()
   private var expected = initial.inkIndex()
-  private var planned: Pair<Long, Index>? = null
+  private var installed = initial
+  private class Plan(val number: Long, val index: Index, val document: NotebookDocument)
+  private var planned: Plan? = null
+  private var mixed = false
+  private var recorded = initial
+  /** The runs hold all of [recorded]. After a failure it can be ahead of them: more strokes in a branch are not a loss, fewer are. */
+  private var intact = true
+  /** What the runs say of their own strokes: only for a copy, or for the note. */
+  private var apart = false
+  private var aheadApart = false
   private var lease: InkRecovery.Lease? = null
   private var writer: InkJournal.Writer? = null
+  private var fallback: InkRun? = null
+  private var fallbackThrough = 0L
   // A candidate with none of the run in it, such as the voice alone, cannot have a receipt: those begin at one
   // addition. Until it is installed or refused, the same additions also go into a run over that candidate.
   private var candidate: Index? = null
@@ -56,18 +74,27 @@ internal class InkRecorder(
     scope: CoroutineScope, command: Long, note: NotebookDocument, append: NotePage?, timeNs: Long,
     voice: Boolean = false,
   ) {
-    synchronized(queue) {
+    synchronized(gate) {
       latest = command
-      if (detached) return
-      if (voice) {
-        aboutVoice.addLast(command)
-        return
+      if (detached || !enabled) return
+      if (!voice) {
+        newest = note
+        newestNumber = command - aboutVoice.size
       }
       val stroke = append?.strokes?.lastOrNull()
-      if (stroke == null || !note.canJournalInk()) {
+      if (!note.canJournalInk()) {
+        enabled = false
         accepting = false
-        if (!began || needBarrier) return
         needBarrier = true
+      } else if (voice) {
+        aboutVoice.addLast(command)
+        return
+      } else if (stroke == null) {
+        // One immutable snapshot supersedes the pending queue, including earlier edits and undos.
+        queue = ArrayDeque()
+        queuedPoints = 0
+        refresh = true
+        accepting = true
       } else if (!accepting) {
         return
       } else if (queue.size >= MAX_PENDING || stroke.points.size > InkJournalCodec.MAX_POINTS - queuedPoints) {
@@ -75,10 +102,13 @@ internal class InkRecorder(
         accepting = false
         overflow = true
       } else {
-        began = true
         queue.addLast(Pending(Addition(command - aboutVoice.size, append.id, append.height, note.info.updatedAt, stroke,
           append.width), timeNs))
         queuedPoints += stroke.points.size
+      }
+      if (accepting) {
+        tip = note
+        tipNumber = command - aboutVoice.size
       }
       if (pumping) return
       pumping = true
@@ -86,8 +116,8 @@ internal class InkRecorder(
     scope.launch {
       while (true) {
         synchronized(disk) { drainGroup() }
-        synchronized(queue) {
-          if (queue.isEmpty() && !needBarrier && !overflow) {
+        synchronized(gate) {
+          if (queue.isEmpty() && !refresh && !needBarrier && !overflow) {
             pumping = false
             return@launch
           }
@@ -96,19 +126,26 @@ internal class InkRecorder(
     }
   }
 
-  private fun start(): InkJournal.Writer {
+  private fun owner(): InkRecovery.Lease {
+    lease?.let { return it }
     val acquired = checkNotNull(recovery.claim(noteId))
     try {
-      val journal = acquired.create()
+      acquired.create()
       lease = acquired
-      val run = journal.start(Base(acquired.scope, UUID.randomUUID(), checkNotNull(expected), after))
-      writer = run
-      candidate?.let(::branch)
-      return run
+      return acquired
     } catch (failure: Exception) {
-      if (lease == null) acquired.close()
+      acquired.close()
       throw failure
     }
+  }
+
+  private fun start(): InkJournal.Writer {
+    val acquired = owner()
+    val run = acquired.existing().start(Base(acquired.scope, UUID.randomUUID(), checkNotNull(expected), after))
+    writer = run
+    apart = false
+    candidate?.let(::branch)
+    return run
   }
 
   /** The run so far, over a candidate which has none of it. Without a run, [start] comes back here. */
@@ -122,16 +159,18 @@ internal class InkRecorder(
   }
 
   private fun leaveAhead() {
-    if (ahead != null) checkNotNull(lease).dropAhead()
+    if (ahead == null) return
     ahead = null
+    checkNotNull(lease).dropAhead()
   }
 
   /** The candidate is installed while the pen goes on: its run becomes the only one. */
   private fun advance() {
-    if (ahead == null) return
+    val next = ahead ?: return
     try {
-      val journal = checkNotNull(lease).advance()
-      writer = journal.start(checkNotNull(journal.read()).base)
+      check(next.base.index == expected)
+      writer = checkNotNull(lease).advance().start(next.base)
+      apart = aheadApart
     } catch (_: Exception) {
       stopAdditions()
     }
@@ -141,20 +180,24 @@ internal class InkRecorder(
   private fun warn() { runCatching { store.onInkUnavailable?.invoke() } }
 
   private fun stopAdditions() {
-    synchronized(queue) {
-      accepting = false
-      queue.clear()
-      queuedPoints = 0
+    synchronized(gate) {
+      if (!refresh) {
+        accepting = false
+        queue.clear()
+        queuedPoints = 0
+      }
     }
     warn()
   }
 
   private fun invalidate() {
-    if (sealed) return
+    if (sealed && fallback == null) return
     invalidationPending = true
     try {
-      leaveAhead()
-      writer?.barrier(durable + 1)
+      forgetFallback()
+      ahead = null
+      lease?.dropAhead()
+      writer?.stop() ?: lease?.retire()
       sealed = true
     } catch (_: Exception) {
       warn()
@@ -169,57 +212,186 @@ internal class InkRecorder(
       }
     }
     invalidationPending = false
-    synchronized(queue) { began = false }
+  }
+
+  private fun forgetFallback() {
+    val run = fallback ?: return
+    checkNotNull(lease).finishSeparate(run)
+    fallback = null
+  }
+
+  /**
+   * The disk refused even the replacement. The previous run may include undone ink: offer it only apart.
+   * [over]: the candidate has its new run already, and is right without it.
+   */
+  private fun preservePrevious(over: Boolean) {
+    val owner = lease ?: return
+    if (writer == null) return
+    try {
+      owner.present() // Discard incomplete staging before moving the original out of its path.
+      if (!over) {
+        owner.dropAhead()
+        ahead = null
+      }
+      val previous = checkNotNull(owner.existing().read())
+      val prefix = previous.installedPrefix(checkNotNull(expected))
+      if (previous.barrier == null && prefix < previous.additions.size) {
+        val run = InkRun(previous.base.session, prefix)
+        owner.setAside(run)
+        fallback = run
+        fallbackThrough = durable
+        writer = null
+        sealed = true
+      } else invalidate()
+    } catch (_: Exception) {
+      invalidate()
+    }
+  }
+
+  /** A receipt cannot describe a candidate which includes an undone stroke. Keep its own difference. */
+  private fun branch(plan: Plan, changes: InkChanges) {
+    if (writer == null && !changes.hasInk) return
+    // Alone, a run over a candidate which was never installed would be taken for the good one.
+    if (writer == null) replacePrimary(recorded.inkChangesSince(installed))
+    try {
+      ahead = owner().replace(plan.index, changes, forward = true)
+      aheadApart = changes.apart
+    } catch (failure: Exception) {
+      // The new primary already has the survivors. A different installed index will send them aside.
+      ahead = null
+      lease?.dropAhead()
+      throw failure
+    }
+    if (changes.full) stopAdditions()
+  }
+
+  private fun replacePrimary(changes: InkChanges) {
+    writer = owner().replace(checkNotNull(expected), changes, forward = false)
+    apart = changes.apart
+  }
+
+  private fun rewrite(note: NotebookDocument) {
+    val again = mixed && intact && note.sameInk(recorded)
+    mixed = true
+    candidate = null
+    val changes = note.inkChangesSince(installed)
+    val plan = planned
+    val next = plan?.let { note.inkChangesSince(it.document) }
+    // Typing on its own needs no journal. The first subsequent pen lift comes back here.
+    if (writer == null && !changes.hasInk && next?.hasInk != true) {
+      forgetFallback()
+      return
+    }
+    // A letter changes none of this. Writing every stroke again for each one would hold up the note which is being saved.
+    if (again && !changes.full && next?.full != true && writer?.base?.index == expected && changes.apart == apart &&
+      (plan == null || ahead?.base?.index == plan.index && next?.apart == aheadApart)) return
+    // The candidate has to have its own run before the receipt which describes it goes away with the old primary.
+    var refused: Exception? = null
+    var over = false
+    if (plan != null && writer != null) try {
+      branch(plan, checkNotNull(next))
+      over = true
+    } catch (failure: Exception) {
+      refused = failure
+    }
+    try {
+      replacePrimary(changes)
+    } catch (failure: Exception) {
+      preservePrevious(over)
+      throw failure
+    }
+    sealed = false
+    invalidationPending = false
+    forgetFallback()
+    if (plan != null && !over && refused == null) branch(plan, checkNotNull(next))
+    if (changes.full) stopAdditions()
+    refused?.let { throw it }
   }
 
   private fun drainGroup(): Boolean {
-    var stop = false
-    var warnOverflow = false
-    val batch = synchronized(queue) {
-      if (queue.isEmpty()) {
-        if (!needBarrier && !overflow) return false
-        stop = needBarrier
-        needBarrier = false
-        warnOverflow = overflow
-        overflow = false
-        emptyList()
-      } else List(minOf(queue.size, InkJournalCodec.MAX_GROUP)) {
-        queue.removeFirst().also { queuedPoints -= it.change.stroke.points.size }
-      }
+    val stop: Boolean
+    val warnOverflow: Boolean
+    val rebuild: Boolean
+    val note: NotebookDocument
+    val through: Long
+    val batch = synchronized(gate) {
+      if (queue.isEmpty() && !refresh && !needBarrier && !overflow) return false
+      stop = needBarrier
+      needBarrier = false
+      warnOverflow = overflow
+      overflow = false
+      rebuild = refresh || mixed && writer == null && queue.isNotEmpty()
+      refresh = false
+      note = tip
+      through = tipNumber
+      queuedPoints = 0
+      queue.also { queue = ArrayDeque() }
     }
     if (warnOverflow) warn()
-    if (stop) invalidate()
-    if (batch.isEmpty()) return true
+    if (stop) {
+      invalidate()
+      return true
+    }
     try {
-      val group = batch.map { it.change }
-      (writer ?: start()).append(group)
-      ahead?.append(group)
-      durable = batch.last().change.command
+      if (rebuild) {
+        rewrite(note)
+        durable = through
+      } else {
+        for (items in batch.chunked(InkJournalCodec.MAX_GROUP)) {
+          val group = items.map { it.change }
+          if (mixed) checkNotNull(writer).appendTail(group) else (writer ?: start()).append(group)
+          try {
+            if (mixed) ahead?.appendTail(group) else ahead?.append(group)
+          } catch (failure: Exception) {
+            // A shorter branch must not take precedence over the complete primary.
+            leaveAhead()
+            throw failure
+          }
+          durable = group.last().command
+        }
+      }
+      recorded = note
+      intact = true
       if (durations != null) {
         val end = System.nanoTime()
         for (item in batch) durations.record(end - item.timeNs)
       }
-      runCatching { store.observeInkCommit?.invoke(durable) }
+      if (batch.isNotEmpty()) runCatching { store.observeInkCommit?.invoke(durable) }
     } catch (_: Exception) {
+      if (!rebuild) recorded = note
+      intact = false
       stopAdditions()
     }
     return true
   }
 
+  /** The number of [command] in the runs, which skip the voice. */
+  private fun position(command: Long) = synchronized(gate) {
+    val voices = aboutVoice.binarySearch(command)
+    command - if (voices < 0) -voices - 1 else voices + 1
+  }
+
   /** A PN candidate must name its exact prefix even if the pump has already gone further. */
-  private fun beforePublication(number: Long, index: Index) = synchronized(disk) {
-    val through = synchronized(queue) { number - aboutVoice.count { it <= number } }
+  private fun beforePublication(plan: Plan) = synchronized(disk) {
+    val through = position(plan.number)
+    // Reaching a new plan proved that the previous candidate was not installed.
+    planned = null
+    candidate = null
     while (durable < through && drainGroup()) { /* drain through the snapshot */ }
     if (invalidationPending) invalidate()
-    candidate = null
+    if (through > durable) runCatching { leaveAhead() }.onFailure { warn() }
     if (!sealed && through in after..durable) {
       try {
-        if (through > after) {
-          checkNotNull(writer).receipt(through, index)
+        if (mixed) {
+          val changes = if (through == durable) InkChanges(null, emptyList(), false)
+            else recorded.inkChangesSince(plan.document)
+          branch(plan, changes)
+        } else if (through > after) {
+          checkNotNull(writer).receipt(through, plan.index)
           leaveAhead()
         } else {
-          branch(index)
-          candidate = index
+          branch(plan.index)
+          candidate = plan.index
         }
       } catch (failure: Exception) {
         // Freeze before dropping disk. No newer durable record may be left behind without its receipt.
@@ -227,55 +399,88 @@ internal class InkRecorder(
         if (through < durable) throw SupersededInkSnapshot(failure)
       }
     }
-    planned = number to index
+    planned = plan
   }
 
   /** A delayed readback may match the logical note but carry a different private receipt. */
   fun reconcile(revision: Long) {
-    val index = planned?.second?.takeIf { it.revision == revision } ?: throw StaleRevision()
+    val index = planned?.index?.takeIf { it.revision == revision } ?: throw StaleRevision()
     recovery.checkGeneration()
     store.verifyInkIndex(noteId, index)
     // The full save checks this fingerprint again under the document lock.
-    synchronized(disk) { expected = index }
+    synchronized(disk) {
+      expected = index
+      installed = checkNotNull(planned).document
+    }
   }
 
   fun save(
     number: Long, document: NotebookDocument, assets: Map<String, File>, prepared: (Long) -> Unit,
   ): NotebookDocument {
     val base = expected?.takeIf { it.revision == document.revision }
-    val retry = planned?.takeIf { it.first == number }?.second
-    val result = store.saveInk(document, assets, prepared, recovery, base, retry) { beforePublication(number, it) }
+    val retry = planned?.takeIf { it.number == number }?.index
+    val result = store.saveInk(document, assets, prepared, recovery, base, retry) {
+      beforePublication(Plan(number, it, document))
+    }
     synchronized(disk) {
+      installed = result
       expected = result.inkIndex()
       planned = null
-      val caughtUp = synchronized(queue) {
+      val caughtUp = synchronized(gate) {
         (number == latest).also { caught ->
           if (caught) {
             queue.clear()
             queuedPoints = 0
             overflow = false
             needBarrier = false
-            began = false
+            tip = result
+            newest = result
+            refresh = false
             aboutVoice.clear()
             after = number
-            accepting = result.canJournalInk() && expected != null
+            enabled = result.canJournalInk() && expected != null
+            accepting = enabled
           }
         }
       }
       if (caughtUp) {
         closeFile(retire = true)
+        recorded = result
+        intact = true
+        mixed = false
         durable = number
         sealed = false
         invalidationPending = false
-      } else if (candidate != null) advance()
+      } else {
+        advance()
+        candidate = null
+        // The installed note has every stroke of the run which had to be put aside, without the undone ones.
+        if (position(number) >= fallbackThrough) runCatching { forgetFallback() }.onFailure { warn() }
+        resume()
+      }
       candidate = null
     }
     return result
   }
 
+  /** The disk has just taken a whole note: whatever had stopped the journal, the pen is still writing. */
+  private fun resume() {
+    synchronized(gate) {
+      if (detached || !enabled || accepting) return
+      queue = ArrayDeque()
+      queuedPoints = 0
+      overflow = false
+      tip = newest
+      tipNumber = newestNumber
+      refresh = true
+      accepting = true
+    }
+    drainGroup()
+  }
+
   /** An editor going away after a failed save leaves its verified prefix for the next process. */
   fun release(retire: Boolean = false) = synchronized(disk) {
-    synchronized(queue) { detached = true }
+    synchronized(gate) { detached = true }
     while (drainGroup()) { /* last accepted commands */ }
     if (invalidationPending) invalidate()
     closeFile(retire)
@@ -283,7 +488,12 @@ internal class InkRecorder(
 
   private fun closeFile(retire: Boolean) {
     try {
-      lease?.use { if (retire) it.retire() }
+      lease?.use {
+        if (retire) {
+          forgetFallback()
+          it.retire()
+        }
+      }
     } catch (_: Exception) {
       // The note is already published or purged. Stale cleanup is retried at the next opening.
       warn()

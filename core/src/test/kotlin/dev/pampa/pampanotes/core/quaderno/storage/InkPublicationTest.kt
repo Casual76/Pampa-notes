@@ -169,6 +169,111 @@ class InkPublicationTest {
     assertTrue(published().isEmpty())
   }
 
+  // The old barrier discarded even the verified s1. A failed replacement must never replay s2 automatically.
+  @Test fun aFailedReplacementStillOffersThePreviousInkApart() = runBlocking {
+    refusePn()
+    draw(1)
+    assertFalse(editor.flush())
+    draw(2)
+    assertFalse(editor.flush())
+    // Refuse the next staging cleanup. The old run itself is still intact.
+    check(root.resolve(".writing.n/.ink-n.next").mkdirs())
+    val warning = CountDownLatch(1)
+    store.onInkUnavailable = { warning.countDown() }
+    editor.undo()
+    assertFalse(editor.flush())
+    editor.releaseInk()
+    assertTrue(warning.await(2, TimeUnit.SECONDS))
+    val next = NotebookStore(library)
+    next.recoverInk(outside) { true }
+    val note = next.load("n")
+    assertTrue(note.pages.single().strokes.isEmpty())
+    val copy = next.keepInk(checkNotNull(next.separateInk(note)), "Recuperata") { true }
+    assertEquals(2, copy.pages.single().strokes.size)
+    assertTrue(published().isEmpty())
+  }
+
+  // After such a failure nothing was recorded any more, and the old run was still offered with the undone stroke in it.
+  @Test fun whenTheDiskAnswersAgainThePenIsRecordedAndNothingIsOfferedTwice() = runBlocking {
+    refusePn()
+    draw(1)
+    assertFalse(editor.flush())
+    draw(2)
+    assertFalse(editor.flush())
+    check(root.resolve(".writing.n/.ink-n.next").mkdirs())
+    editor.undo()
+    assertFalse(editor.flush())
+    // One save goes through, with the pen still writing. The next one is refused, and the process ends.
+    var installed = false
+    store.observeInkPublication = {
+      if (it == PublicationStep.STAGED && installed) throw IOException("Storage unavailable")
+      if (it == PublicationStep.INSTALLED) { installed = true; draw(3) }
+    }
+    editor.retry()
+    assertFalse(editor.flush())
+    editor.releaseInk()
+    assertEquals(InkRecoveryReport(restoredStrokes = 1), recover())
+    assertEquals(listOf("s1", "s3"), published())
+    val next = NotebookStore(library).apply { recoverInk(outside) { true } }
+    assertNull(next.separateInk(next.load("n")))
+  }
+
+  // Every letter used to write all the waiting strokes again while the note was being saved.
+  @Test fun lettersDoNotWriteTheWaitingStrokesAgain() = runBlocking {
+    val recorder = InkRecorder(store, InkRecovery.open(library, outside), base, series)
+    val drawn = initial.add(1)
+    var command = 0L
+    suspend fun accept(page: NotePage, append: NotePage? = null) {
+      recorder.accepted(this, ++command, base.copy(pages = listOf(page)), append, System.nanoTime())
+      yield()
+    }
+    fun run() = InkJournalCodec.readHead(root.resolve("n/.ink-n.head").readBytes()).base.session
+    accept(drawn, drawn)
+    accept(drawn.copy(text = PageText("A")))
+    val first = run()
+    for (text in listOf("Ap", "App", "Appu")) accept(drawn.copy(text = PageText(text)))
+    assertEquals(first, run())
+    // Without the words the stroke belongs to the note again, and the run has to say so.
+    accept(drawn)
+    assertNotEquals(first, run())
+    recorder.release()
+    assertEquals(InkRecoveryReport(restoredStrokes = 1), recover())
+    assertEquals(listOf("s1"), published())
+  }
+
+  // Erased, and undone before the writer looked: the candidate gets a run, and the note on the disk needs none.
+  @Test fun aRunOverACandidateWhichWasNeverInstalledOffersNothing() = runBlocking {
+    val whole = store.save(base.copy(pages = listOf(initial.add(1).add(2))))
+    val recorder = InkRecorder(store, InkRecovery.open(library, outside), whole, series)
+    val page = whole.pages.single()
+    val erased = whole.copy(pages = listOf(page.copy(strokes = page.strokes.dropLast(1))))
+    recorder.accepted(this, 1, erased, null, System.nanoTime())
+    recorder.accepted(this, 2, whole, null, System.nanoTime())
+    refusePn()
+    assertThrows(IOException::class.java) { recorder.save(1, erased, emptyMap()) {} }
+    recorder.release()
+    assertEquals(InkRecoveryReport(), recover())
+    assertEquals(listOf("s1", "s2"), published())
+    val next = NotebookStore(library).apply { recoverInk(outside) { true } }
+    assertNull(next.separateInk(next.load("n")))
+  }
+
+  // After overflow Undo used to seal the entire queue, including the first 1,024 strokes.
+  @Test fun undoAfterQueueOverflowCanKeepEveryRemainingStroke() = runBlocking {
+    val recorder = InkRecorder(store, InkRecovery.open(library, outside), base, series)
+    var page = initial
+    for (number in 1..1025) {
+      page = page.add(number)
+      recorder.accepted(this, number.toLong(), base.copy(pages = listOf(page)), page, System.nanoTime())
+    }
+    recorder.accepted(this, 1026, base.copy(pages = listOf(page.copy(strokes = page.strokes.dropLast(1)))),
+      null, System.nanoTime())
+    yield()
+    recorder.release()
+    assertEquals(1024, recover().restoredStrokes)
+    assertEquals((1..1024).map { "s$it" }, published())
+  }
+
   @Test fun failedReceiptCannotStrandANewerDurableSuffix() = runBlocking {
     val recorder = InkRecorder(store, InkRecovery.open(library, outside), base, series)
     val a = initial.add(1)
