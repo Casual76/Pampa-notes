@@ -3837,10 +3837,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   /** As [finishEditorIfSaved], for a note which has just been copied elsewhere. */
-  private fun NotebookSession.finishEditorAfterCopy(copied: LocalChanges): Boolean {
+  private fun NotebookSession.finishEditorAfterCopy(copied: LocalChanges, leave: Set<String> = emptySet()): Boolean {
     if (editorDrafts.marking(this)) return false
     editorDrafts.finishInput(this)
-    return finishAfterCopy(copied)
+    return finishAfterCopy(copied, leave)
   }
 
   /** ⇄ / H10 · Passa a un'altra nota con verifica D54 su disco dentro `operation` (mai autorizzazioni appese su abort). */
@@ -4079,10 +4079,25 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val active = session ?: return@operation
       val id = active.noteId
       val bgBefore = backgroundGeneration
+      if (editorDrafts.marking(active)) {
+        message = context.getString(R.string.qn_wait)
+        return@operation
+      }
       editorDrafts.finishInput(active)
       val local = active.localChanges()
+      var saved: NotebookDocument? = null
       if (local != null) {
-        if (!active.finishAfterCopy(local)) {
+        // What is thrown away is what was written. A lesson which has just been recorded has no other copy (Lotto DB): it enters the note of the disk
+        // when that one is waiting for it, or a note of its own.
+        // Only the label of the note is read (D54); and if it has gone away, or is of a newer app, nobody there is waiting.
+        val there = if (local.voices.isEmpty()) null else withContext(Dispatchers.IO) {
+          runCatching { store.inspect(id).info.locked to store.waitingPart(id) }.getOrNull()
+        }
+        val waiting = there?.second?.takeIf { it in local.voices }
+        saved = keepVoices(local, local.voices - setOfNotNull(waiting) - keptApart, locked = there?.first == true)
+        // A lesson takes a while to be copied, and the sheet is still there: what has been begun on it in the meantime was not thrown away by anybody.
+        if (!active.finishEditorAfterCopy(local, leave = setOfNotNull(waiting))) {
+          if (saved != null) refresh()
           message = context.getString(R.string.qn_wait)
           return@operation
         }
@@ -4098,9 +4113,37 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       leaveEditor(active, written = false)
       if (stillUnlocked) access = access.grant(id)
       refresh()
-      openWithinOperation(id, authenticator, quietly = true)
+      val failure = runCatching { openWithinOperation(id, authenticator, quietly = true) }.exceptionOrNull()
+      if (failure is CancellationException || failure != null && saved == null) throw failure
+      // D54 · Its title is the one of the note: protected, it is not said to whoever is there now.
+      saved?.let { message = if (it.info.locked) context.getString(R.string.qlottodb_voice_apart_locked) else context.getString(R.string.qlottodb_voice_apart, it.info.title) }
+      if (session?.noteId == id && session?.state?.value?.document?.draft != null) whenReady(::recoverRecording)
     }
   }
+
+  /**
+   * The recordings of [parts], which are in no file, in a note of their own beside the one which was open. The parts keep their names: if the app ends right after,
+   * the drafts are recognised, and do not come in a second time.
+   */
+  private suspend fun keepVoices(local: LocalChanges, parts: Set<String>, locked: Boolean): NotebookDocument? {
+    val voices = local.document.recordings.mapNotNull { recording ->
+      val alone = recording.parts.filter { it.id in parts }.ifEmpty { return@mapNotNull null }
+      recording.copy(id = newId(), parts = alone, bookmarks = recording.bookmarks.filter { it.audio.partId in parts }, versions = emptyList(), currentVersion = null, deferred = emptyList())
+    }.ifEmpty { return null }
+    val label = local.document.info.title.ifBlank { context.getString(R.string.note_untitled) }.take(2000).trimEnd { it.isHighSurrogate() }
+    val info = local.document.info
+    val note = NotebookDocument(info = NoteInfo(title = context.getString(R.string.qlottodb_voice_title, label), folderId = info.folderId, locked = info.locked || locked),
+      pages = listOf(NotePage(paper = local.document.pages.first().paper)), recordings = voices)
+    val needed = note.assets().mapTo(hashSetOf()) { it.sha256 }
+    return try {
+      withContext(Dispatchers.IO) { store.save(note, local.files.filterKeys { it in needed }) }.also { keptApart += parts }
+    } catch (error: java.io.IOException) {
+      throw if (error.isNoSpace()) NoRecordingSpace() else error
+    }
+  }
+
+  /** The parts which [keepVoices] has put in a note already: something written in the meantime can make it be asked again. */
+  private val keptApart = hashSetOf<String>()
 
   // Q9c + Lotto F · Backup locale cifrato via SAF con permesso persistibile e selettore generazioni.
   fun requestBackupFolderPicker() {

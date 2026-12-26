@@ -12,8 +12,13 @@ import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.core.quaderno.voice.WaveDrafts
 import dev.pampa.pampanotes.quaderno.editor.SideBySide
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -265,6 +270,49 @@ class ClosingGestureTest {
     assertEquals("the stroke which was on the page", mine + 1, saved(lesson).size)
     assertEquals("Analisi, lezione 12", model.store.inspect(lesson.info.id).info.title)
     assertEquals(lesson.info.id, model.session?.noteId); assertNull(model.message)
+  }
+
+  /** Lotto DB · The version of the disk, and the lesson just recorded is being copied to a note of its own: nobody has thrown away what the pen begins now. */
+  @Test fun aStrokeBegunWhileTheVoiceIsCopiedIsWhole() = desk.run {
+    openBoth()
+    val session = model.session!!
+    assertTrue(session.reserveRecording(CaptureDraft(partId = "voce", title = "Lezione")))
+    rule.waitUntil(20_000L) { tick(); session.state.value.save == SaveState.SAVED }
+    val wave = File(app.filesDir, "voice-drafts/voce.wav").apply { parentFile!!.mkdirs() }
+    wave.writeBytes(ByteBuffer.allocate(44 + 64_000).order(ByteOrder.LITTLE_ENDIAN).apply {
+      put("RIFF".toByteArray()); putInt(36 + 64_000); put("WAVEfmt ".toByteArray()); putInt(16); putShort(1); putShort(1)
+      putInt(16_000); putInt(32_000); putShort(2); putShort(16); put("data".toByteArray()); putInt(64_000)
+    }.array())
+    val now = model.store.load(lesson.info.id)
+    model.store.save(now.copy(draft = null, info = now.info.copy(title = "Da un altro dispositivo")))
+    assertTrue(session.finishRecording("voce", WaveDrafts(wave.parentFile!!).inspect("voce"), wave) { wave.delete() })
+    rule.waitUntil(20_000L) { tick(); session.state.value.save == SaveState.CONFLICT }
+    val mine = strokes().size
+    val copied = CountDownLatch(1); val go = CountDownLatch(1)
+    val notify = model.store.onNoteChanged
+    var first = true
+    model.store.onNoteChanged = {
+      if (first) { first = false; copied.countDown(); go.await(30, TimeUnit.SECONDS) }
+      notify?.invoke(it)
+    }
+    hurry {
+      rule.runOnUiThread { model.resolveConflictUseDisk(auth) }
+      val end = System.nanoTime() + 20_000_000_000L
+      while (copied.count > 0) { assertTrue(System.nanoTime() < end); tick() }
+      val nib = Contacts(); val id = nib.down(at(editor(), .25f, .8f), pen); nib.write(id, 1..6)
+      go.countDown()
+      until("the answer") { !model.busy }
+      assertSame("the pen is on this note", session, model.session)
+      assertEquals(app.getString(R.string.qn_wait), model.message)
+      nib.write(id, 7..12); nib.up(id)
+    }
+    settle()
+    assertEquals(mine + 1, strokes().size)
+    fun voices() = model.store.catalog().notes.count { model.store.load(it.id).recordings.isNotEmpty() }
+    assertEquals(1, voices())
+    rule.runOnUiThread { model.message = null; model.resolveConflictUseDisk(auth) }
+    until("the version of the disk") { !model.busy && model.session != null && model.session !== session }
+    assertEquals("asked twice, the voice is copied once", 1, voices())
   }
 
   // ---------- D54: the other note is protected while this one is being saved ----------

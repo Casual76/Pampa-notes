@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.storage
 
 import dev.pampa.pampanotes.core.importing.PampaNoteContainer
+import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -17,6 +18,7 @@ import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.Inflater
 import java.util.zip.ZipEntry
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
@@ -95,7 +97,14 @@ internal class PrivateZip(
     val size = if (file.exists()) file.length() else -1L
     if (size == save.finalSize && (save.append || !staging.exists())) {
       if (save.append) checkBase(save)
-      save.checkPayload(file, if (save.append) save.baseSize else 0)
+      try {
+        save.checkPayload(file, if (save.append) save.baseSize else 0)
+      } catch (damaged: IllegalArgumentException) {
+        if (!save.append) throw damaged
+        save.checkPayload(staging)
+        require(hasHole(save.baseSize) || !isWhole(save.baseSize)) { "A different generation exists" }
+        addAgain(save.baseSize)
+      }
       verify(file)
       RandomAccessFile(file, "rw").use { it.fd.sync() }
     } else {
@@ -106,7 +115,7 @@ internal class PrivateZip(
       checkBase(save)
       save.checkPayload(staging)
       if (save.append) {
-        appendDelta(save.baseSize)
+        addAgain(save.baseSize)
         verify(file)
       } else {
         verify(staging)
@@ -114,6 +123,62 @@ internal class PrivateZip(
       }
     }
     confirm()
+  }
+
+  /**
+   * Lotto DB · When the battery goes away in the middle of a save, the file can already be long without all of its bytes being there: what was added is a hole,
+   * or something else. The note of before is under it and what was to be added is whole beside it, so it is added again from the beginning.
+   */
+  private fun addAgain(base: Long) {
+    if (file.length() > base) truncate(base)
+    appendDelta(base)
+  }
+
+  /** Where the file is not what was to be added there is nothing: it was never written. */
+  private fun hasHole(base: Long): Boolean = file.inputStream().buffered(BUFFER_SIZE).use { there ->
+    var skipped = 0L
+    while (skipped < base) {
+      val step = there.skip(base - skipped)
+      if (step <= 0) return false
+      skipped += step
+    }
+    staging.inputStream().buffered(BUFFER_SIZE).use { wanted ->
+      var byte = wanted.read()
+      while (byte >= 0) {
+        val here = there.read()
+        if (here != byte && here != 0) return false
+        byte = wanted.read()
+      }
+      there.read() < 0
+    }
+  }
+
+  /** Every entry says what its bytes are. Another version of the note has all the ones which come after [base]; one with a hole does not. */
+  private fun isWhole(base: Long): Boolean {
+    val added = Directory.read(file)?.entries?.filterValues { it.start >= base }?.keys ?: return false
+    return try {
+      ZipFile(file).use { zip ->
+        val bytes = ByteArray(BUFFER_SIZE)
+        added.all { name ->
+          val entry = zip.getEntry(name) ?: return false
+          val crc = CRC32()
+          var length = 0L
+          zip.getInputStream(entry).use { input ->
+            while (true) {
+              val count = input.read(bytes)
+              if (count < 0) break
+              crc.update(bytes, 0, count)
+              length += count
+            }
+          }
+          length == entry.size && crc.value == entry.crc
+        }
+      }
+    } catch (_: ZipException) {
+      false
+    } catch (_: EOFException) {
+      false
+    }
   }
 
   private fun checkBase(save: PreparedSave) {
@@ -357,6 +422,8 @@ internal class PrivateZip(
   }
 
   private class Entry(val data: ByteArray) {
+    /** Where it begins in the file. */
+    val start get() = little(data).getInt(42).toUInt().toLong()
     val compressedSize get() = little(data).getInt(20).toUInt().toLong()
     fun updateIndex(source: File, directoryStart: Long, digest: MessageDigest) {
       require(compressedSize in 1..(2L * PampaNoteContainer.CHUNK_BYTES))

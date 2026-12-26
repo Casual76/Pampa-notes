@@ -84,6 +84,30 @@ class PreparedSaveTest {
     assertRecovered(cuts.getValue(PublicationStep.INSTALLED), second)
   }
 
+  /** Lotto DB · The battery goes away: the file is as long as it should be, and what was added is not there, all or in part. */
+  @Test fun aHoleInWhatWasBeingAddedIsWrittenAgain() {
+    val directory = folder.newFolder()
+    val file = File(directory, name)
+    publish(file, first)
+    lateinit var prepared: File
+    publish(file, second) { if (it == PublicationStep.PREPARED) prepared = copy(directory) }
+    val delta = File(prepared, name + ".next").readBytes()
+    fun hole(from: Int, to: Int, length: Int = delta.size) = delta.copyOf(length).also { it.fill(0, from, to) }
+    val torn = listOf(hole(0, delta.size), hole(0, delta.size / 2), hole(delta.size / 2, delta.size), hole(30, 60),
+      hole(0, delta.size / 3, delta.size / 3), hole(10, 50, delta.size - 1), ByteArray(delta.size) { (it * 7).toByte() })
+    for (tail in torn) {
+      val interrupted = copy(prepared)
+      File(interrupted, name).appendBytes(tail)
+      assertRecovered(interrupted, second)
+    }
+    // Wherever the hole is, and however long.
+    for (from in 0 until delta.size step maxOf(1, delta.size / 97)) for (length in listOf(1, 16, 200)) {
+      val interrupted = copy(prepared)
+      File(interrupted, name).appendBytes(hole(from, minOf(delta.size, from + length)))
+      assertRecovered(interrupted, second)
+    }
+  }
+
   @Test fun aSecondInterruptionDuringReplayCanBeRecoveredAgain() {
     val directory = folder.newFolder()
     val file = File(directory, name)
