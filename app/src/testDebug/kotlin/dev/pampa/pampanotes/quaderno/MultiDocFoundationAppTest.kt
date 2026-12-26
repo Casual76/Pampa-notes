@@ -2,10 +2,14 @@ package dev.pampa.pampanotes.quaderno
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import dev.antigravity.fluidengine.security.FluidLockedContentTags
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
@@ -91,6 +95,34 @@ class MultiDocFoundationAppTest {
       !model.busy
     }
     rule.waitForIdle()
+  }
+
+  @Config(qualifiers = "it-w320dp-h480dp-mdpi")
+  @Test fun aLongLockedTitleAlsoScrollsForAFutureDocument() {
+    val id = newId()
+    writeFuturePn(File(app.filesDir, "quaderno"), id, DocumentKind.NOTE, "Lezione ".repeat(150), version = 3, locked = true)
+    var prompts = 0
+    val auth = NoteAuthenticator { _, _ -> prompts++; NoteAuthOutcome.SUCCESS }
+    lateinit var model: QuadernoViewModel
+    rule.runOnUiThread { model = QuadernoViewModel(app, SavedStateHandle()) }
+    rule.setContent {
+      CompositionLocalProvider(LocalDensity provides Density(1f, 1.3f)) { QuadernoApp(model, authenticator = auth) }
+    }
+    awaitIdle(model)
+    rule.runOnIdle { model.open(id, auth) }
+    rule.waitForIdle()
+    awaitIdle(model)
+    rule.runOnIdle { model.onAppBackground() }
+    rule.waitForIdle()
+    assertTrue(model.unsupportedRelocked)
+    val before = prompts
+    val button = rule.onNodeWithTag(FluidLockedContentTags.View)
+    button.performScrollTo().assertIsDisplayed()
+    assertTrue(button.fetchSemanticsNode().boundsInRoot.height > 0f)
+    button.performTouchInput { click(center) }
+    awaitIdle(model)
+    assertEquals(before + 1, prompts)
+    assertFalse(model.unsupportedRelocked)
   }
 
   @Test fun documentTypesRoutesByKindAndSurfacesFutureTabsAutomatically() {

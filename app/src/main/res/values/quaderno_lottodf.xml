@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottodf_crop_left">Ritaglia a sinistra</string>
+  <string name="qlottodf_crop_right">Ritaglia a destra</string>
+  <string name="qlottodf_crop_top">Ritaglia in alto</string>
+  <string name="qlottodf_crop_bottom">Ritaglia in basso</string>
+  <string name="qlottodf_extend_left">Estendi a sinistra</string>
+  <string name="qlottodf_extend_right">Estendi a destra</string>
+  <string name="qlottodf_extend_top">Estendi in alto</string>
+  <string name="qlottodf_extend_bottom">Estendi in basso</string>
+  <string name="qlottodf_ruler_left">Sposta il righello a sinistra</string>
+  <string name="qlottodf_ruler_right">Sposta il righello a destra</string>
+  <string name="qlottodf_ruler_up">Sposta il righello in alto</string>
+  <string name="qlottodf_ruler_down">Sposta il righello in basso</string>
+  <string name="qlottodf_ruler_turn_left">Ruota il righello a sinistra</string>
+  <string name="qlottodf_ruler_turn_right">Ruota il righello a destra</string>
+</resources>

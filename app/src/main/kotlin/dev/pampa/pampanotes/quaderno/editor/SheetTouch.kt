@@ -2563,11 +2563,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     sheet.invalidate()
   }
 
-  fun reset() {
+  fun reset(keepSelection: Boolean = false) {
     cancel()
     pointerLight?.cancel()
     sheet.writing.reset()
-    clearSelection()
+    if (keepSelection) sheet.printed.clear() else clearSelection()
   }
 
   fun release() {

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottodf_crop_left">Crop from the left</string>
+  <string name="qlottodf_crop_right">Crop from the right</string>
+  <string name="qlottodf_crop_top">Crop from the top</string>
+  <string name="qlottodf_crop_bottom">Crop from the bottom</string>
+  <string name="qlottodf_extend_left">Extend to the left</string>
+  <string name="qlottodf_extend_right">Extend to the right</string>
+  <string name="qlottodf_extend_top">Extend upwards</string>
+  <string name="qlottodf_extend_bottom">Extend downwards</string>
+  <string name="qlottodf_ruler_left">Move ruler left</string>
+  <string name="qlottodf_ruler_right">Move ruler right</string>
+  <string name="qlottodf_ruler_up">Move ruler up</string>
+  <string name="qlottodf_ruler_down">Move ruler down</string>
+  <string name="qlottodf_ruler_turn_left">Rotate ruler left</string>
+  <string name="qlottodf_ruler_turn_right">Rotate ruler right</string>
+</resources>

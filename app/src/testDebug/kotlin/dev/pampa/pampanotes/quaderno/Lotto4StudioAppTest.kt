@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -177,6 +178,50 @@ class Lotto4StudioAppTest {
     } finally {
       File(app.cacheDir, "lotto4-print-guard").deleteRecursively()
     }
+  }
+
+  @Test fun talkBackMovesAndTurnsOnlyTheVisibleRulerWithoutEditingThePaper() {
+    val sheet = laidOutSheet()
+    val view = sheet.transform
+    val page = sheet.page
+    sheet.onChange = { fail("Unexpected edit") }
+    sheet.onUndoGesture = { fail("Unexpected undo") }
+    val snaps = mutableListOf<Int>()
+    sheet.onRulerSnap = { snaps += it }
+    val actions = listOf(R.string.qlottodf_ruler_up, R.string.qlottodf_ruler_down, R.string.qlottodf_ruler_left,
+      R.string.qlottodf_ruler_right, R.string.qlottodf_ruler_turn_left, R.string.qlottodf_ruler_turn_right)
+    fun offered() = AccessibilityNodeInfo.obtain().also(sheet::onInitializeAccessibilityNodeInfo).actionList.filter { it.id in actions }
+    fun hidden() {
+      assertTrue(offered().isEmpty())
+      for (action in actions) assertFalse(sheet.performAccessibilityAction(action, null))
+    }
+    hidden()
+    sheet.rulerVisible = true
+    val start = checkNotNull(sheet.ruler)
+    assertEquals(actions.toSet(), offered().map { it.id }.toSet())
+    for (action in offered()) assertEquals(app.getString(action.id), action.label)
+    fun use(action: Int) = assertTrue(sheet.performAccessibilityAction(action, null))
+    use(R.string.qlottodf_ruler_down)
+    assertTrue(sheet.ruler!!.cy > start.cy)
+    use(R.string.qlottodf_ruler_up)
+    use(R.string.qlottodf_ruler_right)
+    assertTrue(sheet.ruler!!.cx > start.cx)
+    use(R.string.qlottodf_ruler_left)
+    assertEquals(start, sheet.ruler)
+    repeat(9) { use(R.string.qlottodf_ruler_turn_right) }
+    assertEquals(45, sheet.ruler!!.displayDegrees)
+    assertEquals(listOf(30, 45), snaps)
+    use(R.string.qlottodf_ruler_turn_left)
+    assertEquals(40, sheet.ruler!!.displayDegrees)
+    repeat(150) { sheet.performAccessibilityAction(R.string.qlottodf_ruler_left, null) }
+    assertEquals(start.halfWidth, sheet.ruler!!.cx, .001)
+    assertSame(view, sheet.transform)
+    assertSame(page, sheet.page)
+    sheet.eyedropperActive = true
+    hidden()
+    sheet.eyedropperActive = false
+    sheet.rulerVisible = false
+    hidden()
   }
 
   @Test fun virtualRulerDragTwoFingerRotateWithoutUndoAndEdgeLockedStraightStroke() {

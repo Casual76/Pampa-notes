@@ -69,9 +69,10 @@ internal fun selectionDock(
   recents: FluidRecentColors = rememberFluidRecentColors(),
   /** Lotto E (D12) · Riascolta la registrazione dal primo tratto selezionato collegato a un'ancora audio. */
   onListen: ((AudioAnchor) -> Unit)? = null,
+  draft: LassoDraft = remember(page.id, selected) { LassoDraft(page, selected) },
 ): DockFace = key(page.id, selected) {
   val scope = rememberCoroutineScope()
-  var adjusting by remember { mutableStateOf(false) }
+  var adjusting by draft::adjustment
   val working = work.busy
   val counts = remember(page, selected) {
     page.strokes.count { it.id in selected } to page.images.count { !it.locked && it.id in selected }
@@ -92,14 +93,15 @@ internal fun selectionDock(
 
   fun submit(edit: (Set<String>) -> NotePage?) {
     if (working) return
-    adjusting = false
+    adjusting = null
     work.submit(scope, selected, edit) { requested, next ->
       if (next != null) onChange(requested, next) else onFailure(R.string.qn_selection_limit)
     }
   }
 
-  if (adjusting && frame != null) SelectionOptions(page, selected, frame, bitmap, dark, description, recents,
-    dismiss = { adjusting = false },
+  val options = adjusting
+  if (options != null && frame != null) SelectionOptions(page, selected, frame, bitmap, dark, description, recents,
+    draft = options, dismiss = { adjusting = null },
     apply = { size, angle, rgb, strokeWidth, brush ->
       submit { requested -> SelectionEdits.adjust(page, requested, size, angle, rgb, strokeWidth, brush) }
     })
@@ -122,7 +124,7 @@ internal fun selectionDock(
       ) {
         val grip = FluidPressGrip.YieldsToScroll
         FluidCapsuleAction(FluidIcons.RotateRight, stringResource(R.string.qn_transform_selection), {
-          adjusting = true
+          adjusting = SelectionAdjustment()
         }, enabled = !working && frame != null, grip = grip)
         if (onCopy != null) {
           FluidCapsuleAction(FluidIcons.ContentCopy, stringResource(R.string.qn_copy_selection), { onCopy(false) },
@@ -165,12 +167,13 @@ internal fun SelectionOptions(
   recents: FluidRecentColors,
   dismiss: () -> Unit,
   apply: (Float, Float, Int?, Float?, Brush?) -> Unit,
+  draft: SelectionAdjustment = remember { SelectionAdjustment() },
 ) {
-  var size by remember { mutableFloatStateOf(100f) }
-  var angle by remember { mutableFloatStateOf(0f) }
-  var tint by remember { mutableStateOf<Int?>(null) }
-  var widthOverride by remember { mutableStateOf<Float?>(null) }
-  var brushOverride by remember { mutableStateOf<Brush?>(null) }
+  var size by draft::size
+  var angle by draft::angle
+  var tint by draft::tint
+  var widthOverride by draft::widthOverride
+  var brushOverride by draft::brushOverride
   val label = stringResource(R.string.qn_transform_selection)
   val sample = remember(page, ids) {
     NotePage(width = page.width, height = page.height, paper = Paper.PLAIN,

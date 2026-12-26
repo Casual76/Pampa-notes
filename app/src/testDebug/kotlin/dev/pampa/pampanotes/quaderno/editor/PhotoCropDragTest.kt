@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -22,6 +23,47 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], application = Application::class, qualifiers = "it-w480dp-h800dp-mdpi")
 class PhotoCropDragTest {
   @get:Rule val rule = createComposeRule()
+
+  @Test fun talkBackCropsOnlyTheChosenVisualSideEvenAfterTurning() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val bitmap = Bitmap.createBitmap(20, 40, Bitmap.Config.ARGB_8888)
+    val source = Crop(.1f, .13f, .8f, .9f)
+    val crop = mutableStateOf(source)
+    val angle = mutableStateOf(0f)
+    val enabled = mutableStateOf(true)
+    rule.setContent { CropArea(bitmap, crop.value, angle.value, enabled.value) { crop.value = it } }
+    val canvas = rule.onNodeWithContentDescription(app.getString(R.string.qn_crop))
+    fun actions() = canvas.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+    fun use(label: Int) {
+      val action = actions().single { it.label == app.getString(label) }
+      rule.runOnIdle { assertTrue(action.action()) }
+      rule.waitForIdle()
+    }
+    use(R.string.qlottodf_crop_left)
+    assertEquals(source.copy(left = .15f), crop.value)
+    for ((turn, expected) in listOf(
+      90f to source.copy(bottom = 1f - (1f - source.bottom + .05f)),
+      180f to source.copy(right = 1f - (1f - source.right + .05f)),
+      270f to source.copy(top = source.top + .05f),
+    )) {
+      rule.runOnIdle { angle.value = turn; crop.value = source }
+      rule.waitForIdle()
+      use(R.string.qlottodf_crop_left)
+      assertEquals(expected, crop.value)
+    }
+    rule.runOnIdle { angle.value = 90f; crop.value = Crop(.1f, .13f, .22f, .9f) }
+    rule.waitForIdle()
+    use(R.string.qlottodf_crop_top)
+    assertEquals(Crop(.22f - 2f / bitmap.width, .13f, .22f, .9f), crop.value)
+    assertFalse(actions().any { it.label == app.getString(R.string.qlottodf_crop_top) })
+    use(R.string.qlottodf_extend_top)
+    assertEquals(.07f, crop.value.left, .00001f)
+    val old = actions().first { it.label == app.getString(R.string.qlottodf_crop_right) }
+    rule.runOnIdle { enabled.value = false }
+    rule.waitForIdle()
+    canvas.assert(SemanticsMatcher.keyNotDefined(SemanticsActions.CustomActions))
+    rule.runOnIdle { assertFalse(old.action()) }
+  }
 
   @Test fun verticalMotionLeavesTheOriginalPixelRowsAtNinetyDegrees() {
     val source = Crop(0f, .1f, .5f, 1f)

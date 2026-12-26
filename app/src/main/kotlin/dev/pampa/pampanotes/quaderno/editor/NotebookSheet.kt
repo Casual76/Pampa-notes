@@ -216,6 +216,7 @@ internal open class NotebookSheet(
         touch.cancelRuler()
         ruler = null
       }
+      if (isAttachedToWindow) sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
       invalidate()
     }
   internal var ruler: SheetRuler? = null
@@ -2003,6 +2004,7 @@ internal open class NotebookSheet(
       touch.cancel()
     }
     if (contactRefused) return true
+    if (scroll.dragging) scroll.checkHand(event)
     // CANCEL belongs to the whole gesture, even if a child or the thumb owns the finger.
     if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
       cancelTextContact()
@@ -2286,7 +2288,8 @@ internal open class NotebookSheet(
     wet.detach()
     readingMark.clear()
     scroll.reset()
-    touch.reset()
+    // Staccare la finestra non è una deselezione.
+    touch.reset(keepSelection = true)
     touch.release()
     releaseEyedropperSnapshot()
     study.cancel()
@@ -2377,6 +2380,9 @@ internal open class NotebookSheet(
     if (selection.ids.isNotEmpty() && !readingOnly) for (action in SELECTION_ACTIONS) {
       info.addAction(AccessibilityNodeInfo.AccessibilityAction(action, context.getString(action)))
     }
+    if (effectiveRuler != null) for (action in RULER_ACTIONS) {
+      info.addAction(AccessibilityNodeInfo.AccessibilityAction(action, context.getString(action)))
+    }
     val checks = if (readingOnly) emptyList() else checklist()
     offeredChecks = checks.map { page.id to it }
     for ((index, item) in checks.withIndex()) {
@@ -2423,7 +2429,29 @@ internal open class NotebookSheet(
     return Triple(paragraph.start, paragraph.style.checked, text.value.substring(start, end).trim())
   }
 
+  private fun adjustRuler(action: Int): Boolean {
+    val active = effectiveRuler ?: return false
+    if (noteClosed() || touch.contact || touch.isManipulatingRuler()) return false
+    val step = 8.0 * resources.displayMetrics.density
+    fun move(dx: Double, dy: Double) = active.moveBy(dx, dy, width.toDouble(), height.toDouble())
+    val next = when (action) {
+      R.string.qlottodf_ruler_left -> move(-step, 0.0)
+      R.string.qlottodf_ruler_right -> move(step, 0.0)
+      R.string.qlottodf_ruler_up -> move(0.0, -step)
+      R.string.qlottodf_ruler_down -> move(0.0, step)
+      R.string.qlottodf_ruler_turn_left -> active.rotatedTo(active.degrees - 5.0)
+      R.string.qlottodf_ruler_turn_right -> active.rotatedTo(active.degrees + 5.0)
+      else -> return false
+    }
+    if (next == active) return false
+    ruler = next
+    if (next.snapped && next.displayDegrees != active.displayDegrees) onRulerSnap(next.displayDegrees)
+    invalidate()
+    return true
+  }
+
   override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+    if (action in RULER_ACTIONS) return adjustRuler(action)
     if (action in CHECK_ACTION until CHECK_ACTION + CHECK_ACTIONS) {
       if (readingOnly) return false
       val (pageId, item) = offeredChecks.getOrNull(action - CHECK_ACTION) ?: return false
@@ -2531,6 +2559,8 @@ private const val CHECK_LABEL = 40
 private const val ENLARGE = 1.1f
 private const val DEFAULT_LIGHT_ACCENT = 0xff2563eb.toInt()
 private const val DEFAULT_DARK_ACCENT = 0xff7cb3ff.toInt()
+private val RULER_ACTIONS = intArrayOf(R.string.qlottodf_ruler_left, R.string.qlottodf_ruler_right,
+  R.string.qlottodf_ruler_up, R.string.qlottodf_ruler_down, R.string.qlottodf_ruler_turn_left, R.string.qlottodf_ruler_turn_right)
 private val SELECTION_ACTIONS = intArrayOf(R.string.qn_selection_enlarge, R.string.qn_selection_shrink,
   R.string.qn_selection_turn, R.string.qn_copy_selection, R.string.qn_cut_selection)
 

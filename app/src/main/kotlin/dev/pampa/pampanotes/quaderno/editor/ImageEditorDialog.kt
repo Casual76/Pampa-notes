@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -84,6 +85,7 @@ internal fun ImageEditorDialog(
   onDismiss: () -> Unit,
   apply: (PageImage?, Boolean) -> Unit,
   onDuplicate: ((PageImage) -> Unit)? = null,
+  draft: PhotoDraft = remember(image) { PhotoDraft("", image) },
 ) {
   // A photo which cannot be read is not one still being read: it can be turned, resized, unlocked or thrown away.
   var unreadable by remember(image.asset, noteId, waiting) { mutableStateOf(false) }
@@ -99,10 +101,10 @@ internal fun ImageEditorDialog(
     }
     unreadable = value == null
   }
-  var crop by remember(image) { mutableStateOf(image.crop) }
-  var scale by remember(image) { mutableFloatStateOf(1f) }
-  var rotation by remember(image) { mutableFloatStateOf(image.rotation) }
-  var locked by remember(image) { mutableStateOf(image.locked) }
+  var crop by draft::crop
+  var scale by draft::scale
+  var rotation by draft::rotation
+  var locked by draft::locked
   val label = stringResource(R.string.qn_crop)
   val baseResult = if (crop == image.crop && scale == 1f && rotation == image.rotation) image
     else image.reframed(crop, scale, rotation)
@@ -265,6 +267,14 @@ internal fun CropArea(source: Bitmap, crop: Crop, rotation: Float, enabled: Bool
   val outline = MaterialTheme.colorScheme.primary
   val minimumX = max(.035f, 2f / displayBitmap.width).coerceAtMost(1f)
   val minimumY = max(.035f, 2f / displayBitmap.height).coerceAtMost(1f)
+  // A crop imported below the handle minimum can grow without moving the other axis.
+  fun Crop.drag(fromLeft: Boolean, fromTop: Boolean, dx: Float, dy: Float) = Crop(
+    if (fromLeft) (left + dx).coerceIn(0f, max(left, right - minimumX)) else left,
+    if (fromTop) (top + dy).coerceIn(0f, max(top, bottom - minimumY)) else top,
+    if (!fromLeft) (right + dx).coerceIn(min(right, left + minimumX), 1f) else right,
+    if (!fromTop) (bottom + dy).coerceIn(min(bottom, top + minimumY), 1f) else bottom,
+  )
+  val resources = LocalResources.current
   val latest by rememberUpdatedState(crop)
   val turns by rememberUpdatedState(effectiveTurns)
   val update by rememberUpdatedState(onCrop)
@@ -278,15 +288,33 @@ internal fun CropArea(source: Bitmap, crop: Crop, rotation: Float, enabled: Bool
       Canvas(Modifier.matchParentSize().semantics {
         contentDescription = shrink
         if (enabled) {
-          customActions = listOf(
-            CustomAccessibilityAction(shrink) {
+          customActions = buildList {
+            add(CustomAccessibilityAction(shrink) {
               if (visualCrop.right - visualCrop.left > minimumX + .1f && visualCrop.bottom - visualCrop.top > minimumY + .1f) {
                 update(visualToCrop(Crop(visualCrop.left + .05f, visualCrop.top + .05f, visualCrop.right - .05f, visualCrop.bottom - .05f), turns))
                 true
               } else false
-            },
-            CustomAccessibilityAction(restore) { update(Crop()); true },
-          )
+            })
+            fun edge(label: Int, left: Boolean = false, top: Boolean = false, dx: Float = 0f, dy: Float = 0f) {
+              val next = visualCrop.drag(left, top, dx, dy)
+              if (next == visualCrop) return
+              add(CustomAccessibilityAction(resources.getString(label)) {
+                if (!canDrag || turns != effectiveTurns || latest != crop) false else {
+                  update(visualToCrop(next, turns, crop))
+                  true
+                }
+              })
+            }
+            edge(R.string.qlottodf_crop_left, left = true, dx = .05f)
+            edge(R.string.qlottodf_crop_right, dx = -.05f)
+            edge(R.string.qlottodf_crop_top, top = true, dy = .05f)
+            edge(R.string.qlottodf_crop_bottom, dy = -.05f)
+            edge(R.string.qlottodf_extend_left, left = true, dx = -.05f)
+            edge(R.string.qlottodf_extend_right, dx = .05f)
+            edge(R.string.qlottodf_extend_top, top = true, dy = -.05f)
+            edge(R.string.qlottodf_extend_bottom, dy = .05f)
+            add(CustomAccessibilityAction(restore) { update(Crop()); true })
+          }
         }
       }.pointerInput(displayBitmap) {
         var current = latest
@@ -305,12 +333,7 @@ internal fun CropArea(source: Bitmap, crop: Crop, rotation: Float, enabled: Bool
           val before = cropToVisual(current, turns)
           val dx = amount.x / size.width
           val dy = amount.y / size.height
-          // A crop imported below the handle minimum can grow without moving the other axis.
-          val nextLeft = if (left) (before.left + dx).coerceIn(0f, max(before.left, before.right - minimumX)) else before.left
-          val nextTop = if (top) (before.top + dy).coerceIn(0f, max(before.top, before.bottom - minimumY)) else before.top
-          val nextRight = if (!left) (before.right + dx).coerceIn(min(before.right, before.left + minimumX), 1f) else before.right
-          val nextBottom = if (!top) (before.bottom + dy).coerceIn(min(before.bottom, before.top + minimumY), 1f) else before.bottom
-          current = visualToCrop(Crop(nextLeft, nextTop, nextRight, nextBottom), turns, current)
+          current = visualToCrop(before.drag(left, top, dx, dy), turns, current)
           update(current)
         }
       }) {

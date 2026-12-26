@@ -4,8 +4,11 @@ import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.security.FluidLockedContentTags
@@ -181,6 +184,36 @@ class N5SearchAndLockTest {
       rule.onAllNodesWithText(context.getString(R.string.qsearch_badge_page, 7)).fetchSemanticsNodes().isNotEmpty()
     }
     assertEquals(0, authCalls)
+  }
+
+  @Config(qualifiers = "it-w640dp-h360dp-land-mdpi")
+  @Test fun aLongLockedTitleLeavesATouchableViewButtonInLandscape() {
+    val model = newModel()
+    awaitIdle(model)
+    val note = model.store.save(NotebookDocument(
+      info = NoteInfo(title = "Lezione ".repeat(150), locked = true), pages = listOf(NotePage()),
+    ))
+    val fresh = newModel()
+    awaitIdle(fresh)
+    var prompts = 0
+    val auth = NoteAuthenticator { _, _ -> prompts++; NoteAuthOutcome.SUCCESS }
+    rule.setContent {
+      CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) { QuadernoApp(fresh, authenticator = auth) }
+    }
+    rule.runOnIdle { fresh.open(note.info.id, auth) }
+    rule.waitForIdle()
+    awaitIdle(fresh)
+    rule.runOnIdle { fresh.onAppBackground() }
+    rule.waitForIdle()
+    assertTrue(fresh.relocked)
+    val before = prompts
+    val button = rule.onNodeWithTag(FluidLockedContentTags.View)
+    button.performScrollTo().assertIsDisplayed()
+    assertTrue(button.fetchSemanticsNode().boundsInRoot.height > 0f)
+    button.performTouchInput { click(center) }
+    awaitIdle(fresh)
+    assertEquals(before + 1, prompts)
+    assertFalse(fresh.relocked)
   }
 
   @Test fun d54PerNoteLockGatesOpenBackgroundRelockHidesFromSearchAriaAndBlocksUnauthorizedActions() {

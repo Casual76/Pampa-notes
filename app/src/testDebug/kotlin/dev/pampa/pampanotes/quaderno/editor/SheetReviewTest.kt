@@ -113,15 +113,16 @@ class SheetReviewTest {
     }
   }
 
-  private class Touch(val id: Int, val x: Float, val y: Float, val stylus: Boolean, val major: Float = 8f)
+  private class Touch(val id: Int, val x: Float, val y: Float, val stylus: Boolean, val major: Float = 8f,
+    val tool: Int = if (stylus) MotionEvent.TOOL_TYPE_STYLUS else MotionEvent.TOOL_TYPE_FINGER)
 
-  private fun event(action: Int, vararg touches: Touch, step: Long = 8): MotionEvent {
+  private fun event(action: Int, vararg touches: Touch, step: Long = 8, flags: Int = 0): MotionEvent {
     time += step
     if (action == MotionEvent.ACTION_DOWN) down = time
     val props = touches.map { touch ->
       MotionEvent.PointerProperties().apply {
         id = touch.id
-        toolType = if (touch.stylus) MotionEvent.TOOL_TYPE_STYLUS else MotionEvent.TOOL_TYPE_FINGER
+        toolType = touch.tool
       }
     }.toTypedArray()
     val coords = touches.map { touch ->
@@ -133,13 +134,14 @@ class SheetReviewTest {
         touchMinor = touch.major
       }
     }.toTypedArray()
-    val source = if (touches.any { it.stylus }) InputDevice.SOURCE_STYLUS or InputDevice.SOURCE_TOUCHSCREEN
+    val source = if (touches.first().tool == MotionEvent.TOOL_TYPE_MOUSE) InputDevice.SOURCE_MOUSE
+      else if (touches.any { it.stylus }) InputDevice.SOURCE_STYLUS or InputDevice.SOURCE_TOUCHSCREEN
       else InputDevice.SOURCE_TOUCHSCREEN
-    return MotionEvent.obtain(down, time, action, touches.size, props, coords, 0, 0, 1f, 1f, 0, 0, source, 0)
+    return MotionEvent.obtain(down, time, action, touches.size, props, coords, 0, 0, 1f, 1f, 0, 0, source, flags)
   }
 
-  private fun dispatch(action: Int, vararg touches: Touch, step: Long = 8) {
-    val event = event(action, *touches, step = step)
+  private fun dispatch(action: Int, vararg touches: Touch, step: Long = 8, flags: Int = 0) {
+    val event = event(action, *touches, step = step, flags = flags)
     try { sheet.dispatchTouchEvent(event) } finally { event.recycle() }
   }
 
@@ -710,6 +712,82 @@ class SheetReviewTest {
     dispatch(MotionEvent.ACTION_UP, Touch(1, 500f, 340f, stylus = true))
     assertEquals(origin, requireNotNull(sheet.transform).origin)
     assertEquals(1, sheet.page.strokes.size)
+  }
+
+  private fun dragBar(tool: Int = MotionEvent.TOOL_TYPE_FINGER): Touch {
+    val thumb = requireNotNull(sheet.scroll.thumb())
+    val x = thumb.centerX()
+    val y = thumb.centerY()
+    val moved = Touch(3, x, y + 40f, false, 18f, tool)
+    dispatch(MotionEvent.ACTION_DOWN, Touch(3, x, y, false, 18f, tool))
+    dispatch(MotionEvent.ACTION_MOVE, moved)
+    assertTrue(sheet.scroll.dragging)
+    return moved
+  }
+
+  private fun eraseAfterDrag(growsBefore: Boolean, width: Float) {
+    // Con 20 schermate, 40 px di barra spostano la carta di circa 810 px.
+    open(NotePage(height = 780f * 20, strokes = listOf(
+      line("here", 250f, 1002f, 350f, 1002f), line("there", 250f, 1812f, 350f, 1812f),
+    )), NotebookTools(writingGuide = false, wholeStroke = true))
+    assertTrue(sheet.scroll.page(true))
+    val origin = sheet.transform!!.origin
+    val moved = dragBar()
+    assertEquals(1812.0, sheet.transform!!.toSheet(ScreenPoint(300.0, 300.0)).y, 1.0)
+    val hand = Touch(moved.id, moved.x, moved.y, false, width)
+    if (growsBefore) dispatch(MotionEvent.ACTION_MOVE, hand)
+    val pen = Touch(7, 300f, 300f, true, tool = MotionEvent.TOOL_TYPE_ERASER)
+    val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+    dispatch(MotionEvent.ACTION_POINTER_DOWN or second, hand, pen)
+    dispatch(MotionEvent.ACTION_POINTER_UP or second, hand, pen)
+    dispatch(MotionEvent.ACTION_UP, hand)
+    assertEquals(listOf("there"), sheet.page.strokes.map { it.id })
+    assertEquals(origin, sheet.transform!!.origin)
+  }
+
+  @Test fun thePalmGrowsOnTheBarBeforeTheEraserArrives() = eraseAfterDrag(true, 100f)
+
+  @Test fun thePalmGrowsOnTheBarAsTheEraserArrives() = eraseAfterDrag(false, 100f)
+
+  @Test fun theEraserArrivesBeforeTheHandOnTheBarHasWidened() = eraseAfterDrag(false, 18f)
+
+  /** La sinistra tiene la barra sulla pagina che voleva, la destra comincia a scrivere: la carta resta quella che si vede. */
+  @Test fun aFingerWhichHoldsTheBarDoesNotMoveThePaperUnderThePen() {
+    open(NotePage(height = 780f * 20))
+    assertTrue(sheet.scroll.page(true))
+    val finger = dragBar()
+    val there = sheet.transform!!.origin
+    dispatch(MotionEvent.ACTION_MOVE, finger, step = 500)
+    val pen = Touch(7, 300f, 300f, true)
+    dispatch(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), finger, pen)
+    assertEquals(there, sheet.transform!!.origin)
+  }
+
+  @Test fun onlyARejectedFingerCanTakeBackItsOwnBarMovement() {
+    open(NotePage(height = 780f * 20))
+    assertTrue(sheet.scroll.page(true))
+    val start = sheet.transform
+    val hand = dragBar()
+    assertNotSame(start, sheet.transform)
+    dispatch(MotionEvent.ACTION_UP, hand, flags = MotionEvent.FLAG_CANCELED)
+    assertSame(start, sheet.transform)
+
+    sheet.scroll.shown()
+    val real = dragBar()
+    val moved = sheet.transform!!.origin
+    dispatch(MotionEvent.ACTION_UP, real)
+    assertEquals(moved, sheet.transform!!.origin)
+    val mouse = dragBar(MotionEvent.TOOL_TYPE_MOUSE)
+    val byMouse = sheet.transform
+    dispatch(MotionEvent.ACTION_CANCEL, mouse, flags = MotionEvent.FLAG_CANCELED)
+    assertSame(byMouse, sheet.transform)
+
+    sheet.scroll.shown()
+    val old = dragBar()
+    assertTrue(sheet.scroll.page(true))
+    val jumped = sheet.transform
+    dispatch(MotionEvent.ACTION_UP, old, flags = MotionEvent.FLAG_CANCELED)
+    assertSame(jumped, sheet.transform)
   }
 
   // M5 · Un lato tirato con 200 tratti non ricostruisce geometrie durante il gesto.

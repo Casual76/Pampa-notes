@@ -395,6 +395,23 @@ class NotebookWorkspaceTest {
     rule.runOnIdle { assertSame(initial, sheet()) }
   }
 
+  @Test fun onlyTheModalTableSheetHidesTheNoteCommandsFromTalkBack() {
+    open()
+    val options = button(R.string.qn_options)
+    options.assertIsDisplayed()
+    button(R.string.qn_insert).performClick()
+    // Sul tablet il menu è parallelo. Il foglio della tabella, invece, blocca la pagina.
+    options.assertExists()
+    row(R.string.qn6_table_insert).performScrollTo().performClick()
+    rule.waitForIdle()
+    row(R.string.qn6_table_insert_action).assertIsDisplayed()
+    options.assertDoesNotExist()
+    row(R.string.qn_cancel).performClick()
+    rule.waitForIdle()
+    options.assertIsDisplayed().performClick()
+    row(R.string.qn_find).assertExists()
+  }
+
   @Test fun insertMenuHasOnlyInsertionCommandsAndStaysByItsButton() {
     open()
     val origin = button(R.string.qn_insert).assertIsDisplayed().getUnclippedBoundsInRoot()

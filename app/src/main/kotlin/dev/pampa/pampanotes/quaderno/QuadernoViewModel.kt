@@ -1375,6 +1375,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
     }
     editorDrafts.clear()
+    editorPlace.clearObjects()
     voiceEdits.clearSensitiveDrafts()
     activeBackupTreeUri = null
     exportPreflightJob?.cancel()
@@ -1750,6 +1751,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     pageObserver?.cancel()
     pageObserver = viewModelScope.launch {
       active.state.collect { state ->
+        editorPlace.follow(state.page)
         if (saved.get<String>("page") != state.page.id) saved["page"] = state.page.id
         if (active.titleEdited && !titleExplicitlyEdited) titleExplicitlyEdited = true
       }
@@ -2917,6 +2919,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }) { store.inspect(id).info.locked }
       if (session !== active) return@operation
       access = access.settle(id, result.published)
+      if (target && activeLocked) editorPlace.clearObjects()
       if (activeLocked) NotebookListeningService.letGo(player)
       if (!activeLocked || relocked) revokeClipboard(id)
       if (relocked) clearSensitiveOverlaysAndCaches() else restoreCut()
@@ -3077,6 +3080,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       }
       aria.dismiss()
       editorDrafts.clear()
+      editorPlace.clearObjects()
       voiceEdits.clearSensitiveDrafts()
       TextTableRenderer.clearCache()
     }
@@ -4546,6 +4550,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     dismissConflictResolution()
     voiceEdits = VoiceEditing(::editorInput)
     editorDrafts.clear()
+    editorPlace.clearObjects()
     bornFromShortcut = null
     flushSearchIndexNowAsync()
     reading.save(active.noteId, active.state.value.page.id, active.state.value.document.info.locked)
