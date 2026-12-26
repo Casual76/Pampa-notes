@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import dev.pampa.pampanotes.core.quaderno.model.isTyped
@@ -16,6 +18,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.*
@@ -29,7 +35,10 @@ import dev.pampa.pampanotes.core.quaderno.model.isBookmarked
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.snapshots.Snapshot
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -298,7 +307,8 @@ internal fun PageList(
   FluidGlassModalPortal(visible = sheetOpen, onDismissRequest = ::dismiss,
     presentation = FluidGlassModalPresentation.Sheet, paneTitle = title) {
     val heading = if ((editable || giving) && selecting) pluralStringResource(R.plurals.qpage_selected, chosen.size, chosen.size) else title
-    FluidSheetScaffold(title = heading, modifier = Modifier.dismissPageSheetOnEscape(::dismiss), scrollable = false) {
+    val numbered = pages.size > FEW_PAGES && !selecting
+    FluidSheetScaffold(title = heading, modifier = Modifier.dismissPageSheetOnEscape(::dismiss), scrollable = false) { PagesRoom(numbered) { room ->
       // Scegliendo le pagine «Duplica» e l'ultimo tasto restano gli stessi vetri; gli altri vi rientrano o ne nascono.
       if (giving && onShare != null) FluidGlassContainer(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing, Alignment.CenterHorizontally)) {
@@ -463,8 +473,9 @@ internal fun PageList(
         }
       }
       // Opened again it is empty: the number of before is of another moment.
-      if (pages.size > FEW_PAGES && !selecting) key(visit) { GoToPage(pages.size, go = { goTo(it) }) }
+      if (numbered) key(visit) { GoToPage(pages.size, room, go = { goTo(it) }) }
       PageGrid(
+        modifier = if (room == null) Modifier else Modifier.heightIn(max = room),
         pages = pages,
         current = state.index,
         thumbnails = pictures,
@@ -499,7 +510,7 @@ internal fun PageList(
           }
         },
       )
-    }
+    } }
   }
   FluidGlassModalPortal(visible = editable && moving, onDismissRequest = {
     if (moving) {
@@ -557,6 +568,30 @@ internal fun PageList(
     )
   }
 }
+
+/**
+ * What stands over the pages, and the pages. On a phone on its side, or over the keyboard, the buttons and the number alone take
+ * all the room: there everything goes up together and [content] is told how high the pages can be, which is all that is seen.
+ */
+@Composable
+private fun PagesRoom(numbered: Boolean, content: @Composable ColumnScope.(Dp?) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+  val room = maxHeight.takeIf { numbered && it < LOW_PAGES * LocalDensity.current.fontScale.coerceIn(1f, 1.5f) }
+  val scroll = rememberScrollState()
+  // Going down the pages, first goes away what stands over them. It comes back at the first page.
+  val first = remember(scroll) {
+    object : NestedScrollConnection {
+      override fun onPreScroll(available: Offset, source: NestedScrollSource) =
+        if (available.y < 0f) Offset(0f, -scroll.dispatchRawDelta(-available.y)) else Offset.Zero
+    }
+  }
+  Column(
+    Modifier.fillMaxWidth().then(if (room != null) Modifier.verticalScroll(scroll).nestedScroll(first) else Modifier),
+    verticalArrangement = Arrangement.spacedBy(FluidSheetScaffoldDefaults.BodyGap),
+  ) { content(room) }
+}
+
+/** The buttons, the number and a row of pages. */
+private val LOW_PAGES = 340.dp
 
 /** Dove possono andare le pagine scelte: prima di una delle altre, o in fondo. */
 @Composable

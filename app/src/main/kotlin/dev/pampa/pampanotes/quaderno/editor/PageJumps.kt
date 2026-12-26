@@ -3,7 +3,10 @@ package dev.pampa.pampanotes.quaderno.editor
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -11,7 +14,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -20,6 +25,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.EditingState
@@ -61,9 +67,20 @@ internal class WayBack {
     page?.let { id -> state.document.pages.indexOfFirst { it.id == id } }?.takeIf { it >= 0 && it != state.index }
 }
 
-/** Lotto DA · The number of a page of a long note, on the keys for numbers. */
+/**
+ * Lotto DA · The number of a page of a long note, on the keys for numbers. [room] changes when the keyboard leaves less of it
+ * to a sheet that scrolls: the number being written is brought back in sight.
+ */
 @Composable
-internal fun GoToPage(count: Int, modifier: Modifier = Modifier, go: (Int) -> Unit) {
+internal fun GoToPage(count: Int, room: Dp? = null, modifier: Modifier = Modifier, go: (Int) -> Unit) {
+  val sight = remember { BringIntoViewRequester() }
+  var writing by remember { mutableStateOf(false) }
+  LaunchedEffect(room, writing) {
+    if (room == null || !writing) return@LaunchedEffect
+    // The new height is laid out first: before, it would go to where the number was.
+    withFrameNanos { }
+    sight.bringIntoView()
+  }
   var typed by rememberSaveable { mutableStateOf("") }
   var refused by rememberSaveable { mutableStateOf(false) }
   var refusals by remember { mutableIntStateOf(0) }
@@ -75,7 +92,7 @@ internal fun GoToPage(count: Int, modifier: Modifier = Modifier, go: (Int) -> Un
       typed = value.filter(Char::isDigit).take(6)
       refused = false
     },
-    modifier = modifier.fillMaxWidth().testTag("qpage:goto").semantics { if (refused) { error(range); liveRegion = LiveRegionMode.Polite } },
+    modifier = modifier.fillMaxWidth().bringIntoViewRequester(sight).onFocusChanged { writing = it.hasFocus }.testTag("qpage:goto").semantics { if (refused) { error(range); liveRegion = LiveRegionMode.Polite } },
     label = stringResource(R.string.qlottoda_go),
     isError = refused,
     supportingText = if (refused) range else null,

@@ -1,19 +1,32 @@
 package dev.pampa.pampanotes.quaderno.editor
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.isSpecified
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
@@ -85,15 +98,18 @@ class PageJumpsTest {
     assertNull(back.place(session.state.value))
   }
 
-  private fun list(session: NotebookSession, readingOnly: Boolean = false): () -> Boolean {
+  /** What is left of the window over the keyboard. */
+  private var room by mutableStateOf(Dp.Unspecified)
+
+  private fun list(session: NotebookSession, readingOnly: Boolean = false, fontScale: Float = 1f): () -> Boolean {
     var open by mutableStateOf(true)
     val media = NotebookMedia(app, NotebookStore(File(app.filesDir, "jumps")))
     rule.setContent {
       PampaTheme(EngineSettings()) {
         val host = rememberFluidGlassModalHostState()
         val backdrop = rememberGlassBackdrop()
-        CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
-          Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalFluidGlassModalHostState provides host, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+          Box(Modifier.fillMaxWidth().then(if (room.isSpecified) Modifier.height(room) else Modifier.fillMaxHeight())) {
             val state by session.state.collectAsState()
             PageList(state, session, open, media, readingOnly) { open = false }
             FluidGlassModalHost(state = host, backdrop = backdrop)
@@ -137,6 +153,70 @@ class PageJumpsTest {
     field.performImeAction()
     rule.waitForIdle()
     assertEquals(10, session.state.value.index)
+    assertFalse(open())
+  }
+
+  /** Only for whoever wants to look at them: QUADERNO_SHOTS is a folder. */
+  private fun shot(name: String) {
+    val folder = System.getenv("QUADERNO_SHOTS") ?: return
+    rule.runOnUiThread {
+      val view = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single().window.decorView
+      val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+      view.draw(Canvas(picture))
+      File(folder).apply { mkdirs() }.resolve("$name.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+  }
+
+  private fun onALowWindow(fontScale: Float) {
+    val session = session(25)
+    val open = list(session, fontScale = fontScale)
+    field.performClick()
+    rule.waitForIdle()
+    // The keyboard comes up: whatever it leaves, down to almost nothing, the app goes on.
+    for (left in listOf(360, 300, 240, 200, 170, 150, 130, 110, 90, 60, 20)) {
+      room = left.dp
+      rule.waitForIdle()
+    }
+    room = 160.dp
+    rule.waitForIdle()
+    shot("basso-$fontScale")
+    val seen = field.assertIsDisplayed().getUnclippedBoundsInRoot()
+    assertTrue("$seen", seen.height >= 20.dp && seen.bottom <= 160.dp)
+    field.performTextInput("19")
+    field.performImeAction()
+    rule.waitForIdle()
+    assertEquals(18, session.state.value.index)
+    assertFalse(open())
+  }
+
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun onAPhoneOnItsSideTheKeyboardLeavesTheNumber() = onALowWindow(1f)
+
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun andWithLargeLettersToo() = onALowWindow(2f)
+
+  /** With little room, what is above the pages goes up with them: the pages keep the whole window. */
+  @Test @Config(qualifiers = "it-w800dp-h360dp-land-xhdpi") fun onAPhoneOnItsSideThePagesAreSeen() {
+    val session = session(25)
+    val open = list(session)
+    fun page(number: Int) = rule.onNode(hasContentDescription(app.getString(R.string.qn_page, number, 25), substring = true) and hasClickAction())
+    shot("coricato")
+    field.assertIsDisplayed()
+    val add = rule.onNodeWithContentDescription(app.getString(R.string.qn_add_page))
+    add.assertIsDisplayed()
+    rule.onNode(hasScrollToIndexAction()).performTouchInput { swipe(Offset(centerX, 60f), Offset(centerX, -400f), 600) }
+    rule.waitForIdle()
+    rule.onAllNodesWithContentDescription(app.getString(R.string.qn_add_page)).fetchSemanticsNodes().let { nodes ->
+      assertTrue(nodes.isEmpty() || nodes.single().boundsInRoot.isEmpty)
+    }
+    shot("coricato-scorso")
+    val whole = rule.onAllNodes(hasContentDescription("Pagina", substring = true) and hasClickAction()).fetchSemanticsNodes().maxOf { it.boundsInRoot.height }
+    assertTrue("$whole", whole >= 280f)
+    rule.onNode(hasScrollToIndexAction()).performScrollToIndex(13)
+    val page = page(14)
+    val seen = page.assertIsDisplayed().getUnclippedBoundsInRoot()
+    assertTrue("$seen", seen.top >= 0.dp && seen.bottom <= 360.dp)
+    page.performClick()
+    rule.waitForIdle()
+    assertEquals(13, session.state.value.index)
     assertFalse(open())
   }
 

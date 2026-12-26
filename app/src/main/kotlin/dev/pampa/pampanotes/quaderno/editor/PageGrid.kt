@@ -1,9 +1,9 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -151,6 +152,7 @@ internal fun PageGrid(
   onStartSelection: (String) -> Unit,
   /** Le pagine da spostare, nel loro ordine, e la posizione della prima fra quelle che restano. */
   onMove: (Set<String>, Int) -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   val ids = remember(pages) { pages.map { it.id } }
   val byId = remember(pages) { pages.associateBy { it.id } }
@@ -287,6 +289,7 @@ internal fun PageGrid(
 
   // Il foglio mette il fuoco su un vicino: la griglia lo prende, così Esc chiude e Inizio, Fine, Pagina su e giù
   // scorrono prima del primo Tab, come faceva l'elenco. Tab entra nelle pagine.
+  // Not `focusable`: in a low window it would carry the whole sheet down to the grid, and hide what stands over it.
   val focus = remember { FocusRequester() }
   LaunchedEffect(focus) { focus.requestFocus() }
   val keys = Modifier.onKeyEvent { event ->
@@ -300,8 +303,8 @@ internal fun PageGrid(
       else -> return@onKeyEvent false
     }
     true
-  }.focusRequester(focus).focusable()
-  Box(Modifier.fillMaxWidth()) {
+  }.focusRequester(focus).focusTarget()
+  Box(modifier.fillMaxWidth()) {
     LazyVerticalGrid(
       columns = GridCells.Adaptive(FluidMetrics.TouchTarget * 2),
       state = grid,
