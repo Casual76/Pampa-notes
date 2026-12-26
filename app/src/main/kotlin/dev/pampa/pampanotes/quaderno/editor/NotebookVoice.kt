@@ -164,7 +164,11 @@ internal fun RecordingBar(
             style = MaterialTheme.typography.labelMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         minutes?.takeIf { it < 15 }?.let {
-          Text(stringResource(R.string.qn_record_left, it.toInt()), color = MaterialTheme.colorScheme.error,
+          Text(when {
+            it < 0L -> stringResource(R.string.qlottocx_no_room)
+            it == 0L -> stringResource(R.string.qlottocx_last_minute)
+            else -> stringResource(R.string.qn_record_left, it.toInt())
+          }, color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.labelMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         if (draft.bookmarks.isNotEmpty()) {

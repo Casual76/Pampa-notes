@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto CX · Room which runs out, and what starts again by itself. -->
+<resources>
+  <string name="qlottocx_no_room">Low storage: free up some space before you finish. The audio is safe, but it would not fit in the note yet.</string>
+  <string name="qlottocx_last_minute">Storage almost full: less than a minute left</string>
+</resources>

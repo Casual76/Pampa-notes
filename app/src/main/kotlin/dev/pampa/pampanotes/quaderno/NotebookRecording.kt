@@ -17,6 +17,7 @@ import dev.pampa.pampanotes.core.quaderno.voice.attachCapture
 import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.capture.MicState
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
+import dev.pampa.pampanotes.quaderno.capture.roomToKeep
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -30,6 +31,8 @@ internal class NoRecordingSpace : IOException()
 
 internal class NotebookRecording(
   private val context: Application, private val store: NotebookStore,
+  /** Throws away what is only a copy of this app, when there is no room. */
+  private val makeRoom: () -> Unit = {},
   private val available: (File) -> Long = { it.usableSpace },
 ) {
   private val directory = File(context.filesDir, "voice-drafts")
@@ -63,8 +66,31 @@ internal class NotebookRecording(
    * full disk they would all fail, with whatever is written meanwhile. Until there is room it waits in its draft.
    */
   private fun checkSpace(partId: String) {
+    if (hasRoomFor(partId)) return
+    makeRoom()
+    if (!hasRoomFor(partId)) throw NoRecordingSpace()
+  }
+
+  /** Whether the voice which waits in its draft would enter the note now. */
+  fun hasRoomFor(partId: String): Boolean {
     val bytes = drafts.target(partId).length()
-    if (bytes > 44 && available(directory) < bytes * 2 + MARGIN) throw NoRecordingSpace()
+    return bytes <= 44 || available(directory) >= roomToKeep(bytes)
+  }
+
+  /** Lotto CX · The voice of [partId] waits, nobody is recording it, and there is room for it now. */
+  suspend fun canRecover(partId: String): Boolean {
+    val live = NotebookCapture.state.value
+    if (live.partId == partId && !live.terminal) return false
+    return withContext(Dispatchers.IO) {
+      if (drafts.target(partId).length() <= 44) return@withContext false
+      if (!hasRoomFor(partId)) makeRoom()
+      hasRoomFor(partId)
+    }
+  }
+
+  /** The same for the notes of the library. Only their labels are read: what is written in them is nobody's business here (D54). */
+  suspend fun canRecover(notes: Set<String>): Boolean = notes.any { id ->
+    withContext(Dispatchers.IO) { runCatching { store.waitingPart(id) }.getOrNull() }?.let { canRecover(it) } == true
   }
 
   suspend fun commit(session: NotebookSession, partId: String): Boolean = withContext(Dispatchers.IO) {
@@ -204,7 +230,6 @@ internal class NotebookRecording(
 
   private companion object {
     val lock = Mutex()
-    const val MARGIN = 4L * 1024 * 1024
   }
 }
 

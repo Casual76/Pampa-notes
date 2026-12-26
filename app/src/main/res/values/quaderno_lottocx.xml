@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto CX · Lo spazio che finisce, e quello che riparte da solo. -->
+<resources>
+  <string name="qlottocx_no_room">Manca spazio: libera qualcosa prima di finire. L’audio resta al sicuro, ma per ora non entrerebbe nella nota.</string>
+  <string name="qlottocx_last_minute">Spazio quasi finito: meno di un minuto</string>
+</resources>
