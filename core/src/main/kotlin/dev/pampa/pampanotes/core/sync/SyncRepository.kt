@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.sync
 
 import androidx.room.withTransaction
+import dev.pampa.pampanotes.core.db.DamagedDatabase
 import dev.pampa.pampanotes.core.db.PampaDatabase
 import dev.pampa.pampanotes.core.db.SyncMetaEntity
 import dev.pampa.pampanotes.core.db.SyncOutboxEntity
@@ -106,6 +107,7 @@ class SyncRepository @Inject constructor(
   private val api: SyncApi,
   private val settingsStore: PampaSettingsStore,
   private val computer: ComputerSync,
+  private val damaged: DamagedDatabase,
 ) {
   private val oneAtATime = Mutex()
 
@@ -116,10 +118,15 @@ class SyncRepository @Inject constructor(
     val url = session.serverUrl.takeIf { it.isNotBlank() } ?: return@withLock failed("server non configurato")
     val token = session.token?.takeIf { it.isNotBlank() }
       ?: return@withLock failed("accesso non configurato", authProblem = true, generation = session.generation)
-    val deviceId = settingsStore.syncDeviceId()
     val deviceName = settings.deviceLabel()
 
     try {
+      // Questo database e' nato vuoto al posto di uno rovinato: con l'id di prima il pull salterebbe le righe
+      // scritte da qui, cioe' quasi tutte, e gli appunti non tornerebbero mai. Come dopo un ripristino.
+      // Prima si legge: e' questa lettura ad aprirlo, e quindi a scoprire che era rovinato.
+      val bornEmpty = db.sync().state() == null
+      if (bornEmpty && damaged.isKept) afterRestore()
+      val deviceId = settingsStore.syncDeviceId()
       val status = api.status(url, token)
       val names = status.devices.associate { it.deviceId to it.name.orEmpty() }
       // L'account che questo database conosceva *prima* di questo giro: `checkAccount` impara quello

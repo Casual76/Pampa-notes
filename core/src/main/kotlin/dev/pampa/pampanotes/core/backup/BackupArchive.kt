@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.backup
 
 import dev.pampa.pampanotes.core.files.LevelZip
+import java.io.EOFException
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -8,8 +9,10 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.serialization.json.Json
 
 /**
@@ -38,6 +41,8 @@ class BackupFailure(val reason: Reason, cause: Throwable? = null) : IOException(
     NO_DATABASE,
     /** L'archivio e' troncato: contiene meno di quello che dice di aver scritto. */
     INCOMPLETE,
+    /** Appena scritto, riletto non torna uguale. */
+    UNREADABLE,
   }
 }
 
@@ -154,10 +159,69 @@ object BackupArchive {
   }
 
   /**
+   * Rilegge per intero quello che si e' appena scritto, senza estrarlo: ogni voce si decomprime (lo zip ne controlla il CRC)
+   * e i conti devono essere quelli di [written].
+   *
+   * Un backup illeggibile si scopriva il giorno del ripristino: su Android 11 lo scriveva il compressore del sistema, e l'app
+   * diceva «fatto».
+   */
+  fun check(input: InputStream, written: BackupTrailer, onProgress: (Float) -> Unit = {}) {
+    val total = (written.databaseBytes + written.audioBytes + written.sourceBytes).coerceAtLeast(1)
+    var found = BackupTrailer()
+    var closed = false
+    var seen = 0L
+    ZipInputStream(input.buffered()).use { zip ->
+      val buffer = ByteArray(64 * 1024)
+      while (true) {
+        val name = (zip.nextEntry ?: break).name
+        // Il contenuto ha il suo CRC, il nome no: uno cambiato di una lettera si salterebbe al ripristino.
+        if (!accepts(name)) throw BackupFailure(BackupFailure.Reason.UNREADABLE)
+        var bytes = 0L
+        while (true) {
+          val read = zip.read(buffer)
+          if (read < 0) break
+          bytes += read
+          if (name != BackupEntries.MANIFEST && name != BackupEntries.TRAILER) onProgress(((seen + bytes).toFloat() / total).coerceIn(0f, 1f))
+        }
+        when {
+          name == BackupEntries.MANIFEST -> continue
+          name == BackupEntries.TRAILER -> closed = true
+          name == BackupEntries.DATABASE -> found = found.copy(databaseBytes = bytes)
+          name.startsWith(BackupEntries.AUDIO_DIR) -> found = found.copy(audioFiles = found.audioFiles + 1, audioBytes = found.audioBytes + bytes)
+          else -> found = found.copy(sourceFiles = found.sourceFiles + 1, sourceBytes = found.sourceBytes + bytes)
+        }
+        seen += bytes
+      }
+    }
+    if (!closed || found != written) throw BackupFailure(BackupFailure.Reason.UNREADABLE)
+  }
+
+  /** Com'e' andata a rileggere: intero, rotto, o non si sa, perche' la cartella non lascia rileggere o la rete cade. */
+  sealed interface Reread {
+    data object Whole : Reread
+    data object Unknown : Reread
+    class Wrong(val cause: Throwable) : Reread
+  }
+
+  fun reread(open: () -> InputStream?, written: BackupTrailer, onProgress: (Float) -> Unit = {}): Reread {
+    val input = try { open() } catch (e: CancellationException) { throw e } catch (_: Exception) { null } ?: return Reread.Unknown
+    return try {
+      input.use { check(it, written, onProgress) }
+      Reread.Whole
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      // Quello che dice lo zip e' del file (un nome di voce rovinato lo dice con `IllegalArgumentException`); il resto e' di chi offre la cartella.
+      if (e is BackupFailure || e is ZipException || e is EOFException || e is IllegalArgumentException) Reread.Wrong(e) else Reread.Unknown
+    }
+  }
+
+  /**
    * Una voce da un file, o null se il file non c'e' piu'. Si apre **prima** di aprire la voce: un
-   * file sparito non deve lasciare nell'archivio una voce vuota col suo nome.
+   * file sparito non deve lasciare nell'archivio una voce vuota col suo nome. Un nome che al ripristino si salterebbe nemmeno entra.
    */
   private fun entry(zip: ZipOutputStream, name: String, file: File, before: Long, total: Long, onProgress: (Float) -> Unit): Long? {
+    if (!accepts(name)) return null
     val input = try {
       file.inputStream()
     } catch (_: FileNotFoundException) {

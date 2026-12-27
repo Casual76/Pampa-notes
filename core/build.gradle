@@ -11,6 +11,7 @@ android {
   compileSdk 36
 
   defaultConfig {
+    // Il Quaderno gira da Android 8, e non usa quel database: il minimo della vecchia app sta nel modulo `app`.
     minSdk 26
     testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     consumerProguardFiles 'consumer-rules.pro'

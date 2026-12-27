@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.sync
 
 import androidx.room.withTransaction
+import dev.pampa.pampanotes.core.db.DamagedDatabase
 import dev.pampa.pampanotes.core.db.PampaDatabase
 import dev.pampa.pampanotes.core.db.SyncDao
 import dev.pampa.pampanotes.core.db.SyncOutboxEntity
@@ -29,9 +30,10 @@ class SyncSizeRepositoryTest {
   private val api = mockk<SyncApi>()
   private val settings = mockk<PampaSettingsStore>(relaxed = true)
   private val computer = mockk<ComputerSync>(relaxed = true)
+  private val damaged by lazy { DamagedDatabase(temporary.root) }
   private val entries = mutableListOf(SyncOutboxEntity(id = 1, tbl = "transcripts", rowId = "raw", op = "U"))
   private var encoded = Encoded(JsonPrimitive("fits"), "content-hash", 42)
-  private fun repository() = SyncRepository(db, payloads, applier, api, settings, computer)
+  private fun repository() = SyncRepository(db, payloads, applier, api, settings, computer, damaged)
 
   @Before fun setup() {
     mockkStatic(android.util.Log::class)
@@ -62,6 +64,34 @@ class SyncSizeRepositoryTest {
     coEvery { api.push(any(), any(), any()) } returns PushResponse(1, 1)
   }
   @After fun teardown() { unmockkStatic(android.util.Log::class) }
+
+  /** Con l'id di prima il pull salterebbe le righe scritte da qui: gli appunti non tornerebbero mai. */
+  @Test fun dopo_un_database_rovinato_il_dispositivo_si_presenta_con_un_altro_nome() = runBlocking {
+    mockkStatic("androidx.room.RoomDatabaseKt")
+    try { rovinato() } finally { unmockkStatic("androidx.room.RoomDatabaseKt") }
+  }
+
+  private suspend fun rovinato() {
+    coEvery { db.withTransaction<Unit>(any()) } coAnswers { secondArg<suspend () -> Unit>().invoke() }
+    val state = SyncStateEntity(lastPullSeq = 0, deviceId = "nuovo")
+    var deviceId = settings.syncDeviceId()
+    coEvery { settings.syncDeviceId() } answers { deviceId }
+    coEvery { settings.forgetSyncDevice() } answers { deviceId = "nuovo" }
+    assertTrue(repository().syncNow().ok)
+    coVerify(exactly = 0) { settings.forgetSyncDevice() }
+    // Si scopre aprendolo, cioe' alla prima lettura di questo stesso giro.
+    coEvery { dao.state() } answers {
+      java.io.File(temporary.root, "pampa_notes.db").takeIf { !damaged.isKept }?.let { it.writeText("rotto"); damaged.putAside(it) }
+      null
+    }
+    assertTrue(repository().syncNow().ok)
+    coVerify(exactly = 1) { settings.forgetSyncDevice() }
+    coVerify { dao.upsertState(match { it.deviceId == "nuovo" && it.lastPullSeq == 0L }) }
+    // Da qui in poi il database nuovo ha il suo stato, e il nome resta quello.
+    coEvery { dao.state() } returns state
+    assertTrue(repository().syncNow().ok)
+    coVerify(exactly = 1) { settings.forgetSyncDevice() }
+  }
 
   @Test fun `server too large retains real outbox and base and suppresses upload after recreation`() = runBlocking {
     coEvery { api.push(any(), any(), any()) } returns PushResponse(1, 0, listOf(Rejected("transcripts", "raw", "too_large")))

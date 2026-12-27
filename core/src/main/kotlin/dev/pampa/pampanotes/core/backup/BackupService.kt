@@ -2,11 +2,13 @@ package dev.pampa.pampanotes.core.backup
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.pampa.pampanotes.core.db.AudioPartDao
 import dev.pampa.pampanotes.core.db.FolderDao
 import dev.pampa.pampanotes.core.db.NoteDao
+import dev.pampa.pampanotes.core.db.DamagedDatabase
 import dev.pampa.pampanotes.core.db.PampaDatabase
 import dev.pampa.pampanotes.core.db.SessionDao
 import dev.pampa.pampanotes.core.db.SourceDao
@@ -55,6 +57,7 @@ class BackupService @Inject constructor(
   private val files: AppFiles,
   private val settings: PampaSettingsStore,
   private val transactions: DatabaseTransactions,
+  private val damaged: DamagedDatabase = DamagedDatabase(files.root),
 ) {
 
   private val io = Dispatchers.IO
@@ -88,7 +91,6 @@ class BackupService @Inject constructor(
     if (!folder.canWrite()) throw BackupFailure(BackupFailure.Reason.NOT_WRITABLE)
 
     val operation = currentCoroutineContext()
-    val report: (Float) -> Unit = { progress -> operation.ensureActive(); onProgress(progress) }
     val snapshot = files.tempFile("backup-db", ".sqlite")
     try {
       val snapshotInfo = BackupDatabaseSnapshot(database, transactions).capture(snapshot)
@@ -97,74 +99,52 @@ class BackupService @Inject constructor(
       val sourceFiles = if (includeSources) filesIn(files.sources) else emptyList()
       // I pesi dal file che si scriveranno, non dalla cartella: e' quello che si confronta dopo.
       val card = manifest(app, includeAudio, includeSources, snapshot.length(), audio.sumOf { it.length() }, sourceFiles.sumOf { it.length() }, snapshotInfo)
-      val name = backupFileName(card.createdAt)
-
-      // Si scrive con un nome provvisorio e si rinomina alla fine: un file col nome di un backup e'
-      // un backup finito. Se l'app muore a meta' — un backup con le registrazioni dura minuti — nella
-      // cartella resta un `.partial` che nessuno scambia per un backup da ripristinare. Il tipo e'
-      // generico apposta: con `application/zip` alcuni provider aggiungono `.zip` in fondo al nome.
-      val partialName = "$name$PARTIAL"
-      folder.findFile(partialName)?.delete()
-      val document = folder.createFile(PARTIAL_MIME, partialName)
-        ?: throw BackupFailure(BackupFailure.Reason.CREATE)
-
-      val trailer = try {
-        val stream = context.contentResolver.openOutputStream(document.uri)
-          ?: throw BackupFailure(BackupFailure.Reason.NOT_WRITABLE)
-        stream.use { out -> BackupArchive.write(out, card, snapshot, audio, sourceFiles, report) }
-      } catch (e: Throwable) {
-        // Un archivio a meta' e' peggio di nessun archivio: chi prova a ripristinarlo lo scopre nel
-        // momento in cui ha gia' perso il resto.
-        runCatching { document.delete() }
-        if (e is kotlin.coroutines.cancellation.CancellationException || e is BackupFailure) throw e
-        throw BackupFailure(BackupFailure.Reason.INTERRUPTED, e)
+      val done = BackupWriter(ChosenFolder(folder)).write(backupFileName(card.createdAt), onProgress) { out, progress ->
+        BackupArchive.write(out, card, snapshot, audio, sourceFiles, progress)
       }
-
-      // Uno stesso nome se ne va, ma solo adesso che quello nuovo e' completo: due backup dello
-      // stesso minuto sono lo stesso backup rifatto.
-      folder.findFile(name)?.delete()
-      val finished = if (document.renameTo(name)) {
-        document
-      } else {
-        // Un provider che non sa rinominare: si copia nel nome buono. Costa una seconda scrittura,
-        // ma e' l'unico modo di non lasciare il backup con un nome che dice «a meta'».
-        copyToFinal(folder, document, name) { operation.ensureActive() }
-      }
+      val finished = (done.file as ChosenFile).document
+      val trailer = done.trailer
 
       settings.setLastBackupAt(card.createdAt)
       // Quello che e' entrato davvero: un file tolto a meta' backup non c'e', e la schermata non lo
       // conta.
-      BackupResult(finished.uri, name, finished.length(), card.copy(audioBytes = trailer.audioBytes, sourceBytes = trailer.sourceBytes, sealed = true))
+      BackupResult(finished.uri, finished.name.orEmpty().ifBlank { done.name }, finished.length(), card.copy(audioBytes = trailer.audioBytes, sourceBytes = trailer.sourceBytes, sealed = true))
     } finally {
       BackupDatabaseSnapshot.delete(snapshot)
     }
   }
 
-  private fun copyToFinal(folder: DocumentFile, partial: DocumentFile, name: String, checkCancelled: () -> Unit): DocumentFile {
-    val target = folder.createFile(MIME, name) ?: throw BackupFailure(BackupFailure.Reason.CREATE)
-    try {
-      val input = context.contentResolver.openInputStream(partial.uri) ?: throw BackupFailure(BackupFailure.Reason.OPEN)
-      input.use { source ->
-        val output = context.contentResolver.openOutputStream(target.uri) ?: throw BackupFailure(BackupFailure.Reason.NOT_WRITABLE)
-        output.use { sink ->
-          val buffer = ByteArray(64 * 1024)
-          while (true) {
-            checkCancelled()
-            val read = source.read(buffer)
-            if (read < 0) break
-            sink.write(buffer, 0, read)
+  private inner class ChosenFolder(private val folder: DocumentFile) : BackupFolder {
+    /** Una domanda sola per tutta la cartella: `findFile` ne fa una per file, e su un errore la dice vuota. Null se non risponde. */
+    private val children: List<Pair<String, Uri>>? by lazy {
+      runCatching {
+        val all = DocumentsContract.buildChildDocumentsUriUsingTree(folder.uri, DocumentsContract.getDocumentId(folder.uri))
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        context.contentResolver.query(all, columns, null, null, null)?.use { rows ->
+          // Per nome: qualcuno risponde con le colonne sue.
+          val id = rows.getColumnIndexOrThrow(columns[0])
+          val name = rows.getColumnIndexOrThrow(columns[1])
+          buildList {
+            while (rows.moveToNext()) {
+              val called = rows.getString(name) ?: continue
+              add(called to DocumentsContract.buildDocumentUriUsingTree(folder.uri, rows.getString(id) ?: continue))
+            }
           }
         }
-      }
-      checkCancelled()
-    } catch (e: Throwable) {
-      runCatching { target.delete() }
-      runCatching { partial.delete() }
-      if (e is kotlin.coroutines.cancellation.CancellationException || e is BackupFailure) throw e
-      throw BackupFailure(BackupFailure.Reason.INTERRUPTED, e)
+      }.getOrNull()
     }
-    runCatching { partial.delete() }
-    return target
+    override fun names() = children?.map { it.first }
+    override fun create(mime: String, name: String) = folder.createFile(mime, name)?.let { ChosenFile(it) }
+    override fun remove(name: String) {
+      children.orEmpty().filter { it.first == name }.forEach { DocumentsContract.deleteDocument(context.contentResolver, it.second) }
+    }
+  }
+
+  private inner class ChosenFile(val document: DocumentFile) : BackupFile {
+    override fun output() = context.contentResolver.openOutputStream(document.uri)
+    override fun input() = context.contentResolver.openInputStream(document.uri)
+    override fun rename(name: String) = document.renameTo(name)
+    override fun delete() { document.delete() }
   }
 
   /** Cosa c'e' dentro quel file, senza aprirlo davvero: il manifesto e' la prima voce. */
@@ -204,13 +184,17 @@ class BackupService @Inject constructor(
       val contentDatabase = File(staging, "content-only.sqlite")
       BackupDatabaseSnapshot(database, transactions).prepareRestore(staged.database, contentDatabase)
       operation.ensureActive()
+      // Il database di adesso si e' appena scoperto rovinato: va da parte alla prossima apertura, e prima non gli si mette niente al posto.
+      if (damaged.isPending) throw BackupFailure(BackupFailure.Reason.INTERRUPTED)
       database.close()
+      // O proprio in questo momento, da chi lo stava ancora leggendo.
+      if (damaged.isPending) throw BackupFailure(BackupFailure.Reason.INTERRUPTED)
       val live = liveDatabase()
       // Il giornale di scrittura appartiene al database di prima: lasciarlo accanto a quello nuovo
       // vorrebbe dire rigiocarci sopra transazioni di un altro archivio. Si mette da parte, non si
       // cancella, finche' quello nuovo non e' al suo posto: uno spostamento fallito a meta' (disco
       // pieno) lasciava l'app senza nessuno dei due.
-      val current = listOf(live, File(live.path + "-wal"), File(live.path + "-shm"))
+      val current = listOf(live, File(live.path + "-wal"), File(live.path + "-shm"), File(live.path + "-journal"))
       val aside = current.map { File(it.path + ASIDE) }
       aside.forEach { it.delete() }
       current.zip(aside).forEach { (from, to) -> if (from.exists() && !from.renameTo(to)) throw BackupFailure(BackupFailure.Reason.INTERRUPTED) }
@@ -218,7 +202,8 @@ class BackupService @Inject constructor(
         move(contentDatabase, live)
       } catch (e: Throwable) {
         live.delete()
-        aside.zip(current).forEach { (from, to) -> if (from.exists()) from.renameTo(to) }
+        // Il principale per ultimo: se l'app muore qui, finche' manca si sa che c'e' da finire (`DamagedDatabase.beforeOpening`).
+        aside.zip(current).asReversed().forEach { (from, to) -> if (from.exists()) from.renameTo(to) }
         throw e
       }
       aside.forEach { it.delete() }
@@ -285,14 +270,41 @@ class BackupService @Inject constructor(
   private fun move(from: File, to: File) {
     to.parentFile?.mkdirs()
     if (from.renameTo(to)) return
-    from.copyTo(to, overwrite = true)
+    // Prende il suo nome a copia finita: a meta', alla riapertura sembrerebbe quello buono.
+    val arriving = File(to.path + ".arriving")
+    try {
+      from.copyTo(arriving, overwrite = true)
+      if (!arriving.renameTo(to)) throw java.io.IOException("Non si sposta: ${to.name}")
+    } catch (failure: Throwable) {
+      arriving.delete()
+      throw failure
+    }
     from.delete()
   }
 
   private fun replaceDir(from: File, to: File) {
-    to.deleteRecursively()
-    to.mkdirs()
-    from.listFiles()?.forEach { file -> move(file, File(to, file.name)) }
+    if (damaged.isKept) {
+      // Dopo un database rovinato il backup e' di prima: le registrazioni fatte da allora non sono in nessun altro posto. Restano accanto, e di una
+      // che c'e' da tutte e due le parti resta quella intera: il nome e' suo soltanto, e la piu' corta e' una copia a meta'.
+      to.mkdirs()
+      from.listFiles()?.forEach { file -> File(to, file.name).let { if (it.length() < file.length()) move(file, it) } }
+      return
+    }
+    // Le cartelle si scambiano: svuotare quella di adesso e poi riempirla lasciava, a chi chiudeva l'app nel mezzo, un database
+    // ripristinato senza le sue registrazioni.
+    val before = File(to.path + AppFiles.BEFORE_RESTORE)
+    before.deleteRecursively()
+    if (to.exists() && !to.renameTo(before)) throw BackupFailure(BackupFailure.Reason.INTERRUPTED)
+    if (!from.renameTo(to)) try {
+      to.mkdirs()
+      from.listFiles()?.forEach { file -> move(file, File(to, file.name)) }
+    } catch (failure: Throwable) {
+      // Meglio quelle di prima, che queste a meta'.
+      to.deleteRecursively()
+      before.renameTo(to)
+      throw failure
+    }
+    before.deleteRecursively()
   }
 
   private suspend fun restoreSettings(saved: BackupSettings) {
@@ -319,9 +331,7 @@ class BackupService @Inject constructor(
   }
 
   companion object {
-    const val MIME = "application/zip"
-    private const val PARTIAL = ".partial"
-    private const val PARTIAL_MIME = "application/octet-stream"
-    private const val ASIDE = ".before-restore"
+    const val MIME = BackupWriter.MIME
+    private const val ASIDE = AppFiles.BEFORE_RESTORE
   }
 }
