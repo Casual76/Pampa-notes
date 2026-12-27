@@ -19,16 +19,26 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.backup.BackupReminder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
 import dev.pampa.pampanotes.core.quaderno.library.LibraryPreferences
+import dev.pampa.pampanotes.core.quaderno.library.TrashClock
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
-import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.quaderno.capture.FakePcm
+import dev.pampa.pampanotes.quaderno.capture.MicPhase
+import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
+import dev.pampa.pampanotes.quaderno.capture.notebookRecorder
 import dev.pampa.pampanotes.quaderno.library.libraryPreferences
 import dev.pampa.pampanotes.quaderno.playback.ListeningPlaces
 import dev.pampa.pampanotes.quaderno.playback.Playback
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -244,90 +254,75 @@ class LottoDQByItselfTest {
     rule.onNodeWithText(app.getString(R.string.qlottodq_backup_never_subtitle)).assertIsDisplayed()
   }
 
-  // ---------- 2 · Abandoned snapshot cleanup ----------
+  // ---------- 2 · What an interrupted copy leaves on the stick ----------
 
-  @Test fun captureToTreeCleansOnlyOldAbandonedUuidSnapshotsWithoutBreakingSharedBackups() {
-    val provider = Robolectric.buildContentProvider(WritableBackupStick::class.java).create(WritableBackupStick.AUTHORITY).get()
-    provider.root = temp.newFolder("dq-stick")
-    val tree = DocumentsContract.buildTreeDocumentUri(WritableBackupStick.AUTHORITY, provider.root.name)
-    val pass = "frase-segreta-dq"
-    val store = NotebookStore(temp.newFolder("dq-source"))
-    val unchanged = store.save(NotebookDocument(info = NoteInfo("ferma", "Fissa"), pages = listOf(NotePage(text = PageText("Sempre")))))
-    val edited = store.save(NotebookDocument(info = NoteInfo("lezione", "Lezione"), pages = listOf(NotePage(text = PageText("Prima")))))
+  private fun stick(name: String) = Robolectric.buildContentProvider(WritableBackupStick::class.java).create(WritableBackupStick.AUTHORITY).get()
+    .also { it.root = temp.newFolder(name) }
 
-    val now = 1_770_000_000_000L
-    val oldTime = now - 30 * 3_600_000L
-    val recentTime = now - 2 * 3_600_000L
-
-    // 1. Valid first backup (backdated to 30h ago to verify valid backups with `size` are never touched).
-    val gen1 = LocalBackupManager.captureToTree(app, tree, store, LibraryPreferences(), pass.toCharArray(), now = { oldTime })
-    val gen1Dir = File(provider.root, "${gen1.id}.snapshot")
-    setTreeTimestamp(gen1Dir, oldTime)
-
-    // 2. Old abandoned <UUID>.snapshot without `size` (folder and inner files > 24h old) -> MUST be removed.
-    val abandonedOld = File(provider.root, "${UUID.randomUUID()}.snapshot").apply { mkdirs() }
-    File(abandonedOld, "${UUID.randomUUID()}.obj").writeText("half-written")
-    setTreeTimestamp(abandonedOld, oldTime)
-
-    // 3. Recent abandoned <UUID>.snapshot without `size` (< 24h old) -> MUST stay.
-    val abandonedRecent = File(provider.root, "${UUID.randomUUID()}.snapshot").apply { mkdirs() }
-    File(abandonedRecent, "${UUID.randomUUID()}.obj").writeText("in-progress")
-    setTreeTimestamp(abandonedRecent, recentTime)
-
-    // 4. Old folder with a recent file inside -> MUST stay.
-    val abandonedMixed = File(provider.root, "${UUID.randomUUID()}.snapshot").apply { mkdirs() }
-    val innerRecent = File(abandonedMixed, "${UUID.randomUUID()}.obj").apply { writeText("fresh-child") }
-    innerRecent.setLastModified(recentTime)
-    abandonedMixed.setLastModified(oldTime)
-
-    // 5. Old folder with non-UUID name -> MUST stay.
-    val nonUuid = File(provider.root, "non-uuid.snapshot").apply { mkdirs() }
-    File(nonUuid, "data.obj").writeText("keep")
-    setTreeTimestamp(nonUuid, oldTime)
-
-    // Modify one note so gen2 shares `unchanged` objects with gen1.
-    store.save(edited.copy(pages = listOf(edited.pages.single().copy(text = PageText("Dopo")))))
-    val gen2 = LocalBackupManager.captureToTree(app, tree, store, LibraryPreferences(), pass.toCharArray(), now = { now })
-
-    assertFalse("old abandoned snapshot must be deleted", abandonedOld.exists())
-    assertTrue("recent abandoned snapshot must stay", abandonedRecent.exists())
-    assertTrue("folder with recent child must stay", abandonedMixed.exists())
-    assertTrue("non-UUID .snapshot folder must stay", nonUuid.exists())
-    assertTrue("valid gen1 with size must stay", gen1Dir.exists())
-    assertTrue("new gen2 must exist", File(provider.root, "${gen2.id}.snapshot/size").isFile)
-
-    // Restoring gen2 (which shares objects with gen1) still succeeds cleanly.
-    val restored = NotebookStore(temp.newFolder("dq-restored"))
-    val result = runBlocking { LocalBackupManager.restoreFromTree(app, tree, restored, pass.toCharArray(), generationId = gen2.id) { true } }
-    assertEquals(2, result.restoredNotes)
-    assertEquals("Sempre", restored.load(unchanged.info.id).pages.single().text.value)
-    assertEquals("Dopo", restored.load(edited.info.id).pages.single().text.value)
-
-    // When provider omits COLUMN_LAST_MODIFIED or reports 0, NOTHING is deleted.
-    val abandonedNoDate = File(provider.root, "${UUID.randomUUID()}.snapshot").apply { mkdirs() }
-    File(abandonedNoDate, "${UUID.randomUUID()}.obj").writeText("old-but-no-date")
-    setTreeTimestamp(abandonedNoDate, oldTime)
-    provider.omitLastModified = true
-    LocalBackupManager.captureToTree(app, tree, store, LibraryPreferences(), pass.toCharArray(), now = { now })
-    assertTrue("without COLUMN_LAST_MODIFIED nothing may be removed", abandonedNoDate.exists())
-    provider.omitLastModified = false
-    provider.zeroLastModified = true
-    LocalBackupManager.captureToTree(app, tree, store, LibraryPreferences(), pass.toCharArray(), now = { now })
-    assertTrue("with lastModified == 0 nothing may be removed", abandonedNoDate.exists())
-
-    // A failure during cleanup never fails the already-published backup.
-    provider.zeroLastModified = false
+  /** The stick is pulled out while the objects are being written: nothing can be put back in order, and `size` is not there. */
+  private fun interrupted(provider: WritableBackupStick, copy: () -> Unit): File {
+    val before = provider.root.list().orEmpty().toSet()
+    provider.createsLeft = 3
     provider.failDelete = true
-    val gen5 = LocalBackupManager.captureToTree(app, tree, store, LibraryPreferences(), pass.toCharArray(), now = { now })
-    assertTrue(File(provider.root, "${gen5.id}.snapshot/size").isFile)
-    assertTrue(abandonedNoDate.exists())
+    assertThrows(IOException::class.java) { copy() }
+    provider.createsLeft = Int.MAX_VALUE
+    provider.failDelete = false
+    return provider.root.listFiles().orEmpty().single { it.isDirectory && it.name !in before }
   }
 
-  private fun setTreeTimestamp(dir: File, time: Long) {
-    dir.listFiles()?.forEach { child ->
-      if (child.isDirectory) setTreeTimestamp(child, time) else child.setLastModified(time)
-    }
-    dir.setLastModified(time)
+  @Test fun theRestOfACopyWhichWasInterruptedLeavesWithTheNextOne() {
+    val provider = stick("dq-stick")
+    val tree = DocumentsContract.buildTreeDocumentUri(WritableBackupStick.AUTHORITY, provider.root.name)
+    val pass = "frase-segreta-dq"
+    val device = DevicePreferences(devicePrefs)
+    val store = NotebookStore(temp.newFolder("dq-source"))
+    val still = store.save(NotebookDocument(info = NoteInfo("ferma", "Fissa"), pages = listOf(NotePage(text = PageText("Sempre")))))
+    val edited = store.save(NotebookDocument(info = NoteInfo("lezione", "Lezione"), pages = listOf(NotePage(text = PageText("Prima")))))
+    fun copy() = LocalBackupManager.captureToTree(app, tree, store, LibraryPreferences(), pass.toCharArray(), device.unfinishedBackups)
+
+    val first = copy()
+    assertTrue("a whole one is not remembered", device.unfinishedBackups.of(tree.toString()).isEmpty())
+    store.save(edited.copy(pages = listOf(edited.pages.single().copy(text = PageText("Dopo")))))
+    val rest = interrupted(provider) { copy() }
+    assertFalse(File(rest, "size").exists())
+    assertEquals("known also by the next start of the app", setOf(rest.name.removeSuffix(".snapshot")),
+      DevicePreferences(devicePrefs).unfinishedBackups.of(tree.toString()).mapTo(hashSetOf()) { it.toString() })
+    // Of another device, which is copying now or was stopped: nobody here knows, and it stays.
+    val other = File(provider.root, "${UUID.randomUUID()}.snapshot").apply { mkdirs(); File(this, "${UUID.randomUUID()}.obj").writeText("dati") }
+
+    val second = copy()
+    assertFalse("gone", rest.exists())
+    assertTrue("not ours", other.isDirectory)
+    assertTrue(File(provider.root, "${first.id}.snapshot/size").isFile)
+    assertTrue(File(provider.root, "${second.id}.snapshot/size").isFile)
+    assertTrue(device.unfinishedBackups.of(tree.toString()).isEmpty())
+    val restored = NotebookStore(temp.newFolder("dq-restored"))
+    val result = runBlocking { LocalBackupManager.restoreFromTree(app, tree, restored, pass.toCharArray(), generationId = second.id) { true } }
+    assertEquals(2, result.restoredNotes)
+    assertEquals("Sempre", restored.load(still.info.id).pages.single().text.value)
+    assertEquals("Dopo", restored.load(edited.info.id).pages.single().text.value)
+  }
+
+  /** The copy is good also if the rest does not want to go away, and what turns out to be whole is never touched. */
+  @Test fun theRestWaitsIfTheStickRefusesAndAWholeCopyIsNeverTaken() {
+    val provider = stick("dq-stick")
+    val tree = DocumentsContract.buildTreeDocumentUri(WritableBackupStick.AUTHORITY, provider.root.name)
+    val device = DevicePreferences(devicePrefs)
+    val store = NotebookStore(temp.newFolder("dq-source"))
+    store.save(NotebookDocument(info = NoteInfo("lezione", "Lezione"), pages = listOf(NotePage(text = PageText("Prima")))))
+    fun copy() = LocalBackupManager.captureToTree(app, tree, store, LibraryPreferences(), "frase-segreta-dq".toCharArray(), device.unfinishedBackups)
+    val rest = interrupted(provider) { copy() }
+    provider.failDelete = true
+    val whole = copy()
+    assertTrue(File(provider.root, "${whole.id}.snapshot/size").isFile)
+    assertTrue(rest.exists())
+    provider.failDelete = false
+    // As if the app had died between the last object and the moment of forgetting it.
+    device.unfinishedBackups.begun(tree.toString(), whole.id)
+    copy()
+    assertFalse("the next one tries again", rest.exists())
+    assertTrue("it says that it is whole", File(provider.root, "${whole.id}.snapshot/size").isFile)
+    assertTrue(device.unfinishedBackups.of(tree.toString()).isEmpty())
   }
 
   // ---------- 3 · Postponed recovered ink quiet label in library ----------
@@ -399,56 +394,102 @@ class LottoDQByItselfTest {
     assertEquals(0, rule.onAllNodesWithText(badge).fetchSemanticsNodes().size)
   }
 
-  // ---------- 4 · Trash upkeep on resume every 24 monotonic hours ----------
+  // ---------- 4 · The trash on a tablet which is never turned off ----------
 
-  @Test fun trashUpkeepRunsOnResumeAtMostOncePer24HoursAndNeverWhileBusyOrRecording() {
+  private val dayMs = 24L * 60L * 60L * 1000L
+
+  /** Lets the wait of the library pass, and what comes of it. */
+  private fun aMoment(vm: QuadernoViewModel) {
+    ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+    val watch = QuadernoViewModel::class.java.getDeclaredField("trashWatch").apply { isAccessible = true }
+    rule.waitUntil(20_000) { ShadowLooper.idleMainLooper(); (watch.get(vm) as Job?)?.isActive != true }
+    ready(vm)
+  }
+
+  /** In the trash, and its thirty days are over since the app was opened. */
+  private fun expired(vm: QuadernoViewModel, id: String): String {
+    val at = 1_760_000_000_000L
+    vm.store.save(NotebookDocument(info = NoteInfo(id, "Vecchia", trashedAt = at), pages = listOf(NotePage(text = PageText("Testo")))))
+    rule.runOnUiThread { vm.device.updateTrash(TrashClock(elapsed = 40 * dayMs, wall = System.currentTimeMillis(), seen = mapOf(TrashClock.noteKey(id, at) to 0L))) }
+    return id
+  }
+  private fun kept(vm: QuadernoViewModel, id: String) = vm.store.catalog().notes.any { it.id == id }
+  /** The library knows what is on the disk. */
+  private fun looksAgain(vm: QuadernoViewModel) { rule.runOnUiThread { vm.renameNote("altra", "Altra ${System.nanoTime()}") }; ready(vm) }
+
+  @Test fun theTrashOfATabletWhichIsNeverTurnedOffIsLookedAtOnceADay() {
     var monotonic = 10_000L
-    var runs = 0
-    val dayMs = 24L * 60L * 60L * 1000L
-    val vm = start(elapsed = { monotonic }, trashUpkeep = { runs++ }, mountUi = false)
-    assertEquals("startup runs once", 1, runs)
+    NotebookStore(directory).save(NotebookDocument(info = NoteInfo("altra", "Altra"), pages = listOf(NotePage(text = PageText("Testo")))))
+    val vm = start(elapsed = { monotonic }, mountUi = false)
+    fun back(hours: Int) { monotonic += hours * 3_600_000L; rule.runOnUiThread { vm.onAppResume() }; aMoment(vm) }
 
-    // Resume after 1 hour: too soon.
-    monotonic += 3_600_000L
-    rule.runOnUiThread { vm.onAppResume() }
-    ready(vm)
-    assertEquals(1, runs)
+    var id = expired(vm, "prima"); looksAgain(vm)
+    back(1)
+    assertTrue("looked at an hour ago", kept(vm, id))
 
-    // Resume after 24 hours while busy: skipped.
-    monotonic += dayMs
-    val setBusy = QuadernoViewModel::class.java.getDeclaredMethod("setBusy", Boolean::class.java).apply { isAccessible = true }
-    rule.runOnUiThread { setBusy.invoke(vm, true); vm.onAppResume() }
-    ShadowLooper.idleMainLooper()
-    assertEquals("must not run during another operation", 1, runs)
-    rule.runOnUiThread { setBusy.invoke(vm, false) }
-
-    // Resume after 24 hours while a recording draft is active: skipped.
-    val draftNote = vm.store.save(NotebookDocument(info = NoteInfo("rec", "Lezione"), draft = CaptureDraft(title = "In corso")))
-    rule.runOnUiThread { vm.open(draftNote.info.id, auth) }
+    // While a note is being written nobody touches the library. Leaving it is enough.
+    rule.runOnUiThread { vm.open("altra", auth) }
     ready(vm)
-    rule.runOnUiThread { vm.onAppResume() }
-    ready(vm)
-    assertEquals("must not run during a recording", 1, runs)
+    back(24)
+    assertTrue(kept(vm, id))
     rule.runOnUiThread { vm.close() }
-    ready(vm)
-    vm.store.save(vm.store.load(draftNote.info.id).copy(draft = null))
+    ready(vm); aMoment(vm)
+    assertFalse("the thirty days were over", kept(vm, id))
 
-    // Now idle after >= 24 monotonic hours: runs.
-    rule.runOnUiThread { vm.onAppResume() }
-    ready(vm)
-    assertEquals(2, runs)
+    id = expired(vm, "seconda"); looksAgain(vm)
+    back(23)
+    assertTrue(kept(vm, id))
+    back(2)
+    assertFalse(kept(vm, id))
+    assertNull(vm.message)
+  }
 
-    // Immediate second resume: must not run again for another 24h.
-    monotonic += 60_000L
-    rule.runOnUiThread { vm.onAppResume() }
-    ready(vm)
-    assertEquals(2, runs)
+  /** Whoever comes back and touches a note at once opens it, and is not told to wait. */
+  @Test fun theTrashIsNeverInTheWay() {
+    var monotonic = 10_000L
+    NotebookStore(directory).save(NotebookDocument(info = NoteInfo("altra", "Altra"), pages = listOf(NotePage(text = PageText("Testo")))))
+    val vm = start(elapsed = { monotonic }, mountUi = false)
+    val id = expired(vm, "prima"); looksAgain(vm)
+    monotonic += dayMs + 1
+    rule.runOnUiThread {
+      vm.onAppResume()
+      assertFalse(vm.busy)
+      vm.open("altra", auth)
+    }
+    ready(vm); aMoment(vm)
+    assertEquals("altra", vm.session?.noteId)
+    assertNull(vm.message)
+    assertTrue("with a note open it waits", kept(vm, id))
+  }
 
-    // Another 24h later: runs again.
-    monotonic += dayMs
+  @Test fun theTrashWaitsForTheEndOfARecording() {
+    var monotonic = 10_000L
+    NotebookStore(directory).save(NotebookDocument(info = NoteInfo("altra", "Altra"), pages = listOf(NotePage(text = PageText("Testo")))))
+    val vm = start(elapsed = { monotonic }, mountUi = false)
+    val id = expired(vm, "prima"); looksAgain(vm)
+    fun until(what: String, done: () -> Boolean) {
+      val end = System.nanoTime() + 20_000_000_000L
+      while (!done()) { assertTrue(what, System.nanoTime() < end); ShadowLooper.idleMainLooper(1, TimeUnit.MILLISECONDS); Thread.sleep(2) }
+    }
+    val wave = File(File(app.filesDir, "voice-drafts").apply { mkdirs() }, "voce.wav")
+    val mic = FakePcm()
+    val started = CoroutineScope(Dispatchers.IO).async { notebookRecorder.start("voce", wave, app.filesDir, { true }, { it.confirm {} }) { mic } }
+    try {
+      until("recording") { NotebookCapture.state.value.phase == MicPhase.RECORDING }
+      monotonic += dayMs + 1
+      rule.runOnUiThread { vm.onAppResume() }
+      aMoment(vm)
+      assertTrue("not while a voice is being written", kept(vm, id))
+    } finally {
+      until("begun") { started.isCompleted }
+      NotebookCapture.finish("voce")
+      until("stopped") { NotebookCapture.state.value.terminal }
+      NotebookCapture.release("voce")
+      wave.delete()
+    }
     rule.runOnUiThread { vm.onAppResume() }
-    ready(vm)
-    assertEquals(3, runs)
+    aMoment(vm)
+    assertFalse(kept(vm, id))
   }
 
   // ---------- 7 · Last used page format in «Nuova nota a pagine» ----------
@@ -492,9 +533,9 @@ class LottoDQByItselfTest {
 /** Writable SAF provider backed by a temporary directory for testing `captureToTree` cleanup. */
 internal class WritableBackupStick : ContentProvider() {
   lateinit var root: File
-  var omitLastModified = false
-  var zeroLastModified = false
   var failDelete = false
+  /** Then the stick is not there any more. */
+  var createsLeft = Int.MAX_VALUE
 
   override fun onCreate() = true
   override fun getType(uri: Uri): String? = null
@@ -511,6 +552,7 @@ internal class WritableBackupStick : ContentProvider() {
     val result = Bundle()
     when (method) {
       "android:createDocument" -> {
+        if (createsLeft-- <= 0) throw SecurityException("unplugged")
         val parentUri = extras?.getParcelable<Uri>("uri") ?: return null
         val mime = extras.getString(Document.COLUMN_MIME_TYPE) ?: "application/octet-stream"
         val name = extras.getString(Document.COLUMN_DISPLAY_NAME) ?: return null
@@ -560,8 +602,8 @@ internal class WritableBackupStick : ContentProvider() {
       Document.COLUMN_MIME_TYPE,
       Document.COLUMN_SIZE,
       Document.COLUMN_LAST_MODIFIED,
-    )).filter { !(omitLastModified && it == Document.COLUMN_LAST_MODIFIED) }
-    return MatrixCursor(columns.toTypedArray()).apply {
+    ))
+    return MatrixCursor(columns).apply {
       val items = if (children) target.listFiles().orEmpty().toList() else listOf(target)
       for (item in items) {
         addRow(columns.map { col ->
@@ -570,7 +612,7 @@ internal class WritableBackupStick : ContentProvider() {
             Document.COLUMN_DISPLAY_NAME -> item.name
             Document.COLUMN_MIME_TYPE -> if (item.isDirectory) Document.MIME_TYPE_DIR else "application/octet-stream"
             Document.COLUMN_SIZE -> item.length()
-            Document.COLUMN_LAST_MODIFIED -> if (zeroLastModified) 0L else item.lastModified()
+            Document.COLUMN_LAST_MODIFIED -> item.lastModified()
             else -> null
           }
         })

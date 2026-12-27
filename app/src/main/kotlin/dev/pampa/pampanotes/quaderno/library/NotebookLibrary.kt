@@ -47,7 +47,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.unit.isSpecified
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
@@ -1065,21 +1064,12 @@ internal fun LibraryBrowser(
             title = backupReminder.title,
             subtitle = backupReminder.subtitle,
             leading = { Icon(FluidIcons.Archive, null) },
-            badge = {
-              FluidButton(
-                text = notNow,
-                onClick = backupReminder.snooze,
-                style = FluidButtonStyle.Plain,
-                size = FluidButtonSize.Small,
-                grip = FluidPressGrip.YieldsToScroll,
-                modifier = Modifier.testTag("qlib:backup-snooze"),
-              )
-            },
-            disclosure = false,
             onClick = backupReminder.open,
-            customActions = listOf(CustomAccessibilityAction(notNow) { backupReminder.snooze(); true }),
             modifier = Modifier.testTag("qlib:backup-reminder"),
           )
+          FluidListDivider()
+          // On a row of its own: with large text a button at the side leaves no room for the words.
+          FluidListRow(title = notNow, subtitle = stringResource(R.string.qlottodq_backup_later), disclosure = false, onClick = backupReminder.snooze, modifier = Modifier.testTag("qlib:backup-snooze"))
         }
       }
       sections.forEach { (month, group) ->

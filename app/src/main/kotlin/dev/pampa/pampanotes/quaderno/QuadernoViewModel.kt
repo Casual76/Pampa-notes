@@ -1606,17 +1606,21 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     var restored = 0
     var interrupted = 0
     var aside = 0
+    var looked = false
     try {
       for (id in ids) {
         if (!store.waitingForInk(id)) continue
+        looked = true
         val report = restoreInk(id)
         if ((report.interrupted > 0 || report.unavailable) && store.waitingForInk(id)) throw InkRecoveryPending()
         restored += report.restoredStrokes
         interrupted += report.interrupted
         aside += report.aside
       }
-      if (restored > 0 || aside > 0) refresh()
+      if (restored > 0) refresh()
     } finally {
+      // Also when there was nothing in it: the library must not go on saying that there is.
+      if (looked) waitingInkNotes = store.notesWithWaitingInk()
       // A damaged run has already been isolated. This may be the only chance to report it, also when the note after it stops all.
       if (restored > 0 || interrupted > 0) showInkReport(InkRecoveryReport(restored, interrupted, aside = aside))
     }
@@ -3097,7 +3101,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     foregroundGeneration.value = backgroundGeneration
     computerWork.look()
     takeUpAgain()
-    maybeUpkeepTrashOnResume()
+    maybeUpkeepTrash()
   }
 
   private fun isRecordingNow(): Boolean {
@@ -3106,16 +3110,37 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     return mic.partId != null && mic.phase !in setOf(MicPhase.IDLE, MicPhase.STOPPED, MicPhase.FAILED)
   }
 
-  /** On a tablet that is rarely restarted, expire old trash on resume at most once every 24 monotonic hours. */
-  private fun maybeUpkeepTrashOnResume() {
-    if (!startupUpkeepFinished || busy || isRecordingNow()) return
-    val last = lastTrashUpkeepElapsedMs
-    if (last != null && elapsed() - last < TRASH_UPKEEP_INTERVAL_MS) return
-    operation(R.string.qn_open_failed) {
-      if (isRecordingNow()) return@operation
-      upkeepTrash()
+  /** A tablet is never turned off: also coming back to the app or to the library, once a day by a clock which nobody can change. */
+  private fun maybeUpkeepTrash() {
+    if (!startupUpkeepFinished || trashWatch?.isActive == true || lastTrashUpkeepElapsedMs?.let { elapsed() - it < TRASH_UPKEEP_INTERVAL_MS } == true) return
+    trashWatch = viewModelScope.launch {
+      // Almost always there is nothing to throw away, and then the library is never busy under the finger of who opens another note.
+      delay(TRASH_WAIT_MS)
+      if (!quietLibrary()) return@launch
+      val due = try { trashIsDue() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { return@launch }
+      if (due && !quietLibrary()) return@launch
+      // Also if the disk refuses: it is asked again tomorrow, and not at every return.
+      lastTrashUpkeepElapsedMs = elapsed()
+      if (due) operation(R.string.qn_open_failed) { upkeepTrash() }
     }
   }
+
+  private var trashWatch: Job? = null
+
+  private suspend fun trashIsDue(): Boolean {
+    trackTrash()
+    val clock = device.trashClock
+    val folders = context.notebookFolders()
+    // The ones which are never thrown away by themselves are not a reason to look every day.
+    if (catalog.notes.any { note -> !note.locked && note.id !in catalog.unsupported && DocumentKind.isSupported(note.kind) &&
+        folders.classified(note.folderId) && note.trashedAt?.let { clock.expired(TrashClock.noteKey(note.id, it)) } == true }) return true
+    return folders.trashedRoots().any { id -> folders.folders[id]?.trashedAt?.let { clock.expired(TrashClock.folderKey(id, it)) } == true }
+  }
+
+  /** The library, and nothing open over it which waits for an answer. */
+  private fun quietLibrary() = foregroundGeneration.value != null && !busy && session == null && !settingsOpen && undo == null &&
+    pagedRequest == null && templateFolder == null && !authenticating && unsupportedOpen == null && preview == null && batch == null &&
+    oldLibrary == null && incomingShare == null && scanTarget == null && activeBackupTreeUri == null && !isRecordingNow()
 
   fun snoozeBackupReminder() {
     device.snoozeBackupReminder(now())
@@ -4096,6 +4121,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val prev = path.lastOrNull()
         if (prev == null) {
           clearReference()
+          deferredActions.addLast(::maybeUpkeepTrash)
           return@operation
         }
         prev to path.dropLast(1)
@@ -4543,7 +4569,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           LocalBackupAction.CREATE -> {
             val folders = context.notebookFolders()
             val version = withContext(Dispatchers.IO) {
-              LocalBackupManager.captureToTree(context, treeUri, store, folders, passphrase, now = now) { ensureActive() }
+              LocalBackupManager.captureToTree(context, treeUri, store, folders, passphrase, device.unfinishedBackups) { ensureActive() }
             }
             device.recordBackupCreated(formatter.format(java.util.Date(version.createdAt)), version.createdAt)
             val waiting = store.notesWithWaitingInk().let { ids -> catalog.notes.filter { it.id in ids } }
@@ -6434,6 +6460,7 @@ private const val SLOW_SHARE_MS = 1_500L
 private const val PEN_WAIT_MS = 50L
 private const val RETRY_MS = 3_000L
 private const val TRASH_UPKEEP_INTERVAL_MS = 24L * 60L * 60L * 1000L
+private const val TRASH_WAIT_MS = 2_000L
 private const val SCAN_STAGING_DIR = "quaderno-scan-staging"
 private const val FLUID_SCAN_DIR = "fluid-scan"
 

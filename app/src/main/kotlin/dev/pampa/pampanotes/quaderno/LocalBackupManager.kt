@@ -57,6 +57,13 @@ internal data class LocalBackupRestoreResult(
   val noteIds: Set<String> = emptySet(),
 )
 
+/** The copies which this device has begun in a folder and has not finished yet. Known before the first byte is written, also if the app dies. */
+internal interface UnfinishedBackups {
+  fun of(tree: String): Set<UUID>
+  fun begun(tree: String, id: UUID)
+  fun settled(tree: String, id: UUID)
+}
+
 /**
  * Q9c (`SYNC.md`, T20/T21) · Backup locale cifrato AES-GCM con chiave derivata da passphrase utente
  * (PBKDF2WithHmacSHA256, 120.000 iterazioni) indipendente dal Keystore del vecchio dispositivo, utilizzabile sia
@@ -73,8 +80,6 @@ internal object LocalBackupManager {
   private const val KEY_BITS = 256
   private const val MAX_META_BYTES = 16L * 1024L
   private const val SIZE_FILE_BYTES = 8L
-  private const val ABANDONED_SNAPSHOT_AGE_MS = 24L * 60L * 60L * 1000L
-  private const val MAX_CLEANUP_DEPTH = 8
   /** What was written has to come back, or the second backup would refuse the first one. */
   private const val MAX_OBJECT_BYTES = BackupObjects.MAX_FILE
   private const val MAX_COPY_TITLE = 2048
@@ -323,7 +328,7 @@ internal object LocalBackupManager {
     store: NotebookStore,
     folders: LibraryPreferences,
     passphrase: CharArray,
-    now: () -> Long = System::currentTimeMillis,
+    unfinished: UnfinishedBackups? = null,
     check: () -> Unit = {},
   ): BackupVersion {
     store.checkBackup()
@@ -336,8 +341,16 @@ internal object LocalBackupManager {
       // What did not change since the last copy is not written again, but the new one is read whole before it is trusted.
       val last = pullGenerationFromTree(context, tree, repo, passphrase, whole = true, check = check)
       val version = captureToDirectory(repo, parent, store, folders, passphrase, looked = true, after = last)
-      pushBackupToTree(context, repo, tree, version.id)
-      cleanAbandonedSnapshots(context, tree, version.id, now())
+      val broken = unfinished?.of(treeUri.toString()).orEmpty()
+      unfinished?.begun(treeUri.toString(), version.id)
+      try {
+        pushBackupToTree(context, repo, tree, version.id) { unfinished?.settled(treeUri.toString(), version.id) }
+      } catch (failure: Throwable) {
+        // Also when it stops on the very last file: what could not be taken away now is not a copy.
+        unfinished?.begun(treeUri.toString(), version.id)
+        throw failure
+      }
+      if (unfinished != null) for (id in broken) removeBroken(context, tree, id) { unfinished.settled(treeUri.toString(), id) }
       return version
     } finally {
       work.deleteRecursively()
@@ -487,7 +500,7 @@ internal object LocalBackupManager {
     )
   }
 
-  private class Entry(val uri: Uri, val directory: Boolean, val bytes: Long, val lastModified: Long = 0L)
+  private class Entry(val uri: Uri, val directory: Boolean, val bytes: Long)
 
   /**
    * What is in a folder, by name, in one question: asked one by one, the names of thousands of objects take minutes. `DocumentFile` says
@@ -498,35 +511,25 @@ internal object LocalBackupManager {
     val found = LinkedHashMap<String, MutableList<Entry>>()
     if (directory.scheme != ContentResolver.SCHEME_CONTENT) {
       val files = File(requireNotNull(directory.path)).listFiles() ?: throw IOException("Cartella non leggibile")
-      for (file in files) {
-        val modified = file.lastModified().takeIf { it > 0L } ?: 0L
-        found.getOrPut(file.name) { mutableListOf() } += Entry(Uri.fromFile(file), file.isDirectory, file.length(), modified)
-      }
+      for (file in files) found.getOrPut(file.name) { mutableListOf() } += Entry(Uri.fromFile(file), file.isDirectory, file.length())
       return found
     }
     val children = DocumentsContract.buildChildDocumentsUriUsingTree(directory, DocumentsContract.getDocumentId(directory))
     try {
-      val columns = arrayOf(
-        Document.COLUMN_DOCUMENT_ID,
-        Document.COLUMN_DISPLAY_NAME,
-        Document.COLUMN_MIME_TYPE,
-        Document.COLUMN_SIZE,
-        Document.COLUMN_LAST_MODIFIED,
-      )
+      val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)
       val cursor = resolver.query(children, columns, null, null, null) ?: throw IOException("Cartella SAF non leggibile")
       cursor.use { rows ->
         if (rows.extras?.getBoolean(DocumentsContract.EXTRA_LOADING) == true) throw IOException("Cartella SAF ancora in caricamento")
-        val (id, name, mime, size, lastMod) = columns.map(rows::getColumnIndex)
-        // Without these nobody can say what is in it, and «empty» would be wrong. The size and timestamp can be missing.
+        val (id, name, mime, size) = columns.map(rows::getColumnIndex)
+        // Without these nobody can say what is in it, and «empty» would be wrong. The size can be missing.
         if (minOf(id, name, mime) < 0) throw IOException("Cartella SAF non leggibile")
         fun has(column: Int) = column >= 0 && !rows.isNull(column)
         // Nobody says it: it comes after the ones which are known, and before the empty ones.
         fun bytes() = if (has(size)) rows.getLong(size).let { if (it < 0) 1L else it } else 1L
-        fun modified() = if (has(lastMod)) rows.getLong(lastMod).takeIf { it > 0L } ?: 0L else 0L
         while (rows.moveToNext()) {
           if (!has(id) || !has(name)) continue
           found.getOrPut(rows.getString(name)) { mutableListOf() } += Entry(DocumentsContract.buildDocumentUriUsingTree(directory, rows.getString(id)),
-            has(mime) && rows.getString(mime) == Document.MIME_TYPE_DIR, bytes(), modified())
+            has(mime) && rows.getString(mime) == Document.MIME_TYPE_DIR, bytes())
         }
       }
     } catch (failure: RuntimeException) {
@@ -647,71 +650,26 @@ internal object LocalBackupManager {
   }
 
   /**
-   * Removes `<UUID>.snapshot` directories left without a valid `size` marker by an interrupted upload.
-   * Valid generations only ever chain onto generations with an 8-byte `size` file (`wholeOnes`), so an
-   * incomplete snapshot cannot hold objects shared by any valid generation. Cleanup errors are ignored.
+   * What is left of a copy which this device began and did not finish: gigabytes which nobody can read. Only what is written here says so:
+   * a list which comes from a stick or from the net can be cut short, and dates can be wrong. If it cannot be done now, the next copy tries again.
    */
-  internal fun cleanAbandonedSnapshots(
-    context: Context,
-    tree: DocumentFile,
-    publishedId: UUID,
-    now: Long = System.currentTimeMillis(),
-  ) {
-    val cutoff = now - ABANDONED_SNAPSHOT_AGE_MS
-    if (cutoff <= 0L) return
+  private fun removeBroken(context: Context, tree: DocumentFile, id: UUID, gone: () -> Unit) {
     val resolver = context.contentResolver
-    val children = try {
-      inside(resolver, tree.uri)
+    try {
+      for (folder in inside(resolver, tree.uri)["$id.snapshot"].orEmpty()) {
+        if (!folder.directory || "size" in inside(resolver, folder.uri)) continue
+        val done = if (folder.uri.scheme == ContentResolver.SCHEME_CONTENT) DocumentsContract.deleteDocument(resolver, folder.uri)
+          else File(requireNotNull(folder.uri.path)).deleteRecursively()
+        if (!done) return
+      }
+      gone()
     } catch (_: Exception) {
-      return
-    }
-    for ((name, entries) in children) {
-      if (!name.endsWith(".snapshot")) continue
-      val snapUuid = name.removeSuffix(".snapshot")
-      if (!isCanonicalUuid(snapUuid) || snapUuid == publishedId.toString()) continue
-      for (entry in entries) {
-        if (!entry.directory) continue
-        if (entry.lastModified <= 0L || entry.lastModified >= cutoff) continue
-        try {
-          val contents = inside(resolver, entry.uri)
-          if (marker(resolver, contents) != null) continue
-          if (!allEntriesOlderThan(resolver, contents, cutoff, depth = 0)) continue
-          deleteTreeEntry(resolver, entry.uri)
-        } catch (_: Exception) {
-          // A single unreadable or protected entry never aborts cleanup or fails the backup.
-        }
-      }
+      // The copy which has just been made is good all the same.
     }
   }
 
-  private fun allEntriesOlderThan(
-    resolver: ContentResolver,
-    entries: Map<String, List<Entry>>,
-    cutoff: Long,
-    depth: Int,
-  ): Boolean {
-    if (depth > MAX_CLEANUP_DEPTH) return false
-    for (group in entries.values) {
-      for (item in group) {
-        if (item.lastModified <= 0L || item.lastModified >= cutoff) return false
-        if (item.directory) {
-          val sub = inside(resolver, item.uri)
-          if (!allEntriesOlderThan(resolver, sub, cutoff, depth + 1)) return false
-        }
-      }
-    }
-    return true
-  }
-
-  private fun deleteTreeEntry(resolver: ContentResolver, uri: Uri) {
-    if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
-      DocumentsContract.deleteDocument(resolver, uri)
-    } else {
-      File(requireNotNull(uri.path)).deleteRecursively()
-    }
-  }
-
-  private fun pushBackupToTree(context: Context, localRepo: File, tree: DocumentFile, generationId: UUID) {
+  /** [whole]: every object is there, and what is written now says so. */
+  private fun pushBackupToTree(context: Context, localRepo: File, tree: DocumentFile, generationId: UUID, whole: () -> Unit) {
     val resolver = context.contentResolver
     val createdDocs = mutableListOf<DocumentFile>()
     try {
@@ -739,6 +697,7 @@ internal object LocalBackupManager {
       for (f in files) {
         if (!f.isFile || (f.name != "size" && !f.name.endsWith(".obj"))) continue
         if (f.name in existingNames) continue
+        if (f.name == "size") whole()
         // MIME non registrato così `ExternalStorageProvider` non aggiunge suffissi `.bin` a `size` o `*.obj`.
         val dest = remoteSnap.createFile(BACKUP_BLOB_MIME, f.name)
           ?: throw IOException("Impossibile scrivere ${f.name}")

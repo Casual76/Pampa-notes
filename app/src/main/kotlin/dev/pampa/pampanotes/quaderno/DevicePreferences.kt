@@ -18,6 +18,7 @@ import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
 import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
 import dev.pampa.pampanotes.core.quaderno.transcription.LocalMode
 import dev.pampa.pampanotes.quaderno.editor.PRINTED_HIGHLIGHTS
+import java.util.UUID
 
 /** N4b · Scelta del tema su questo dispositivo (Sistema di serie, Chiaro o Scuro). */
 internal enum class ThemeChoice {
@@ -424,6 +425,17 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     }
   }
 
+  /** Written at once: whoever writes to a stick can be stopped by its cable. */
+  val unfinishedBackups = object : UnfinishedBackups {
+    private fun all() = preferences.getStringSet(UNFINISHED_BACKUPS, null).orEmpty()
+    private fun entry(tree: String, id: UUID) = "$id $tree"
+    override fun of(tree: String) = all().mapNotNullTo(linkedSetOf()) { line ->
+      line.takeIf { it.substringAfter(' ') == tree }?.let { runCatching { UUID.fromString(it.substringBefore(' ')) }.getOrNull() }
+    }
+    override fun begun(tree: String, id: UUID) = preferences.edit(commit = true) { putStringSet(UNFINISHED_BACKUPS, all() + entry(tree, id)) }
+    override fun settled(tree: String, id: UUID) = preferences.edit(commit = true) { putStringSet(UNFINISHED_BACKUPS, all() - entry(tree, id)) }
+  }
+
   fun clearBackupTree() {
     if (backupTreeUri == null && backupTreeLabel == null) return
     backupTreeUri = null
@@ -463,6 +475,7 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     const val TRANSCRIBE_LOCAL_MODE = "transcribe_local_mode"
     const val BACKUP_TREE_URI = "backup_tree_uri"
     const val BACKUP_TREE_LABEL = "backup_tree_label"
+    const val UNFINISHED_BACKUPS = "unfinished_backups"
 
     private fun decodePagedFormat(raw: String?): Pair<PageFormat, PageOrientation>? {
       if (raw.isNullOrBlank()) return null

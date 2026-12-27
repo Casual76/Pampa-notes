@@ -90,4 +90,17 @@ class BackupReminderTest {
       BackupReminder.evaluate(notes, lastBackupAt = null, hasLegacyBackupLabel = false, snoozedUntil = 0L, now = base - day),
     )
   }
+
+  /** Notes which came from the app of before can have no date, and somebody has said «not now» with the clock a year ahead. */
+  @Test fun aNoteWithoutADateAndAWrongClockDoNotSilenceItForEver() {
+    val day = BackupReminder.DAY_MS
+    val base = 1_760_000_000_000L
+    val now = base + 20 * day
+    val notes = List(10) { NoteInfo("n$it", "Nota $it", createdAt = if (it == 0) 0L else base, updatedAt = base) }
+    fun look(snoozed: Long) = BackupReminder.evaluate(notes, lastBackupAt = null, hasLegacyBackupLabel = false, snoozedUntil = snoozed, now = now)
+    assertEquals(BackupReminder.NeverBackedUp, look(0L))
+    assertNull(look(now + 14 * day))
+    assertEquals(BackupReminder.NeverBackedUp, look(now + 379 * day))
+    assertNull("nobody knows since when", BackupReminder.evaluate(notes.map { it.copy(createdAt = 0L) }, null, false, 0L, now))
+  }
 }

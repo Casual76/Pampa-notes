@@ -26,7 +26,8 @@ sealed interface BackupReminder {
       now: Long,
     ): BackupReminder? {
       if (now <= 0L) return null
-      if (snoozedUntil > now) return null
+      // Asked with the clock ahead, it would wait for years.
+      if (snoozedUntil - now in 1L..SNOOZE_DAYS * DAY_MS) return null
       val active = notes.filter { it.trashedAt == null }
       if (lastBackupAt != null) {
         if (lastBackupAt <= 0L || lastBackupAt > now) return null
@@ -38,8 +39,8 @@ sealed interface BackupReminder {
       // Existing users with a legacy label but no stored timestamp are treated as unknown until they create or verify a backup.
       if (hasLegacyBackupLabel) return null
       if (active.size < NEVER_MIN_NOTES) return null
-      val oldest = active.minOfOrNull { it.createdAt } ?: return null
-      if (oldest <= 0L || oldest > now) return null
+      // Some notes of the app of before do not know when they were made.
+      val oldest = active.mapNotNull { note -> note.createdAt.takeIf { it in 1L..now } }.minOrNull() ?: return null
       if (now - oldest < NEVER_MIN_DAYS * DAY_MS) return null
       return NeverBackedUp
     }

@@ -41,6 +41,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -690,8 +692,10 @@ private fun NotebookPages(
     } else if (key == LIBRARY_PAGE) {
       val catalog = model.catalog
       val index = remember(catalog) { catalog.notes.associateBy { it.id } }
-      val mic by NotebookCapture.state.collectAsStateWithLifecycle()
-      val recordingActive = (mic.partId != null && mic.phase !in setOf(MicPhase.IDLE, MicPhase.STOPPED, MicPhase.FAILED)) || model.isActiveRecording()
+      // Only whether: the seconds of a recording must not write the library again.
+      val recordingActive by remember {
+        NotebookCapture.state.map { it.partId != null && it.phase !in setOf(MicPhase.IDLE, MicPhase.STOPPED, MicPhase.FAILED) }.distinctUntilChanged()
+      }.collectAsStateWithLifecycle(initialValue = model.isActiveRecording())
       val lastBackupAt = model.device.lastBackupAt
       val hasLegacyBackupLabel = !model.device.lastBackupVerified.isNullOrBlank()
       val snoozedUntil = model.device.backupReminderSnoozedUntil
