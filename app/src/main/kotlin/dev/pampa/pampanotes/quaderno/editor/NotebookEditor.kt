@@ -254,7 +254,8 @@ internal fun NotebookEditor(
   val wasListening = remember(info.id) { booleanArrayOf(false) }
   val followPages = remember(session) { arrayOf(session.state.value.document.pages) }
   fun pauseFollow() {
-    followPaused = true
+    // What was written before the voice was asked for refuses nothing: the sheet still follows it.
+    if (follow || listening || player.state.value.wanted) followPaused = true
     follow = false
   }
   LaunchedEffect(session) {
