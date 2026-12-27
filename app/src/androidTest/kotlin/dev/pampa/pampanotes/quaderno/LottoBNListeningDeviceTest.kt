@@ -68,7 +68,18 @@ class LottoBNListeningDeviceTest : LongNoteDeviceBench() {
       ActivityScenario.launch<QuadernoActivity>(
         Intent(Intent.ACTION_MAIN).setComponent(ComponentName(real, QuadernoActivity::class.java)),
       ).use {
-        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        // The library is drawn once its notes have been read. A slow emulator needs more for that than Android 8 gives a service to answer.
+        val screenOf = InstrumentationRegistry.getInstrumentation()
+        wait("the library is there") {
+          screenOf.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(real.getString(R.string.qlibrary_search))?.isNotEmpty() == true
+        }
+        var calm = 0
+        wait("the app rests") {
+          val from = SystemClock.elapsedRealtime()
+          screenOf.runOnMainSync {}
+          calm = if (SystemClock.elapsedRealtime() - from < 300) calm + 1 else 0
+          calm >= 10
+        }
         player.play(note, part.id)
         hears("in front")
         wait("the phone accepts it") { NotebookListeningService.keep(real, player); NotebookListeningService.keeps(player) }
