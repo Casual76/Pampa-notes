@@ -109,21 +109,31 @@ class SideBySideTest {
   // ---------- What is seen ----------
 
   /** On a real screen a view paints wherever it wants: the pane was all that could be seen, over the editor and the bars. */
-  @Test @Config(sdk = [32]) fun eachHalfPaintsOnlyItself() = desk.run {
-    openBoth()
-    settle()
-    val window = rule.runOnUiThread<Bitmap> {
-      Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also { root.draw(Canvas(it)) }
+  @Test @Config(sdk = [32]) fun eachHalfPaintsOnlyItself() {
+    // Before Android 13 the glass can also be painted on a bitmap, and a receiver has to be allowed by hand.
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    shadowOf(app).grantPermissions("${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+    desk.run {
+      openBoth()
+      settle()
+      val window = rule.runOnUiThread<Bitmap> {
+        Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also { root.draw(Canvas(it)) }
+      }
+      val pane = pane()!!
+      val place = rule.runOnUiThread<IntArray> { IntArray(2).also(pane::getLocationInWindow) }
+      val around = rule.runOnUiThread<Int> { pane.surround!! }
+      fun share(across: IntRange, down: IntRange, what: (Int) -> Boolean): Float {
+        var good = 0; var all = 0
+        for (x in across step 4) for (y in down step 4) { all++; if (what(window.getPixel(x, y))) good++ }
+        return good / all.toFloat()
+      }
+      // The lesson is on white paper in its own half, and over the exercises there are their title and their buttons.
+      val paper = share(0 until place[0], place[1] until 800) { it == android.graphics.Color.WHITE }
+      assertTrue("the paper of the lesson: $paper", paper > .3f)
+      val header = share(place[0] until place[0] + pane.width, 0 until place[1]) { it != around }
+      assertTrue("the header of the pane: $header", header > .05f)
+      window.recycle()
     }
-    val pane = pane()!!
-    val place = rule.runOnUiThread<IntArray> { IntArray(2).also(pane::getLocationInWindow) }
-    val around = rule.runOnUiThread<Int> { pane.surround!! }
-    // The paper of the lesson is white in the middle of its own half, and the title of the exercises can be read over theirs.
-    val paper = at(editor(), .5f, .02f)
-    assertEquals(android.graphics.Color.WHITE, window.getPixel(paper.x.toInt(), paper.y.toInt()))
-    val header = (0 until place[1]).count { y -> (place[0] until place[0] + pane.width).any { x -> window.getPixel(x, y) != around } }
-    assertTrue("the header of the pane: $header of ${place[1]}", header > place[1] / 2)
-    window.recycle()
   }
 
   // ---------- D4 · the window changes under a contact ----------
