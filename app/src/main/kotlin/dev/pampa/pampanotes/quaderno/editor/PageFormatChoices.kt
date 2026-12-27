@@ -61,12 +61,15 @@ internal fun PageFormatDialog(
   onPick: (PageSize) -> Unit,
   onDismiss: () -> Unit,
   notePages: List<NotePage> = emptyList(),
+  /** Last format picked for a new paged note; highlighted without changing the order. */
+  lastUsed: Pair<PageFormat, PageOrientation>? = null,
 ) {
   val title = stringResource(R.string.qpage_format)
   val side = referenceShortSide(current, notePages)
   val same = stringResource(R.string.qpage_same)
+  val lastUsedLabel = stringResource(R.string.qlottodq_last_used)
   val choices = pageFormatChoices.map { (format, orientation, label) ->
-    stringResource(label) to pageSize(format, orientation, side)
+    Triple(format to orientation, stringResource(label), pageSize(format, orientation, side))
   }
   // T16 · Foglio scorrevole con FluidListGroup: mai tagliato a 200% di carattere o in orizzontale.
   FluidGlassSheet(visible = visible, onDismissRequest = onDismiss, paneTitle = title) {
@@ -92,12 +95,15 @@ internal fun PageFormatDialog(
           )
           rowIndex++
         }
-        for ((label, size) in choices) {
+        for ((choice, label, size) in choices) {
           if (rowIndex++ > 0) FluidListDivider()
+          val remembered = current == null && lastUsed == choice
           FluidListRow(
             title = label,
-            subtitle = "",
+            subtitle = if (remembered) lastUsedLabel else "",
+            selected = remembered,
             disclosure = false,
+            badge = if (remembered) ({ Icon(FluidIcons.Check, contentDescription = null) }) else null,
             onClick = { onPick(size) },
           )
         }

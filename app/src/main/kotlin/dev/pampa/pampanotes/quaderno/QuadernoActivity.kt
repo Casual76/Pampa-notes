@@ -46,6 +46,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -75,11 +77,13 @@ import dev.antigravity.fluidengine.ui.fluid.fluidFormatLocale
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
 import dev.antigravity.fluidengine.ui.page.FluidPageHost
+import dev.pampa.pampanotes.quaderno.capture.MicPhase
 import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryResultSheet
 import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibrarySheet
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.backup.BackupReminder
 import dev.pampa.pampanotes.core.quaderno.legacy.LegacyWarning
 import dev.pampa.pampanotes.core.quaderno.model.ConversionNotice
 import dev.pampa.pampanotes.core.quaderno.model.DocumentKind
@@ -97,6 +101,7 @@ import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
 import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
 import dev.pampa.pampanotes.quaderno.editor.folderPaths
 import dev.pampa.pampanotes.quaderno.editor.ReferenceNotePane
+import dev.pampa.pampanotes.quaderno.library.BackupReminderAction
 import dev.pampa.pampanotes.quaderno.library.shownTitle
 import dev.pampa.pampanotes.quaderno.library.ResumeListening
 import dev.pampa.pampanotes.quaderno.library.DocumentTypes
@@ -483,6 +488,15 @@ private val BACKUP_TYPES = arrayOf("application/zip", "application/x-zip-compres
 /** Fewer sheets than these are ready before one has read how many they are. */
 private const val LONG_PDF = 20
 
+private fun formatBackupDay(atMs: Long, nowMs: Long, locale: java.util.Locale): String {
+  val zone = java.time.ZoneId.systemDefault()
+  val thenDate = java.time.Instant.ofEpochMilli(atMs).atZone(zone)
+  val nowDate = java.time.Instant.ofEpochMilli(nowMs).atZone(zone)
+  val skeleton = if (thenDate.year == nowDate.year) "dMMMM" else "dMMMMy"
+  val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton)
+  return thenDate.format(java.time.format.DateTimeFormatter.ofPattern(pattern, locale))
+}
+
 /** A phone in landscape is as wide as a small tablet, but there two notes would each have a strip of a sheet. */
 @Composable
 private fun rememberSplitRoom(): Boolean {
@@ -562,8 +576,13 @@ private fun NotebookPages(
     if (!splitAllowed) pickingReference = false
   }
   // N2a · «Nuova nota a pagine» chiede prima il formato.
-  PageFormatDialog(visible = model.pagedRequest != null && id == null && unsupported == null, current = null,
-    onPick = { model.choosePagedFormat(it) }, onDismiss = { model.choosePagedFormat(null) })
+  PageFormatDialog(
+    visible = model.pagedRequest != null && id == null && unsupported == null,
+    current = null,
+    lastUsed = model.device.lastPagedFormat,
+    onPick = { model.choosePagedFormat(it) },
+    onDismiss = { model.choosePagedFormat(null) },
+  )
   // Lotto 5 · Galleria dei modelli pronti di nota (da biblioteca o widget).
   NoteTemplateSheet(
     visible = model.templateFolder != null && id == null && unsupported == null,
@@ -679,6 +698,13 @@ private fun NotebookPages(
     } else if (key == LIBRARY_PAGE) {
       val catalog = model.catalog
       val index = remember(catalog) { catalog.notes.associateBy { it.id } }
+      // Only whether: the seconds of a recording must not write the library again.
+      val recordingActive by remember {
+        NotebookCapture.state.map { it.partId != null && it.phase !in setOf(MicPhase.IDLE, MicPhase.STOPPED, MicPhase.FAILED) }.distinctUntilChanged()
+      }.collectAsStateWithLifecycle(initialValue = model.isActiveRecording())
+      val lastBackupAt = model.device.lastBackupAt
+      val hasLegacyBackupLabel = !model.device.lastBackupVerified.isNullOrBlank()
+      val snoozedUntil = model.device.backupReminderSnoozedUntil
       NotebookLibrary(
         catalog = catalog,
         onNew = model::create,
@@ -721,6 +747,26 @@ private fun NotebookPages(
               ResumeListening(note.shownTitle(resources, locale, voice = true), place.heardMs) { model.resumeListening(place, authenticator) }
             }
           } },
+          backupReminder = if (recordingActive) null else { activeNotes ->
+            val nowMs = model.currentTimeMillis()
+            when (val reminder = BackupReminder.evaluate(activeNotes, lastBackupAt, hasLegacyBackupLabel, snoozedUntil, nowMs)) {
+              null -> null
+              is BackupReminder.Outdated -> BackupReminderAction(
+                title = resources.getString(R.string.qlottodq_backup_outdated_title, formatBackupDay(reminder.lastBackupAt, nowMs, locale)),
+                subtitle = resources.getQuantityString(R.plurals.qlottodq_backup_outdated_subtitle, reminder.changedNotes, reminder.changedNotes),
+                open = model::requestBackupFolderPicker,
+                snooze = model::snoozeBackupReminder,
+              )
+              BackupReminder.NeverBackedUp -> BackupReminderAction(
+                title = resources.getString(R.string.qlottodq_backup_never_title),
+                subtitle = resources.getString(R.string.qlottodq_backup_never_subtitle),
+                open = model::requestBackupFolderPicker,
+                snooze = model::snoozeBackupReminder,
+              )
+            }
+          },
+          waitingInk = model.waitingInkNotes,
+          now = model::currentTimeMillis,
           onOldLibrary = openOldLibrary,
           types = DocumentTypes.available(model.device.previewTypes),
           onSettings = model::openSettings,

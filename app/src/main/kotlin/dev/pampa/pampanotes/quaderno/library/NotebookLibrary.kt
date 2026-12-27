@@ -122,11 +122,22 @@ internal fun NotebookLibrary(
  */
 internal class ResumeListening(val title: String, val heardMs: Long, val go: () -> Unit)
 
+internal class BackupReminderAction(
+  val title: String,
+  val subtitle: String,
+  val open: () -> Unit,
+  val snooze: () -> Unit,
+)
+
 internal class LibraryExtras(
   val opened: Map<String, Long> = emptyMap(),
   val recordings: Set<String> = emptySet(),
   /** Lotto CW · The voice which was left in the middle, among the notes which are shown: its note, the minute, and how to go on. */
   val resume: ((Map<String, NoteInfo>) -> ResumeListening?)? = null,
+  /** Quiet reminder shown in «Tutte le note» and the root library folder when a backup is overdue or missing. */
+  val backupReminder: ((List<NoteInfo>) -> BackupReminderAction?)? = null,
+  /** Notes with recovered ink strokes waiting to be saved into a separate note. */
+  val waitingInk: Set<String> = emptySet(),
   /** The library of the app which came before, for whoever begins here. */
   val onOldLibrary: (() -> Unit)? = null,
   val types: List<DocumentType> = DocumentTypes.available(),
@@ -790,6 +801,9 @@ internal fun LibraryBrowser(
       selecting && sheet == null && coverId == null && folderMenuId == null && batchTagIds.isEmpty()
     }
     val resumeScope = remember(notes, noteById, inFolder) { if (inFolder) notes.associateBy { it.id } else noteById }
+    val backupReminder = extras.backupReminder?.takeIf {
+      writes && !selecting && !filtered && !searching && (view == LibraryView.All || (inFolder && parent == null))
+    }?.invoke(available)
     val resume = extras.resume?.takeIf { writes && !selecting && !filtered && (inFolder || view == LibraryView.Recordings || view == LibraryView.All) }?.invoke(resumeScope)
     FluidScreen(
       title = when {
@@ -964,6 +978,21 @@ internal fun LibraryBrowser(
           )
         }
       }
+      if (backupReminder != null) item("backup-reminder") {
+        val notNow = stringResource(R.string.qlottodq_backup_not_now)
+        FluidListGroup {
+          FluidListRow(
+            title = backupReminder.title,
+            subtitle = backupReminder.subtitle,
+            leading = { Icon(FluidIcons.Archive, null) },
+            onClick = backupReminder.open,
+            modifier = Modifier.testTag("qlib:backup-reminder"),
+          )
+          FluidListDivider()
+          // On a row of its own: with large text a button at the side leaves no room for the words.
+          FluidListRow(title = notNow, subtitle = stringResource(R.string.qlottodq_backup_later), disclosure = false, onClick = backupReminder.snooze, modifier = Modifier.testTag("qlib:backup-snooze"))
+        }
+      }
       if (children.isNotEmpty()) {
         item("folders") { FluidSectionHeader(stringResource(R.string.qlibrary_folders)) }
         fluidGridItems(children, columns, key = { "folder-$it" }) { id ->
@@ -1089,6 +1118,7 @@ internal fun LibraryBrowser(
                 preview = preview,
                 dateMillis = noteDate(note),
                 unsupported = note.id in extras.unsupported || !DocumentKind.isSupported(note.kind),
+                waitingInk = note.id in extras.waitingInk,
               )
             }
           }
@@ -1117,6 +1147,7 @@ internal fun LibraryBrowser(
                 preview = preview,
                 dateMillis = noteDate(note),
                 unsupported = note.id in extras.unsupported || !DocumentKind.isSupported(note.kind),
+                waitingInk = note.id in extras.waitingInk,
               )
             }
           }

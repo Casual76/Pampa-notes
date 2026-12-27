@@ -57,6 +57,13 @@ internal data class LocalBackupRestoreResult(
   val noteIds: Set<String> = emptySet(),
 )
 
+/** The copies which this device has begun in a folder and has not finished yet. Known before the first byte is written, also if the app dies. */
+internal interface UnfinishedBackups {
+  fun of(tree: String): Set<UUID>
+  fun begun(tree: String, id: UUID)
+  fun settled(tree: String, id: UUID)
+}
+
 /**
  * Q9c (`SYNC.md`, T20/T21) · Backup locale cifrato AES-GCM con chiave derivata da passphrase utente
  * (PBKDF2WithHmacSHA256, 120.000 iterazioni) indipendente dal Keystore del vecchio dispositivo, utilizzabile sia
@@ -321,6 +328,7 @@ internal object LocalBackupManager {
     store: NotebookStore,
     folders: LibraryPreferences,
     passphrase: CharArray,
+    unfinished: UnfinishedBackups? = null,
     check: () -> Unit = {},
   ): BackupVersion {
     store.checkBackup()
@@ -333,7 +341,16 @@ internal object LocalBackupManager {
       // What did not change since the last copy is not written again, but the new one is read whole before it is trusted.
       val last = pullGenerationFromTree(context, tree, repo, passphrase, whole = true, check = check)
       val version = captureToDirectory(repo, parent, store, folders, passphrase, looked = true, after = last)
-      pushBackupToTree(context, repo, tree, version.id)
+      val broken = unfinished?.of(treeUri.toString()).orEmpty()
+      unfinished?.begun(treeUri.toString(), version.id)
+      try {
+        pushBackupToTree(context, repo, tree, version.id) { unfinished?.settled(treeUri.toString(), version.id) }
+      } catch (failure: Throwable) {
+        // Also when it stops on the very last file: what could not be taken away now is not a copy.
+        unfinished?.begun(treeUri.toString(), version.id)
+        throw failure
+      }
+      if (unfinished != null) for (id in broken) removeBroken(context, tree, id) { unfinished.settled(treeUri.toString(), id) }
       return version
     } finally {
       work.deleteRecursively()
@@ -632,7 +649,27 @@ internal object LocalBackupManager {
     return id
   }
 
-  private fun pushBackupToTree(context: Context, localRepo: File, tree: DocumentFile, generationId: UUID) {
+  /**
+   * What is left of a copy which this device began and did not finish: gigabytes which nobody can read. Only what is written here says so:
+   * a list which comes from a stick or from the net can be cut short, and dates can be wrong. If it cannot be done now, the next copy tries again.
+   */
+  private fun removeBroken(context: Context, tree: DocumentFile, id: UUID, gone: () -> Unit) {
+    val resolver = context.contentResolver
+    try {
+      for (folder in inside(resolver, tree.uri)["$id.snapshot"].orEmpty()) {
+        if (!folder.directory || "size" in inside(resolver, folder.uri)) continue
+        val done = if (folder.uri.scheme == ContentResolver.SCHEME_CONTENT) DocumentsContract.deleteDocument(resolver, folder.uri)
+          else File(requireNotNull(folder.uri.path)).deleteRecursively()
+        if (!done) return
+      }
+      gone()
+    } catch (_: Exception) {
+      // The copy which has just been made is good all the same.
+    }
+  }
+
+  /** [whole]: every object is there, and what is written now says so. */
+  private fun pushBackupToTree(context: Context, localRepo: File, tree: DocumentFile, generationId: UUID, whole: () -> Unit) {
     val resolver = context.contentResolver
     val createdDocs = mutableListOf<DocumentFile>()
     try {
@@ -660,6 +697,7 @@ internal object LocalBackupManager {
       for (f in files) {
         if (!f.isFile || (f.name != "size" && !f.name.endsWith(".obj"))) continue
         if (f.name in existingNames) continue
+        if (f.name == "size") whole()
         // MIME non registrato così `ExternalStorageProvider` non aggiunge suffissi `.bin` a `size` o `*.obj`.
         val dest = remoteSnap.createFile(BACKUP_BLOB_MIME, f.name)
           ?: throw IOException("Impossibile scrivere ${f.name}")
