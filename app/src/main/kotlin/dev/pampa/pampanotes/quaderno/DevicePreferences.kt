@@ -7,9 +7,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.pampa.pampanotes.core.quaderno.backup.BackupReminder
 import dev.pampa.pampanotes.core.quaderno.library.NoteSort
 import dev.pampa.pampanotes.core.quaderno.library.OpenedNotes
 import dev.pampa.pampanotes.core.quaderno.library.TrashClock
+import dev.pampa.pampanotes.core.quaderno.model.PageFormat
+import dev.pampa.pampanotes.core.quaderno.model.PageOrientation
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.model.PaperSpacing
 import dev.pampa.pampanotes.core.quaderno.storage.TranscriptionPreferences
@@ -173,6 +176,18 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
   var lastBackupVerified by mutableStateOf(preferences.getString(LAST_BACKUP_VERIFIED, null))
     private set
 
+  /** Epoch ms of the most recent created/known backup version, null if never recorded on this device. */
+  var lastBackupAt by mutableStateOf(preferences.getLong(LAST_BACKUP_AT, 0L).takeIf { it > 0L })
+    private set
+
+  /** Epoch ms until which the quiet backup reminder is snoozed. */
+  var backupReminderSnoozedUntil by mutableStateOf(preferences.getLong(BACKUP_REMINDER_SNOOZED_UNTIL, 0L).coerceAtLeast(0L))
+    private set
+
+  /** Last page format picked in «Nuova nota a pagine» from the library. */
+  var lastPagedFormat by mutableStateOf(decodePagedFormat(preferences.getString(LAST_PAGED_FORMAT, null)))
+    private set
+
   /** Lotto E · Azione rapida configurabile nella ruota S Pen (`ESPERIENZA.md:65`). */
   var wheelQuickAction by mutableStateOf(WheelQuickAction.decode(preferences.getString(WHEEL_QUICK_ACTION, null)))
     private set
@@ -330,6 +345,45 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     preferences.edit { putString(LAST_BACKUP_VERIFIED, label) }
   }
 
+  /** Called after CREATE: always records the backup version timestamp and clears any active snooze. */
+  fun recordBackupCreated(label: String, createdAt: Long) {
+    lastBackupVerified = label
+    val validAt = createdAt.takeIf { it > 0L }
+    if (validAt != null) lastBackupAt = validAt
+    backupReminderSnoozedUntil = 0L
+    preferences.edit {
+      putString(LAST_BACKUP_VERIFIED, label)
+      if (validAt != null) putLong(LAST_BACKUP_AT, validAt)
+      remove(BACKUP_REMINDER_SNOOZED_UNTIL)
+    }
+  }
+
+  /** Called after VERIFY or RESTORE: updates the stored timestamp only when the version is newer (or previously unknown). */
+  fun recordBackupSeen(label: String, createdAt: Long) {
+    lastBackupVerified = label
+    val previous = lastBackupAt
+    val updatedAt = createdAt.takeIf { it > 0L && (previous == null || it > previous) }
+    if (updatedAt != null) lastBackupAt = updatedAt
+    preferences.edit {
+      putString(LAST_BACKUP_VERIFIED, label)
+      if (updatedAt != null) putLong(LAST_BACKUP_AT, updatedAt)
+    }
+  }
+
+  fun snoozeBackupReminder(now: Long = System.currentTimeMillis()) {
+    val until = now + BackupReminder.SNOOZE_DAYS * BackupReminder.DAY_MS
+    backupReminderSnoozedUntil = until
+    preferences.edit { putLong(BACKUP_REMINDER_SNOOZED_UNTIL, until) }
+  }
+
+  fun rememberPagedFormat(format: PageFormat, orientation: PageOrientation) {
+    val normalized = if (format == PageFormat.SQUARE) PageOrientation.PORTRAIT else orientation
+    val choice = format to normalized
+    if (lastPagedFormat == choice) return
+    lastPagedFormat = choice
+    preferences.edit { putString(LAST_PAGED_FORMAT, "${format.name}:${normalized.name}") }
+  }
+
   fun chooseWheelQuickAction(action: WheelQuickAction) {
     if (wheelQuickAction == action) return
     wheelQuickAction = action
@@ -400,11 +454,23 @@ internal class DevicePreferences(private val preferences: SharedPreferences) {
     const val LEFT_HANDED = "left_handed"
     const val REDUCED_MOTION = "reduced_motion"
     const val LAST_BACKUP_VERIFIED = "last_backup_verified"
+    const val LAST_BACKUP_AT = "last_backup_at"
+    const val BACKUP_REMINDER_SNOOZED_UNTIL = "backup_reminder_snoozed_until"
+    const val LAST_PAGED_FORMAT = "last_paged_format"
     const val WHEEL_QUICK_ACTION = "wheel_quick_action"
     const val SPLIT_RATIO = "split_ratio"
     const val TRANSCRIBE_ON_PC = "transcribe_on_pc"
     const val TRANSCRIBE_LOCAL_MODE = "transcribe_local_mode"
     const val BACKUP_TREE_URI = "backup_tree_uri"
     const val BACKUP_TREE_LABEL = "backup_tree_label"
+
+    private fun decodePagedFormat(raw: String?): Pair<PageFormat, PageOrientation>? {
+      if (raw.isNullOrBlank()) return null
+      val parts = raw.split(':')
+      if (parts.size != 2) return null
+      val format = PageFormat.entries.firstOrNull { it.name == parts[0] } ?: return null
+      val orientation = PageOrientation.entries.firstOrNull { it.name == parts[1] } ?: return null
+      return format to if (format == PageFormat.SQUARE) PageOrientation.PORTRAIT else orientation
+    }
   }
 }

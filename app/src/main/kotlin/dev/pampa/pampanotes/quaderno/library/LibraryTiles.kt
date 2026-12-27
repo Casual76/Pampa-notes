@@ -190,6 +190,8 @@ internal fun LibraryNoteTile(
   dateMillis: Long = note.updatedAt,
   /** NUCLEO §5.1 · Vero per documenti di tipo o versione contenitore più nuovi di questa app. */
   unsupported: Boolean = !DocumentKind.isSupported(note.kind),
+  /** True when this note has recovered ink strokes waiting to be saved into a separate note. */
+  waitingInk: Boolean = false,
 ) {
   val title = note.shownTitle(durationMs)
   val locale = fluidFormatLocale()
@@ -325,6 +327,15 @@ internal fun LibraryNoteTile(
             overflow = TextOverflow.Ellipsis,
           )
         }
+        if (waitingInk && !note.locked && !unsupported && note.trashedAt == null) {
+          Text(
+            text = stringResource(R.string.qlottodq_waiting_ink),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
         if (location != null) {
           Text(
             text = location,
@@ -378,6 +389,7 @@ internal fun LibraryNoteListRow(
   preview: @Composable (String) -> Unit,
   dateMillis: Long = note.updatedAt,
   unsupported: Boolean = !DocumentKind.isSupported(note.kind),
+  waitingInk: Boolean = false,
 ) {
   val title = note.shownTitle(durationMs)
   val locale = fluidFormatLocale()
@@ -481,6 +493,15 @@ internal fun LibraryNoteListRow(
           text = remember(note.tags) { note.tags.joinToString(" · ", limit = 2, truncated = "…") },
           style = MaterialTheme.typography.labelMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (waitingInk && !note.locked && !unsupported && note.trashedAt == null) {
+        Text(
+          text = stringResource(R.string.qlottodq_waiting_ink),
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.primary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )

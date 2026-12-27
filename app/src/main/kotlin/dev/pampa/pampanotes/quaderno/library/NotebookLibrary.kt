@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.unit.isSpecified
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.*
@@ -122,11 +123,22 @@ internal fun NotebookLibrary(
  */
 internal class ResumeListening(val title: String, val heardMs: Long, val go: () -> Unit)
 
+internal class BackupReminderAction(
+  val title: String,
+  val subtitle: String,
+  val open: () -> Unit,
+  val snooze: () -> Unit,
+)
+
 internal class LibraryExtras(
   val opened: Map<String, Long> = emptyMap(),
   val recordings: Set<String> = emptySet(),
   /** Lotto CW · The voice which was left in the middle, among the notes which are shown: its note, the minute, and how to go on. */
   val resume: ((Map<String, NoteInfo>) -> ResumeListening?)? = null,
+  /** Quiet reminder shown in «Tutte le note» and the root library folder when a backup is overdue or missing. */
+  val backupReminder: ((List<NoteInfo>) -> BackupReminderAction?)? = null,
+  /** Notes with recovered ink strokes waiting to be saved into a separate note. */
+  val waitingInk: Set<String> = emptySet(),
   /** The library of the app which came before, for whoever begins here. */
   val onOldLibrary: (() -> Unit)? = null,
   val types: List<DocumentType> = DocumentTypes.available(),
@@ -1043,6 +1055,33 @@ internal fun LibraryBrowser(
           )
         }
       }
+      val backupReminder = extras.backupReminder?.takeIf {
+        writes && !selecting && !filtered && !searching && (view == LibraryView.All || (inFolder && parent == null))
+      }?.invoke(available)
+      if (backupReminder != null) item("backup-reminder") {
+        val notNow = stringResource(R.string.qlottodq_backup_not_now)
+        FluidListGroup {
+          FluidListRow(
+            title = backupReminder.title,
+            subtitle = backupReminder.subtitle,
+            leading = { Icon(FluidIcons.Archive, null) },
+            badge = {
+              FluidButton(
+                text = notNow,
+                onClick = backupReminder.snooze,
+                style = FluidButtonStyle.Plain,
+                size = FluidButtonSize.Small,
+                grip = FluidPressGrip.YieldsToScroll,
+                modifier = Modifier.testTag("qlib:backup-snooze"),
+              )
+            },
+            disclosure = false,
+            onClick = backupReminder.open,
+            customActions = listOf(CustomAccessibilityAction(notNow) { backupReminder.snooze(); true }),
+            modifier = Modifier.testTag("qlib:backup-reminder"),
+          )
+        }
+      }
       sections.forEach { (month, group) ->
         if (month != null) {
           item("month-$month") {
@@ -1088,6 +1127,7 @@ internal fun LibraryBrowser(
                 preview = preview,
                 dateMillis = noteDate(note),
                 unsupported = note.id in extras.unsupported || !DocumentKind.isSupported(note.kind),
+                waitingInk = note.id in extras.waitingInk,
               )
             }
           }
@@ -1116,6 +1156,7 @@ internal fun LibraryBrowser(
                 preview = preview,
                 dateMillis = noteDate(note),
                 unsupported = note.id in extras.unsupported || !DocumentKind.isSupported(note.kind),
+                waitingInk = note.id in extras.waitingInk,
               )
             }
           }

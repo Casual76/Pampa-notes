@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottodq_backup_outdated_title">L\'ultimo backup è del %1$s</string>
+  <plurals name="qlottodq_backup_outdated_subtitle">
+    <item quantity="one">Da allora è cambiata %1$d nota</item>
+    <item quantity="other">Da allora sono cambiate %1$d note</item>
+  </plurals>
+  <string name="qlottodq_backup_never_title">Le note sono solo su questo dispositivo</string>
+  <string name="qlottodq_backup_never_subtitle">Fai un backup in una cartella o su una chiavetta</string>
+  <string name="qlottodq_backup_not_now">Non ora</string>
+  <string name="qlottodq_waiting_ink">Tratti da recuperare</string>
+  <string name="qlottodq_last_used">Usato l\'ultima volta</string>
+</resources>

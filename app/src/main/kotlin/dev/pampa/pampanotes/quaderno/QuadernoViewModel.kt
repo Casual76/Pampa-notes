@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -102,6 +103,7 @@ import dev.pampa.pampanotes.quaderno.editor.EditorPlace
 import dev.pampa.pampanotes.quaderno.editor.LocalQueueBadge
 import dev.pampa.pampanotes.quaderno.editor.ThumbnailCache
 import dev.pampa.pampanotes.quaderno.editor.VoiceEditing
+import dev.pampa.pampanotes.quaderno.editor.pageFormatChoices
 import dev.pampa.pampanotes.quaderno.text.TextTableRenderer
 import dev.pampa.pampanotes.quaderno.aria.AriaFocus
 import dev.pampa.pampanotes.quaderno.aria.NotebookAria
@@ -176,7 +178,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** Nelle prove interrompe la conferma anche dopo l'installazione del file. */
   private val saveNote: ((NotebookDocument, Map<String, File>, (Long) -> Unit) -> NotebookDocument)? = null,
   computer: ComputerLink? = null,
+  /** Monotonic clock for periodic resume upkeep; overridable in tests. */
+  private val elapsed: () -> Long = SystemClock::elapsedRealtime,
 ) : AndroidViewModel(application) {
+  internal fun currentTimeMillis(): Long = now()
   /** D55 · Aperture e anteprime di questo dispositivo: «Tutte le note», le recenti, la pillola dei tipi, Q7 e SAF. */
   val device = DevicePreferences(application.getSharedPreferences("quaderno.device", Application.MODE_PRIVATE))
   /** Lotto CR · The computer which turns the recordings into words, when there is one. */
@@ -388,6 +393,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** D51 · Le note con registrazioni e niente di scritto: la sezione Registrazioni del cassetto. */
   var recordingsOnly by mutableStateOf(emptySet<String>())
     private set
+  /** Notes with recovered strokes waiting to be saved into a separate note; refreshed off the UI thread. */
+  var waitingInkNotes by mutableStateOf(emptySet<String>())
+    private set
+  private var startupUpkeepFinished = false
+  private var lastTrashUpkeepElapsedMs: Long? = null
   private val recordingChecks = mutableMapOf<String, Pair<Long, Boolean>>()
   private var recordingScan: Job? = null
   /** Impostazioni (D55): una pagina sopra la biblioteca, come la nota. */
@@ -934,6 +944,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         failure = error
       }
       upkeepTrash()
+      startupUpkeepFinished = true
       InkClipboard.sweepCuts(context, store::hasStoredFile)
       // Also when the note does not open: what has been lost is not said twice.
       showInkReport(ink)
@@ -1092,6 +1103,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       finishFolders()
       val upkeep = trashUpkeep
       if (upkeep != null) upkeep() else expireTrash()
+      lastTrashUpkeepElapsedMs = elapsed()
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
@@ -1490,7 +1502,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   private suspend fun refresh() {
     val before = catalog.notes.mapNotNullTo(hashSetOf()) { info -> info.id.takeIf { info.locked } }
-    catalog = withContext(Dispatchers.IO) { store.catalog() }
+    val (nextCatalog, waitingInk) = withContext(Dispatchers.IO) {
+      store.catalog() to store.notesWithWaitingInk()
+    }
+    catalog = nextCatalog
+    waitingInkNotes = waitingInk
     val (locked, open) = catalog.notes.partition { it.locked }
     // Protected from somewhere else: nobody has said what is recorded in it. Of the open one it is known, and the others keep their own.
     val protectedNow = locked.filter { it.id !in before }
@@ -1599,7 +1615,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         interrupted += report.interrupted
         aside += report.aside
       }
-      if (restored > 0) refresh()
+      if (restored > 0 || aside > 0) refresh()
     } finally {
       // A damaged run has already been isolated. This may be the only chance to report it, also when the note after it stops all.
       if (restored > 0 || interrupted > 0) showInkReport(InkRecoveryReport(restored, interrupted, aside = aside))
@@ -1855,7 +1871,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun choosePagedFormat(size: PageSize?) {
     val (folder, paper) = pagedRequest ?: return
     pagedRequest = null
-    if (size != null) createPaged(folder, paper, size)
+    if (size != null) {
+      pageFormatChoices.firstOrNull { (format, orientation, _) -> pageSize(format, orientation) == size }
+        ?.let { (format, orientation, _) -> device.rememberPagedFormat(format, orientation) }
+      createPaged(folder, paper, size)
+    }
   }
 
   fun requestTemplate(folder: String) {
@@ -3077,6 +3097,28 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     foregroundGeneration.value = backgroundGeneration
     computerWork.look()
     takeUpAgain()
+    maybeUpkeepTrashOnResume()
+  }
+
+  private fun isRecordingNow(): Boolean {
+    if (isActiveRecording() || session?.state?.value?.document?.draft != null) return true
+    val mic = NotebookCapture.state.value
+    return mic.partId != null && mic.phase !in setOf(MicPhase.IDLE, MicPhase.STOPPED, MicPhase.FAILED)
+  }
+
+  /** On a tablet that is rarely restarted, expire old trash on resume at most once every 24 monotonic hours. */
+  private fun maybeUpkeepTrashOnResume() {
+    if (!startupUpkeepFinished || busy || isRecordingNow()) return
+    val last = lastTrashUpkeepElapsedMs
+    if (last != null && elapsed() - last < TRASH_UPKEEP_INTERVAL_MS) return
+    operation(R.string.qn_open_failed) {
+      if (isRecordingNow()) return@operation
+      upkeepTrash()
+    }
+  }
+
+  fun snoozeBackupReminder() {
+    device.snoozeBackupReminder(now())
   }
 
   private fun clearSensitiveOverlaysAndCaches() {
@@ -4501,9 +4543,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
           LocalBackupAction.CREATE -> {
             val folders = context.notebookFolders()
             val version = withContext(Dispatchers.IO) {
-              LocalBackupManager.captureToTree(context, treeUri, store, folders, passphrase) { ensureActive() }
+              LocalBackupManager.captureToTree(context, treeUri, store, folders, passphrase, now = now) { ensureActive() }
             }
-            device.recordBackupVerified(formatter.format(java.util.Date(version.createdAt)))
+            device.recordBackupCreated(formatter.format(java.util.Date(version.createdAt)), version.createdAt)
             val waiting = store.notesWithWaitingInk().let { ids -> catalog.notes.filter { it.id in ids } }
             message = context.resources.getQuantityString(R.plurals.qlottobi_backup_created, version.notes, version.notes) +
               (if (waiting.isEmpty()) "" else "\n\n" + context.resources.getQuantityString(R.plurals.qlottoce_backup_ink, waiting.size, waiting.size,
@@ -4514,7 +4556,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             val result = withContext(Dispatchers.IO) {
               LocalBackupManager.verifyTree(context, treeUri, passphrase, generationId = chosenGenerationId) { ensureActive() }
             }
-            device.recordBackupVerified(formatter.format(java.util.Date(result.latest.createdAt)))
+            device.recordBackupSeen(formatter.format(java.util.Date(result.latest.createdAt)), result.latest.createdAt)
             message = context.getString(
               R.string.qlottob_backup_verified,
               result.latest.notes,
@@ -4571,7 +4613,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
             access = access.stopped()
             syncSearchIndexAsync()
             refresh()
-            device.recordBackupVerified(formatter.format(java.util.Date(restored.version.createdAt)))
+            device.recordBackupSeen(formatter.format(java.util.Date(restored.version.createdAt)), restored.version.createdAt)
             message = context.resources.getQuantityString(
               R.plurals.qlottobi_backup_restored, restored.restoredNotes, restored.restoredNotes)
           }
@@ -6391,6 +6433,7 @@ private val WAITS_OUTSIDE = listOf("pdfNote", "imageNote", "micNote", "micCreate
 private const val SLOW_SHARE_MS = 1_500L
 private const val PEN_WAIT_MS = 50L
 private const val RETRY_MS = 3_000L
+private const val TRASH_UPKEEP_INTERVAL_MS = 24L * 60L * 60L * 1000L
 private const val SCAN_STAGING_DIR = "quaderno-scan-staging"
 private const val FLUID_SCAN_DIR = "fluid-scan"
 
