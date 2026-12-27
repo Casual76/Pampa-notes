@@ -233,6 +233,7 @@ internal open class NotebookSheet(
   /** Lotto E · Ingrandisce o riduce lo zoom rispetto al centro del foglio (scorciatoie tastiera Ctrl+ / Ctrl−). */
   fun zoomStep(factor: Double) {
     val current = transform ?: return
+    listening.onPan()
     scroll.reset()
     val center = ScreenPoint(width * 0.5, height * 0.5)
     display(current.zoomBy(factor, center, center), fromScroll = true)
@@ -241,6 +242,7 @@ internal open class NotebookSheet(
   /** Lotto E · Ripristina lo zoom al 100% centrato (scorciatoia tastiera Ctrl+0). */
   fun resetZoom() {
     val current = transform ?: return
+    listening.onPan()
     if (current.zoom > 0.01) zoomStep(1.0 / current.zoom)
   }
   /** Lotto 5 · Invocato al passaggio su un angolo magnetico del righello per annunci TalkBack puntuali. */
@@ -399,6 +401,8 @@ internal open class NotebookSheet(
   /** A closed note keeps nothing more: a contact on it while its page leaves must not draw, tap or scroll. */
   internal var noteClosed: () -> Boolean = { false }
   private var contactRefused = false
+  /** Something is on the paper, also a palm which is not listened to. */
+  private var handDown = false
   private var dragTarget: String? = null
   private var originalTouch: MotionEvent? = null
   private var selectionStart = 0
@@ -1476,7 +1480,10 @@ internal open class NotebookSheet(
     val viewMoved = before != null && (before.scale != view.scale || before.origin != view.origin)
     if (viewMoved) wet.handoff()
     transform = view
-    if (fromScroll) syncActivePageFromScroll(view)
+    if (fromScroll) {
+      listening.onPan()
+      syncActivePageFromScroll(view)
+    }
     placeActive(view)
     writeLastView(view)
     notifyVisiblePages()
@@ -1925,6 +1932,7 @@ internal open class NotebookSheet(
         retirePendingSelection()
         onGestureStart()
         listening.cancelTap()
+        listening.onPan()
         touch.takeWheelEraser(local)
       }
     } finally { local.recycle() }
@@ -2010,7 +2018,11 @@ internal open class NotebookSheet(
       if (scroll.dragging) scroll.reset()
       touch.cancel()
     }
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) handDown = true
+    else if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) handDown = false
     if (contactRefused) return true
+    // Whoever puts something on the paper to write, also only a hand, does not want it to go away with the voice.
+    if (!readingOnly && (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN)) listening.onPan()
     if (scroll.dragging) scroll.checkHand(event)
     // CANCEL belongs to the whole gesture, even if a child or the thumb owns the finger.
     if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -2126,6 +2138,7 @@ internal open class NotebookSheet(
     val handled = touch.consume(event, stoppedFling)
     if (study.pending || stoppedFling || wasRuler || touch.isManipulatingRuler()) {
       listening.cancelTap()
+      if (stoppedFling || wasRuler || touch.isManipulatingRuler()) listening.onPan()
     } else {
       listening.input(event)
     }
@@ -2450,6 +2463,7 @@ internal open class NotebookSheet(
       else -> return false
     }
     if (next == active) return false
+    listening.onPan()
     ruler = next
     if (next.snapped && next.displayDegrees != active.displayDegrees) onRulerSnap(next.displayDegrees)
     invalidate()
@@ -2533,6 +2547,29 @@ internal open class NotebookSheet(
 
   internal fun drawHoverOverlay(canvas: Canvas) {
     touch.drawHoverOverlay(canvas)
+  }
+
+  internal fun isBusyWriting(): Boolean = isBusyTouching() || !readingOnly && touch.penRecentlySeen()
+
+  /** A pen which is only near can have come to press «play»: it stops the paper, and does not refuse the voice. */
+  internal fun isBusyTouching(): Boolean =
+    handDown ||
+      touch.contact ||
+      touch.isInteracting ||
+      scroll.dragging ||
+      scroll.moving ||
+      selection.active ||
+      study.pending ||
+      printed.chosen != null ||
+      !readingOnly && (touch.isManipulatingRuler() ||
+        touch.activeRulerEdgeSide() != 0 ||
+        touch.wheelEraser ||
+        textTouch ||
+        editor.hasFocus() ||
+        !editor.settled)
+
+  internal fun clearRecentPenForFollow() {
+    touch.clearRecentPen()
   }
 
   internal fun updateInteracting() {

@@ -51,6 +51,7 @@ class NotebookTextView(context: Context) : EditText(context) {
   internal var inputBatch: PendingTextEdits.Batch? = null
     private set
   internal var onInput: () -> Unit = {}
+  internal var onFocusGained: () -> Unit = {}
   internal var onSettled: (() -> Unit)? = null
   var onFormattingChange: (TextFormatting) -> Unit = {}
   var onCursorChange: (Int, Int) -> Unit = { _, _ -> }
@@ -208,7 +209,9 @@ class NotebookTextView(context: Context) : EditText(context) {
   fun toggleChecked() = command(PageTextEditor::toggleChecked)
 
   fun focusForTyping(showKeyboard: Boolean = true): Boolean {
+    val alreadyFocused = isFocused
     if (!isEnabled || !requestFocus()) return false
+    if (alreadyFocused && ready) onFocusGained()
     if (showKeyboard) post {
       if (isFocused) context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, 0)
     }
@@ -303,7 +306,9 @@ class NotebookTextView(context: Context) : EditText(context) {
 
   override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
     super.onFocusChanged(focused, direction, previouslyFocusedRect)
-    if (ready && !focused) {
+    if (ready && focused) {
+      onFocusGained()
+    } else if (ready && !focused) {
       val retiring = edits.published
       finishEditing()
       if (retiring) invalidatePageInput()

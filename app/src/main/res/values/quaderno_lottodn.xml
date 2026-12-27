@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lotto DN · Ascoltare e seguire. -->
+<resources>
+  <string name="qlottodn_follow_voice">Segui la voce</string>
+  <string name="qlottodn_copy_with_time">Copia con il minuto</string>
+  <string name="qlottodn_copied_with_time">Copiato con il minuto</string>
+</resources>

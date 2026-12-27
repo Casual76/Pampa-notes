@@ -789,6 +789,8 @@ internal fun LibraryBrowser(
     val selectionKey = keyAction.takeIf {
       selecting && sheet == null && coverId == null && folderMenuId == null && batchTagIds.isEmpty()
     }
+    val resumeScope = remember(notes, noteById, inFolder) { if (inFolder) notes.associateBy { it.id } else noteById }
+    val resume = extras.resume?.takeIf { writes && !selecting && !filtered && (inFolder || view == LibraryView.Recordings || view == LibraryView.All) }?.invoke(resumeScope)
     FluidScreen(
       title = when {
         filtered -> stringResource(R.string.qlibrary_results)
@@ -954,6 +956,14 @@ internal fun LibraryBrowser(
       if (inTrash) {
         item("trash-rule") { FluidInlineMessage(message = stringResource(R.string.qnav_trash_rule)) }
       }
+      if (resume != null) item("resume") {
+        FluidListGroup {
+          FluidListRow(
+            title = stringResource(R.string.qlottocw_resume_listening, elapsedLabel(resume.heardMs)), subtitle = resume.title, subtitleMaxLines = 1,
+            leading = { Icon(FluidIcons.PlayArrow, null) }, onClick = resume.go, modifier = Modifier.testTag("qlib:resume"),
+          )
+        }
+      }
       if (children.isNotEmpty()) {
         item("folders") { FluidSectionHeader(stringResource(R.string.qlibrary_folders)) }
         fluidGridItems(children, columns, key = { "folder-$it" }) { id ->
@@ -1034,15 +1044,6 @@ internal fun LibraryBrowser(
           }
         }
       } else {
-      val resume = extras.resume?.takeIf { writes && !selecting && !filtered && (view == LibraryView.Recordings || view == LibraryView.All) }?.invoke(noteById)
-      if (resume != null) item("resume") {
-        FluidListGroup {
-          FluidListRow(
-            title = stringResource(R.string.qlottocw_resume_listening, elapsedLabel(resume.heardMs)), subtitle = resume.title, subtitleMaxLines = 1,
-            leading = { Icon(FluidIcons.PlayArrow, null) }, onClick = resume.go, modifier = Modifier.testTag("qlib:resume"),
-          )
-        }
-      }
       sections.forEach { (month, group) ->
         if (month != null) {
           item("month-$month") {

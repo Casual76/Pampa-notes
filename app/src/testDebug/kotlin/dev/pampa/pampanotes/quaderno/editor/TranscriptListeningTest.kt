@@ -27,8 +27,11 @@ import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
+import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.ui.theme.PampaTheme
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -59,7 +62,7 @@ class TranscriptListeningTest {
   ): NotebookSession {
     val note = NotebookDocument(recordings = listOf(voice), missingMedia = missing)
     val session = NotebookSession(note) { n, _ -> n.copy(revision = n.revision + 1) }
-    val player = mockk<NotebookPlayer>()
+    val player = mockk<NotebookPlayer> { every { state } returns MutableStateFlow(Playback()) }
     rule.setContent {
       val input = LocalInputModeManager.current
       SideEffect { input.requestInputMode(InputMode.Keyboard) }
@@ -108,7 +111,7 @@ class TranscriptListeningTest {
     rule.waitUntil(5000L) { linked.isNotEmpty() }
     assertEquals(listOf(late), linked)
     assertEquals(6200L, lead.startMs(linked.single()))
-    assertEquals(1, dismiss)
+    assertEquals(0, dismiss)
   }
 
   @Test fun anOverlapOffersAChoiceOfSourceTimesBeforeApplyingTheLead() {

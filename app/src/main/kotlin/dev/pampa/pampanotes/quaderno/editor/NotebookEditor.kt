@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -81,6 +82,7 @@ import dev.pampa.pampanotes.quaderno.playback.KeepListening
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookListeningService
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
+import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.quaderno.recordedSince
 import dev.pampa.pampanotes.quaderno.recordingTime
 import dev.pampa.pampanotes.quaderno.text.CutShelf
@@ -94,9 +96,11 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.pampa.pampanotes.quaderno.tools.*
 import kotlinx.coroutines.flow.StateFlow
 
@@ -113,6 +117,9 @@ private class DockHeight {
     return kept
   }
 }
+
+/** A touch as recent as this is still work on the paper. */
+private const val JUST_TOUCHED_MS = 1_000L
 
 @Composable
 internal fun NotebookEditor(
@@ -247,11 +254,34 @@ internal fun NotebookEditor(
   LaunchedEffect(wayBack, page.id) { wayBack.reached(page.id) }
   // M7 · Osserva alla radice solo l'attivazione/chiusura della riproduzione (`Boolean` distinto): i tick da 150 ms
   // aggiornano la sola `EditorPlaybackBarHost` e `canvas.listening.follow(...)` senza ricomporre l'intero editor.
-  val listening by remember(player) {
-    player.state.map { it.partId != null && !it.failed }.distinctUntilChanged()
-  }.collectAsStateWithLifecycle(initialValue = false)
+  // Over, or of the note which has just been left, it is not heard here.
+  fun heard(p: Playback) = p.partId != null && !p.failed && !p.preview && (p.noteId == null || p.noteId == info.id) &&
+    (p.playing || p.wanted || p.loading || (p.trimEndMs.takeIf { it > 0L } ?: p.durationMs).let { end -> end <= 0L || p.positionMs < end })
+  val listening by remember(player, info.id) {
+    player.state.map(::heard).distinctUntilChanged()
+  }.collectAsStateWithLifecycle(initialValue = heard(player.state.value))
   var voices by voiceEdits::visible
-  var follow by rememberSaveable { mutableStateOf(false) }
+  var follow by rememberSaveable(info.id) { mutableStateOf(false) }
+  var followPaused by rememberSaveable(info.id) { mutableStateOf(false) }
+  /** What was chosen in this note: a protected one writes nothing outside of itself, and still remembers it while it is open. */
+  var followChoice by rememberSaveable(info.id) { mutableStateOf<Boolean?>(null) }
+  val wasListening = remember(info.id) { booleanArrayOf(false) }
+  val followPages = remember(session) { arrayOf(session.state.value.document.pages) }
+  val touchedAt = remember(session) { longArrayOf(-JUST_TOUCHED_MS) }
+  fun pauseFollow() {
+    // Before the voice only what is being done now counts: who wrote a line a minute ago still wants the sheet to follow.
+    touchedAt[0] = SystemClock.uptimeMillis()
+    if (follow || listening) followPaused = true
+    follow = false
+  }
+  LaunchedEffect(session) {
+    session.state.collect { latest ->
+      if (latest.document.pages !== followPages[0]) {
+        followPages[0] = latest.document.pages
+        pauseFollow()
+      }
+    }
+  }
   val listeningSession by rememberUpdatedState(session)
   var hits by remember(session, note.pages, note.recordings, note.draft) { mutableStateOf(emptyList<AudioAnchor>()) }
   // D12 / Lotto E · Indice riascolto attivo non solo durante la riproduzione, ma anche a player fermo appena la nota
@@ -625,6 +655,7 @@ internal fun NotebookEditor(
       // AndroidView receives the tool on the next frame. Stop delayed edits at the tap itself.
       if (tools.selected == EditorTool.TEXT) canvas?.editor?.invalidatePageInput()
     }
+    if (next.selected == EditorTool.TEXT) pauseFollow()
     if (tools.drawWithFinger != next.drawWithFinger) onDrawWithFinger(next.drawWithFinger)
     held.tool = next.selected
     tools = next
@@ -651,7 +682,7 @@ internal fun NotebookEditor(
   fun openSearch() {
     finish()
     focus.clearFocus()
-    follow = false
+    pauseFollow()
     find = true
   }
 
@@ -672,7 +703,7 @@ internal fun NotebookEditor(
     readPdf = false
     finish()
     focus.clearFocus()
-    follow = false
+    pauseFollow()
     if (!target.page.matches(session.state.value.document)) {
       onNotice(R.string.qn_pdf_changed)
       return
@@ -759,6 +790,18 @@ internal fun NotebookEditor(
       return
     }
     if (!readingOnly && tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
+    // Whoever chooses what to hear has done writing, also if the choice was made on the sheet.
+    touchedAt[0] = -JUST_TOUCHED_MS
+    followPaused = false
+    if (!follow && listening && hasAudioAnchors && (followChoice ?: listeningLead.followSheet)) scope.launch {
+      // For a moment the player still says where it was: the sheet would go there and come back.
+      val near = anchor.startMs - (listeningLead.seconds + 1) * 1_000L..maxOf(anchor.startMs, anchor.endMs) + 2_000L
+      withTimeoutOrNull(5_000L) { player.state.first { it.loading || it.partId == anchor.partId && it.positionMs in near } } ?: return@launch
+      if (!followPaused && !follow && listening) {
+        followPages[0] = session.state.value.document.pages
+        follow = true
+      }
+    }
     if (linked) player.playLinked(latest, anchor, listeningLead.seconds)
     else player.play(latest, anchor.partId, anchor.startMs)
   }
@@ -769,6 +812,10 @@ internal fun NotebookEditor(
   // M7 / HIGH-3 · Aggiornamento imperativo dell'evidenziazione «Segui sul foglio» senza ricomporre `NotebookEditor` ogni 150 ms,
   // sospeso automaticamente quando la UI va in background (`repeatOnLifecycle(STARTED)`).
   val lifecycleOwner = LocalLifecycleOwner.current
+  // Something of this page is open over it, or is being chosen on it: another page would take it away.
+  val inHand by rememberUpdatedState(wheel != null || eyedropperActive || rulerVisible && !readingOnly || renaming || image != null || pictures ||
+    editingTable != null || createTable || insertSpaceOpen || menu != null || papers || paperTemplates || paperTints || spacings || placingPdf ||
+    clearInk != null || choosingHighlight != null)
   LaunchedEffect(player, session, timeline, follow, accent, canvas, lifecycleOwner) {
     val activeTimeline = timeline
     if (!follow || activeTimeline == null) {
@@ -777,11 +824,18 @@ internal fun NotebookEditor(
     }
     lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
       player.state.collect { p ->
+        val latest = session.state.value
+        if (latest.document.pages !== followPages[0]) {
+          followPages[0] = latest.document.pages
+          pauseFollow()
+          return@collect
+        }
+        if (inHand || canvas?.isBusyWriting() == true) return@collect
         val currentMoment = p.moment(activeTimeline)
         val target = currentMoment?.pageId
-        if (target != null && target != session.state.value.page.id) {
+        if (target != null && target != latest.page.id) {
           finish()
-          val idx = session.state.value.document.pages.indexOfFirst { it.id == target }
+          val idx = latest.document.pages.indexOfFirst { it.id == target }
           if (idx >= 0) {
             session.showPage(idx)
             canvas.displayPageChange(session, reading)
@@ -791,7 +845,24 @@ internal fun NotebookEditor(
       }
     }
   }
-  LaunchedEffect(listening) { if (!listening) follow = false }
+  LaunchedEffect(listening, hasAudioAnchors) {
+    if (!listening) {
+      follow = false
+      if (wasListening[0]) followPaused = false
+      wasListening[0] = false
+    } else {
+      wasListening[0] = true
+      if (!follow && !followPaused && hasAudioAnchors && (followChoice ?: listeningLead.followSheet)) {
+        val justTouched = SystemClock.uptimeMillis() - touchedAt[0] < JUST_TOUCHED_MS
+        if (canvas?.isBusyTouching() == true || !readingOnly && (justTouched || tools.selected == EditorTool.TEXT)) {
+          followPaused = true
+        } else {
+          followPages[0] = session.state.value.document.pages
+          follow = true
+        }
+      }
+    }
+  }
   LibraryHitVisit(
     jump = visit, session = session, canvas = canvas, foreground = foreground, cache = cache, tint = accent,
     current = { request ->
@@ -1114,7 +1185,20 @@ internal fun NotebookEditor(
     EditorPlaybackBarHost(
       player = player,
       follow = follow,
-      onToggleFollow = { follow = !follow },
+      onToggleFollow = {
+        val next = !follow
+        if (next) {
+          canvas?.editor?.finishEditing()
+          canvas?.editor?.clearFocus()
+          focus.clearFocus()
+          canvas?.clearRecentPenForFollow()
+          followPages[0] = session.state.value.document.pages
+        }
+        follow = next
+        followPaused = false
+        followChoice = next
+        if (!info.locked) listeningLead.followSheet = next
+      },
       onAddBookmark = if (readingOnly || note.draft != null) null else ({ partId, timeMs ->
         val rec = session.state.value.document.recordings.firstOrNull { r -> r.parts.any { it.id == partId } }
         val part = rec?.parts?.firstOrNull { it.id == partId }
@@ -1135,11 +1219,11 @@ internal fun NotebookEditor(
         index = state.index,
         count = note.pages.size,
         bookmarked = page.isBookmarked,
-        open = { finish(); follow = false; pageList = true },
+        open = { finish(); pauseFollow(); pageList = true },
         back = remember(wayBack.page, state.index, note.pages) { wayBack.place(state) },
       ) {
         finish()
-        follow = false
+        pauseFollow()
         session.showPage(it)
         canvas?.scrollToPage(it)
       }
@@ -1462,7 +1546,12 @@ internal fun NotebookEditor(
                   val choices = session.state.value.document.reachable(found)
                   if (choices.size == 1) playLinked(choices.single()) else hits = choices
                 }
-                sheet.listening.onPan = { follow = false }
+                sheet.listening.onPan = ::pauseFollow
+                sheet.editor.onFocusGained = ::pauseFollow
+                sheet.editor.onInput = {
+                  pauseFollow()
+                  onEditorInput()
+                }
               },
               onReset = null,
               onRelease = {
@@ -1471,6 +1560,7 @@ internal fun NotebookEditor(
                 it.study.onRevealed = null
                 it.listening.index = null
                 it.listening.currentDocument = null
+                it.editor.onFocusGained = {}
                 it.onSelection = {}
                 it.onChange = {}
                 it.onImage = {}
@@ -1659,7 +1749,7 @@ internal fun NotebookEditor(
                   if (held.group !== group || latest.page !== page || latest.document.pages !== note.pages ||
                     canvas?.selectedObjects()?.first != requested) onNotice(R.string.qn_selection_changed)
                   else {
-                    follow = false
+                    pauseFollow()
                     selectionWork.transfer(scope, requested, {
                       session.state.value.document.pages === note.pages &&
                         session.transferSelectionAsync(page, it, target, copy)
@@ -1683,7 +1773,10 @@ internal fun NotebookEditor(
                     canvas?.eyedropperActive = false
                     canvas?.showWheelFromDock(wheelOrigin[0])
                   }, wheelPosition = { wheelOrigin[0] = it }, study = canvas?.study,
-                  onKeyboard = { canvas?.editor?.focusForTyping() },
+                  onKeyboard = {
+                    pauseFollow()
+                    canvas?.editor?.focusForTyping()
+                  },
                   clearPage = if (tools.selected == EditorTool.ERASER && !selectionWork.busy &&
                     StudyTape.canClear(page, tools.eraseHighlighterOnly, tools.eraseTapeOnly)) {
                     { clearInk = page to tools }
@@ -1813,7 +1906,7 @@ internal fun NotebookEditor(
         add(NoteCommand(R.string.qn6_table_insert, FluidIcons.TableChart) {
           finish()
           focus.clearFocus()
-          follow = false
+          pauseFollow()
           createTable = true
         })
         if (InkClipboard.entry != null) add(NoteCommand(R.string.qn_paste_ink, FluidIcons.Inbox) { pasteInk(null) })
@@ -1844,7 +1937,7 @@ internal fun NotebookEditor(
         add(NoteCommand(R.string.qn6b_outline, FluidIcons.FormatListBulleted) {
           finish()
           focus.clearFocus()
-          follow = false
+          pauseFollow()
           outlineOpen = true
         })
         if (onSearchAllNotes != null) {
@@ -1872,7 +1965,7 @@ internal fun NotebookEditor(
         }
         if (page.pdf != null) add(NoteCommand(R.string.qn_pdf_page_action, FluidIcons.PictureAsPdf) {
           focus.clearFocus()
-          follow = false
+          pauseFollow()
           handout = null
           readPdf = true
         })
@@ -1971,7 +2064,7 @@ internal fun NotebookEditor(
             add(NoteCommand(R.string.qn6_share, FluidIcons.Share) {
               finish()
               // The page which is shared is the one which is seen now, also if the voice goes on.
-              follow = false
+              pauseFollow()
               shareSheet = true
             })
           }
@@ -2011,7 +2104,7 @@ internal fun NotebookEditor(
       outlineOpen = false
       finish()
       focus.clearFocus()
-      follow = false
+      pauseFollow()
       handout = id
       readPdf = true
     },
@@ -2019,7 +2112,7 @@ internal fun NotebookEditor(
       outlineOpen = false
       finish()
       focus.clearFocus()
-      follow = false
+      pauseFollow()
       val liveDoc = session.state.value.document
       val targetPage = liveDoc.pages.getOrNull(item.pageIndex)
       if (targetPage != null && targetPage.id == item.pageId) {
@@ -2039,7 +2132,7 @@ internal fun NotebookEditor(
       outlineOpen = false
       finish()
       focus.clearFocus()
-      follow = false
+      pauseFollow()
       if (idx in session.state.value.document.pages.indices) {
         wayBack.jumped(session.state.value, idx)
         session.showPage(idx)
@@ -2123,7 +2216,7 @@ internal fun NotebookEditor(
       onGoToPage = { idx ->
         finish()
         focus.clearFocus()
-        follow = false
+        pauseFollow()
         // Of the file it comes from: other pages can have been born for its text.
         val place = session.state.value.document.placeOfSourcePage(idx) ?: return@SamsungConversionReportSheet
         wayBack.jumped(session.state.value, place)

@@ -69,9 +69,12 @@ internal class ListeningPlaces(private val preferences: SharedPreferences, priva
     }
     // Between a part and the next one.
     if (playback.positionMs !in part.effectiveStartMs until part.effectiveEndMs) return
-    val place = ListeningPlace(note.info.id, recording.id, partId, playback.positionMs, heard, now())
+    val before = kept[recording.id]
+    val samePaused = !playback.playing && before != null &&
+      before.noteId == note.info.id && before.partId == partId && before.positionMs == playback.positionMs
+    val place = ListeningPlace(note.info.id, recording.id, partId, playback.positionMs, heard, if (samePaused) before.at else now())
     val last = kept.keys.lastOrNull() == recording.id
-    val before = kept.remove(recording.id)
+    kept.remove(recording.id)
     kept[recording.id] = place
     while (kept.size > CAPACITY) kept.remove(kept.keys.first())
     val changed = !last || before?.positionMs != place.positionMs || before.partId != partId

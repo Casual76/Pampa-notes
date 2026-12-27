@@ -515,6 +515,120 @@ class NotebookPlayerTest {
     assertEquals(2f, tracks.last().speed)
   }
 
+  @Test fun onePointSeventyFiveAndTwoPointFiveSpeedsWorkAndPersistAlongsidePreviousRates() {
+    var kept = 1.5f
+    val custom = NotebookPlayer(store, { cache }, { worker }, StandardTestDispatcher(copies),
+      { FakeTrack().also(tracks::add) }, {}, route, usualSpeed = { kept }, keepSpeed = { kept = it })
+    try {
+      custom.play(note, "prima")
+      drain()
+      tracks.last().ready(1000)
+      assertEquals("previously saved speed still restores", 1.5f, tracks.last().speed)
+      custom.setSpeed(1.75f)
+      drain()
+      assertEquals(1.75f, custom.state.value.speed)
+      assertEquals(1.75f, kept)
+      custom.setSpeed(2.5f)
+      drain()
+      assertEquals(2.5f, custom.state.value.speed)
+      assertEquals(2.5f, kept)
+    } finally {
+      custom.close()
+      drain()
+    }
+  }
+
+  @Test fun resumeAfterLongPauseBacksUpUsingMonotonicClockUnlessSeekedOrPreviewing() {
+    var monoMs = 10_000L
+    var lead = 5
+    val custom = NotebookPlayer(store, { cache }, { worker }, StandardTestDispatcher(copies),
+      { FakeTrack().also(tracks::add) }, {}, route, leadSeconds = { lead }, monotonicMs = { monoMs })
+    try {
+      val doc = trimmed() // trimStart = 30_000, trimEnd = 3_000_000
+      custom.play(doc, "prima", 60_000L)
+      drain()
+      val track = tracks.last()
+      track.ready(3_600_000L)
+      track.sought()
+      assertEquals(60_000L, custom.state.value.positionMs)
+
+      // Short pause (< 30s): resumes at exact point without extra seek.
+      custom.pause()
+      drain()
+      monoMs += 29_999L
+      custom.resume()
+      drain()
+      assertEquals(60_000L, custom.state.value.positionMs)
+      assertEquals(listOf(60_000L), track.seeks)
+
+      // Pause >= 30s (with a duplicate pause halfway that must NOT reset the clock): backs up 3s (capped from lead=5).
+      custom.pause()
+      drain()
+      monoMs += 20_000L
+      custom.pause()
+      drain()
+      monoMs += 10_000L
+      custom.resume()
+      drain()
+      track.sought()
+      assertEquals(57_000L, custom.state.value.positionMs)
+      assertTrue(custom.state.value.playing)
+
+      // Lead = 0: zero backup even after 60s pause.
+      lead = 0
+      custom.pause()
+      drain()
+      monoMs += 60_000L
+      custom.resume()
+      drain()
+      assertEquals(57_000L, custom.state.value.positionMs)
+
+      // Near trimStart: clamped to trimStart (30_000).
+      lead = 5
+      custom.seek(31_200L)
+      drain()
+      track.sought()
+      custom.pause()
+      drain()
+      monoMs += 40_000L
+      custom.resume()
+      drain()
+      track.sought()
+      assertEquals(30_000L, custom.state.value.positionMs)
+
+      // Seek while paused cancels backup even after > 30s.
+      custom.seek(80_000L)
+      drain()
+      track.sought()
+      custom.pause()
+      drain()
+      monoMs += 10_000L
+      custom.seek(90_000L)
+      drain()
+      track.sought()
+      monoMs += 50_000L
+      custom.resume()
+      drain()
+      assertEquals(90_000L, custom.state.value.positionMs)
+      assertEquals(90_000L, track.seeks.last())
+
+      // Trim preview never backs up even after > 30s pause.
+      custom.play(doc, "prima", 120_000L, preview = true)
+      drain()
+      track.sought()
+      custom.pause()
+      drain()
+      monoMs += 60_000L
+      custom.resume()
+      drain()
+      assertEquals(120_000L, custom.state.value.positionMs)
+      assertEquals(120_000L, track.seeks.last())
+    } finally {
+      custom.close()
+      drain()
+    }
+  }
+
   @Test fun refusedOrAdjustedSpeedReportsTheRealRateWithoutSeekingOrFailingPlayback() {
     player.play(note, "prima", 450)
     drain()
@@ -897,6 +1011,35 @@ class NotebookPlayerTest {
     assertFalse(state.waiting)
     assertEquals(2, track.starts)
     assertTrue(track.seeks.isEmpty())
+  }
+
+  /** The sentence was cut by the call, and two minutes later nobody remembers how it began. */
+  @Test fun afterALongCallTheVoiceBeginsAMomentBefore() {
+    var mono = 10_000L
+    val custom = NotebookPlayer(store, { cache }, { worker }, StandardTestDispatcher(copies),
+      { FakeTrack().also(tracks::add) }, {}, route, leadSeconds = { 2 }, monotonicMs = { mono })
+    try {
+      custom.play(trimmed(), "prima", 60_000L)
+      drain()
+      val track = tracks.last()
+      track.ready(3_600_000L)
+      track.sought()
+      for ((call, from) in listOf(20_000L to 60_000L, 120_000L to 58_000L)) {
+        phone.lent()
+        drain()
+        assertTrue(custom.state.value.waiting)
+        mono += call
+        phone.returned()
+        drain()
+        if (from != 60_000L) track.sought()
+        drain()
+        assertTrue(custom.state.value.playing)
+        assertEquals("after ${call / 1000} seconds", from, custom.state.value.positionMs)
+      }
+    } finally {
+      custom.close()
+      drain()
+    }
   }
 
   @Test fun whoPausesDuringTheCallIsNotAnsweredByTheVoice() {
