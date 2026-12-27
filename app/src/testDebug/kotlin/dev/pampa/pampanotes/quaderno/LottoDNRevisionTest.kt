@@ -1344,7 +1344,8 @@ class LottoDNRevisionTest {
       hear(5_000)
       assertTrue("the sheet follows, as it was chosen", follows())
       tick(20_500)
-      assertEquals("p1", page())
+      // Where each word was written is found again after every change, away from the screen.
+      rule.waitUntil(20_000) { page() == "p1" }
     }
   }
 

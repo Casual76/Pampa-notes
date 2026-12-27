@@ -158,7 +158,6 @@ class LottoDRSameNoteTest {
     assertPlace("below, to write", below, editor())
     assertPlace("above, to look at", top, pane())
     // It is one page, seen from two places: the next time it opens where one was writing.
-    tapPane(close)
     rule.runOnUiThread { model.close() }; settle()
     open(long)
     // Without the side it is larger: the middle of the view is not on the same line to the point.
