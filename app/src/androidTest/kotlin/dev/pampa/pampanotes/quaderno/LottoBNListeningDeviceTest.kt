@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.SystemClock
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.pampa.pampanotes.R
@@ -67,16 +68,17 @@ class LottoBNListeningDeviceTest : LongNoteDeviceBench() {
     try {
       ActivityScenario.launch<QuadernoActivity>(
         Intent(Intent.ACTION_MAIN).setComponent(ComponentName(real, QuadernoActivity::class.java)),
-      ).use {
+      ).use { app ->
         // The library is drawn once its notes have been read. A slow emulator needs more for that than Android 8 gives a service to answer.
-        val screenOf = InstrumentationRegistry.getInstrumentation()
-        wait("the library is there") {
-          screenOf.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(real.getString(R.string.qlibrary_search))?.isNotEmpty() == true
+        wait("the library is read") {
+          var read = false
+          app.onActivity { read = ViewModelProvider(it)[QuadernoViewModel::class.java].run { libraryRead && !busy } }
+          read
         }
         var calm = 0
         wait("the app rests") {
           val from = SystemClock.elapsedRealtime()
-          screenOf.runOnMainSync {}
+          InstrumentationRegistry.getInstrumentation().runOnMainSync {}
           calm = if (SystemClock.elapsedRealtime() - from < 300) calm + 1 else 0
           calm >= 10
         }
