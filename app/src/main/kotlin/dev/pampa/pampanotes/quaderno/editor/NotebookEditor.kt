@@ -301,9 +301,17 @@ internal fun NotebookEditor(
   @OptIn(ExperimentalLayoutApi::class)
   val typingLow = low && WindowInsets.isImeVisible && keyboardBelow && !renaming
   val gutter = if (wide) minOf(56.dp, effectiveWidth * .037f) else 0.dp
+  // The owner lets go of its place as soon as the note closes: the page which leaves keeps the one it had.
+  val held = remember(session) { place } ?: if (info.locked) remember(info.id) { EditorPlace() }
+    else rememberSaveable(info.id, saver = EditorPlace.saver) { EditorPlace() }
   val systemDark = isSystemInDarkTheme()
   // Only a choice made here is kept: without one the sheet follows the phone, also when the evening theme comes on.
-  var chosenDark by rememberSaveable(info.id, initialDark) { mutableStateOf<Boolean?>(null) }
+  var chosenDark by held::chosenDark
+  var lastInitialDark by remember(session) { mutableStateOf(initialDark) }
+  if (initialDark != lastInitialDark) {
+    lastInitialDark = initialDark
+    chosenDark = null
+  }
   val dark = chosenDark ?: initialDark ?: systemDark
   val context = LocalContext.current
   val resources = LocalResources.current
@@ -317,11 +325,11 @@ internal fun NotebookEditor(
     capacity = ToolPreferences.MAX_RECENT_COLORS,
     onChange = { list -> settings.saveRecentColors(list.map { it.toArgb() }) },
   )
-  val initialTools = remember(info.id, defaultDrawWithFinger) { settings.load(defaultDrawWithFinger) }
-  var tools by rememberSaveable(info.id, stateSaver = notebookToolsSaver) { mutableStateOf(initialTools) }
-  var lastSavedTools by remember(info.id) { mutableStateOf(initialTools) }
+  val initialTools = remember(session) { settings.load(defaultDrawWithFinger).copy(selected = held.tool) }
+  var tools by remember(session) { mutableStateOf(initialTools) }
+  var lastSavedTools by remember(session) { mutableStateOf(initialTools) }
   // M8-a · Salva solo quando cambia davvero rispetto all'ultimo salvataggio: l'uscita animata non sovrascrive mai le Impostazioni.
-  LaunchedEffect(info.id, tools) {
+  LaunchedEffect(session, tools) {
     if (tools != lastSavedTools) {
       settings.save(tools)
       lastSavedTools = tools
@@ -342,8 +350,6 @@ internal fun NotebookEditor(
     onDispose { if (latestTools != latestSavedTools) settings.save(latestTools) }
   }
   val lastView = remember(info.id, page.id) { reading.view(info.id, page.id) }
-  // The owner lets go of its place as soon as the note closes: the page which leaves keeps the one it had.
-  val held = remember(session) { place } ?: rememberSaveable(info.id, saver = EditorPlace.saver) { EditorPlace() }
   val cursor = held.cursor
   // The old window takes the focus away before the new one can ask: what counts is who was typing when Android saved.
   val wasTyping = rememberSaveable(info.id, saver = Saver<Boolean, Boolean>({ cursor.focused }, { it })) { false }
@@ -529,9 +535,13 @@ internal fun NotebookEditor(
       QuadernoMetrics.completeOpen(info.id)
     }
   }
+  val retryLoadOnStart by rememberUpdatedState {
+    if (loadError && cache.retryOnce(session::canRead) && !cache.hasFailures) loadError = false
+  }
   LifecycleStartEffect(cache) {
     cache.resume()
     foreground = true
+    retryLoadOnStart()
     canvas?.invalidate()
     onStopOrDispose {
       foreground = false
@@ -614,6 +624,7 @@ internal fun NotebookEditor(
       if (tools.selected == EditorTool.TEXT) canvas?.editor?.invalidatePageInput()
     }
     if (tools.drawWithFinger != next.drawWithFinger) onDrawWithFinger(next.drawWithFinger)
+    held.tool = next.selected
     tools = next
   }
 
@@ -1409,6 +1420,16 @@ internal fun NotebookEditor(
                 if (sheet.selection.ids.isEmpty() && !readingOnly && sheet.page === latest.page) {
                   held.group?.let { sheet.selectWhenShown(it.ids) }
                 }
+                if (!sheet.study.synced && sheet.page === latest.page) {
+                  sheet.study.synced = true
+                  if (held.revealedTapes.isNotEmpty()) {
+                    sheet.study.restore(held.revealedTapes, latest.document.pages, latest.page.id, sheet.strip.continuous)
+                  }
+                  held.keepTapes(sheet.study.snapshot(), latest.page.id)
+                }
+                sheet.study.onRevealed = { revealed ->
+                  if (!session.closed) held.keepTapes(revealed, session.state.value.page.id)
+                }
                 sheet.followText(latest.steps)
                 // While a stroke is being saved it can wait. When a save has failed, what the file already has is still there.
                 val allowMediaLoad = latest.save == SaveState.SAVED || latest.save == SaveState.FAILED
@@ -1434,6 +1455,7 @@ internal fun NotebookEditor(
               onRelease = {
                 // Losing the focus now is not the writer's choice.
                 it.pageCursor = null
+                it.study.onRevealed = null
                 it.listening.index = null
                 it.listening.currentDocument = null
                 it.onSelection = {}

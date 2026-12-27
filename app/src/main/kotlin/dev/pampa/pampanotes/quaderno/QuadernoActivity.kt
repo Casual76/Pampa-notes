@@ -378,7 +378,7 @@ internal fun QuadernoApp(
         FluidNotificationHost(state = notices, backdrop = backdrop)
         UndoNotice(model, notices)
         PassingNotice(model, notices)
-        SentPagesNotice(model, notices) { if (model.session != null) model.switchTo(it, authenticator) else model.open(it, authenticator) }
+        SentPagesNotice(model, notices) { if (model.session != null) model.switchTo(it, authenticator, carry = false) else model.open(it, authenticator) }
         AddedPdfNotice(model, notices, authenticator)
         if (fingerNotice) FingerNotice(notices, { model.device.chooseDrawWithFinger(true) }) { fingerNotice = false }
       }
@@ -447,7 +447,7 @@ private fun AddedPdfNotice(model: QuadernoViewModel, notices: FluidNotificationH
       notices.showForResult(FluidNotification(id = notice, title = "", message = message, durationMillis = 8_000L, replaceGroup = "quaderno-pdf",
         inlineActions = listOfNotNull(label?.let { FluidNotificationAction(it) {
           if (beside) model.openReference(id, authenticator)
-          else if (model.session != null) model.switchTo(id, authenticator)
+          else if (model.session != null) model.switchTo(id, authenticator, carry = false)
           else model.open(id, authenticator)
         } })))
       model.clearPdfNotice(id)
@@ -1008,6 +1008,8 @@ private fun NotebookPages(
                   onNotice = model::say,
                   onOpenLink = onOpenLink,
                   onPickAnother = { pickingReference = true },
+                  revealedTapes = model.referenceTapes,
+                  onRevealedTapes = { model.keepReferenceTapes(refDoc.info.id, it) },
                 )
               }
             }

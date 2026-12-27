@@ -130,10 +130,10 @@ class BackWhereYouWereTest {
 
   @Test fun theOtherNoteStartsFromItsOwnPlace() = desk.run {
     openBoth(); typing(37); tap(R.string.qn_reading)
-    swap(); assertFalse("reading belongs to the lesson", reading()); assertEquals(0 to 0, cursor())
+    swap(); assertTrue("reading stays across ⇄", reading()); assertEquals(0 to 0, cursor())
     dieAndReturn()
     assertEquals(exercises.info.id, model.session!!.noteId)
-    assertFalse(reading()); assertEquals(0 to 0, cursor())
+    assertTrue(reading()); assertEquals(0 to 0, cursor())
   }
   @Test fun theLibraryLeavesNothing() = desk.run {
     openBoth(); typing(37); tap(R.string.qn_reading)
