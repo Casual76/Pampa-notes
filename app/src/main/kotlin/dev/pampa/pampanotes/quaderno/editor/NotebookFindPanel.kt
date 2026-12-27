@@ -18,18 +18,24 @@ import dev.antigravity.fluidengine.ui.fluid.icons.*
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.*
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
+import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
+import dev.pampa.pampanotes.core.quaderno.model.RecordingVersion
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
+import dev.pampa.pampanotes.core.quaderno.timeline.SpokenMoments
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class FindIn { Typed, Pdf, Heard }
+
+private class TypedSearch(val noteId: String, val pages: List<NotePage>, val query: String, val set: MatchSet)
 
 @Composable
 internal fun NotebookFindPanel(
@@ -48,6 +54,10 @@ internal fun NotebookFindPanel(
   drafts: EditorDrafts? = null,
   /** From which moment of a recording. Without it nobody looks for what was said. */
   listen: ((AudioAnchor) -> Unit)? = null,
+  findTyped: (NotebookDocument, String, () -> Unit) -> MatchSet = { doc, term, check -> doc.findTyped(term, checkCancelled = check) },
+  findHeard: (NotebookDocument, String, (RecordingVersion) -> SpokenMoments, () -> Unit) -> HeardMatches =
+    { doc, term, lookup, check -> doc.findHeard(term, momentsOf = lookup, checkCancelled = check) },
+  buildMoments: (RecordingVersion) -> SpokenMoments = ::SpokenMoments,
   jump: (TextMatch) -> Unit,
 ) {
   val title = stringResource(R.string.qn_find)
@@ -62,7 +72,7 @@ internal fun NotebookFindPanel(
     withdraw()
     close()
   }
-  DisposableEffect(session, visible, readingOnly, initialQuery, initialPdf) {
+  DisposableEffect(session, note.info.id, visible, readingOnly, initialQuery, initialPdf, initialHeard) {
     onDispose { withdraw() }
   }
   FluidGlassModalPortal(visible = visible, onDismissRequest = dismiss,
@@ -92,13 +102,15 @@ internal fun NotebookFindPanel(
       mutableStateOf(hasWords && ((if (matchingDraft) drafts!!.findHeard else null)
         ?: (initialHeard || initialPdf == null && !hasPdf && note.pages.none { it.text.value.isNotBlank() || it.text.tables.isNotEmpty() })))
     }
-    LaunchedEffect(initialQuery, initialPdf, hasPdf) {
+    LaunchedEffect(initialQuery, initialPdf, initialHeard, hasPdf, hasWords) {
       if (initialQuery.length <= SearchText.MAX_QUERY_LENGTH && initialQuery.isNotBlank() && (drafts == null || drafts.lastAppliedInitialQuery != initialQuery)) {
+        withdraw()
         query = initialQuery
         drafts?.lastAppliedInitialQuery = initialQuery
         if (initialHeard && hasWords) heard = true
       }
       if (initialPdf != null && (!initialPdf || hasPdf) && (drafts == null || drafts.lastAppliedInitialPdf != initialPdf)) {
+        withdraw()
         pdf = initialPdf
         heard = false
         drafts?.lastAppliedInitialPdf = initialPdf
@@ -114,29 +126,61 @@ internal fun NotebookFindPanel(
         drafts.findHeard = heard
       }
     }
-    var selected by remember(query) { mutableIntStateOf(0) }
-    var outcome by remember(query, replacement) { mutableStateOf(NotebookSession.Replacement.APPLIED) }
+    val heardMoments = remember(note.info.id) { SpokenMomentCache(buildMoments) }
+    var result by remember(note.info.id) { mutableStateOf<TypedSearch?>(null) }
+    val shown = result?.takeIf { query.isNotEmpty() && it.noteId == note.info.id && !(note.info.locked && !visible) }
+    val samePages = remember(shown, note.pages) { shown != null && shown.pages == note.pages }
+    val fresh = visible && !pdf && !heard && shown != null && shown.query == query && samePages
+    /** Asked at the moment of the touch: a letter can have been written after what is on the screen was drawn. */
+    fun stillFresh() = fresh && !pdf && !heard && result === shown && shown?.query == query
+    val slow = rememberSlowSearch(fresh || !visible || pdf || heard, query)
+    var selected by remember(note.info.id, shown?.query) { mutableIntStateOf(0) }
+    var outcome by remember(note.info.id, query, replacement) { mutableStateOf(NotebookSession.Replacement.APPLIED) }
     val scope = rememberCoroutineScope()
     fun replace(targets: List<TextMatch>) {
-      if (pending != null || !visible || readingOnly || pdf || heard) return
+      if (!stillFresh() || shown == null || pending != null || readingOnly || session.noteId != note.info.id) return
+      if (session.state.value.document.pages != shown.pages) {
+        outcome = NotebookSession.Replacement.STALE
+        return
+      }
       val job = scope.launch(start = CoroutineStart.LAZY) {
-        outcome = session.replaceTypedResult(targets, replacement)
+        val next = session.replaceTypedResult(targets, replacement)
+        outcome = next
         pending = null
-        if (outcome == NotebookSession.Replacement.APPLIED && targets.size > 1) close()
+        if (next == NotebookSession.Replacement.APPLIED && targets.size > 1) close()
       }
       pending = job
       job.start()
     }
-    var result by remember(query, note.pages) { mutableStateOf<MatchSet?>(null) }
-    LaunchedEffect(query, note.pages, pdf, heard, visible) {
-      if (!pdf && !heard && query.isNotEmpty() && visible) {
-        result = withContext(Dispatchers.Default) {
-          val job = currentCoroutineContext()
-          note.findTyped(query) { job.ensureActive() }
-        }
+    LaunchedEffect(note.info.id, note.info.locked, query, note.pages, pdf, heard, visible) {
+      if (!visible) {
+        heardMoments.clear()
+        if (note.info.locked || result?.query != query) result = null
+        return@LaunchedEffect
       }
+      if (query.isEmpty()) {
+        result = null
+        return@LaunchedEffect
+      }
+      if (!heard) heardMoments.clear()
+      if (pdf || heard) {
+        if (result?.query != query) result = null
+        return@LaunchedEffect
+      }
+      val current = result
+      if (current != null && current.noteId == note.info.id && current.query == query && current.pages == note.pages) {
+        return@LaunchedEffect
+      }
+      if (current == null || current.noteId != note.info.id || current.query != query) {
+        delay(FIND_DEBOUNCE_MS)
+      }
+      val found = withContext(Dispatchers.Default) {
+        val job = currentCoroutineContext()
+        findTyped(note, query) { job.ensureActive() }
+      }
+      result = TypedSearch(note.info.id, note.pages, query, found)
     }
-    val found = result?.matches.orEmpty()
+    val found = shown?.set?.matches.orEmpty()
     // «Papa» also shows «papà», but it is not what somebody asked to replace: that one is changed by itself, looking at
     // it. A cell is changed from its table.
     val alike = remember(found) { found.filter { it.exact && it.cell == null } }
@@ -155,12 +199,19 @@ internal fun NotebookFindPanel(
           Modifier.fillMaxWidth()) { labels.getValue(it) }
       }
       FluidTextField(
-        value = query, onValueChange = { if (it.length <= SearchText.MAX_QUERY_LENGTH && it != query) { withdraw(); query = it } },
+        value = query, onValueChange = {
+          if (it.length <= SearchText.MAX_QUERY_LENGTH && it != query) {
+            withdraw()
+            if (it.isEmpty()) result = null
+            query = it
+          }
+        },
         label = stringResource(R.string.qn_find_term), modifier = Modifier.fillMaxWidth().focusRequester(focus),
       )
       if (pdf || heard) {
-        if (visible && heard) HeardResults(note, query) { withdraw(); listen?.invoke(it) }
-        else if (visible) PdfResults(note, query, pdfReader, visitPdf)
+        val asked = query
+        if (visible && heard) HeardResults(note, asked, heardMoments, findHeard) { if (heard && query == asked) { withdraw(); listen?.invoke(it) } }
+        else if (visible) PdfResults(note, asked, pdfReader) { if (pdf && !heard && query == asked) { withdraw(); visitPdf(it) } }
         if (onSearchAllNotes != null) {
           FluidButton(
             text = stringResource(R.string.qsearch_all_notes),
@@ -181,10 +232,10 @@ internal fun NotebookFindPanel(
         NotebookSession.Replacement.TOO_LARGE -> Text(stringResource(R.string.qn_find_too_large), color = MaterialTheme.colorScheme.error)
         NotebookSession.Replacement.APPLIED -> Unit
       }
-      if (pending != null || query.isNotEmpty() && result == null) Text(stringResource(R.string.qn_working))
-      if (result != null && found.isEmpty()) Text(stringResource(R.string.qn_find_empty),
+      if (pending != null || slow || visible && query.isNotEmpty() && shown == null) Text(stringResource(R.string.qn_working))
+      if (shown != null && found.isEmpty() && !slow) Text(stringResource(R.string.qn_find_empty),
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-      if (result != null && found.isEmpty() && hasWords) FluidButton(stringResource(R.string.qlottocs_find_there), { heard = true },
+      if (shown != null && found.isEmpty() && hasWords) FluidButton(stringResource(R.string.qlottocs_find_there), { withdraw(); heard = true },
         style = FluidButtonStyle.Tinted, fillWidth = true, modifier = Modifier.testTag("qfind:heard"))
       if (hit != null) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -192,15 +243,20 @@ internal fun NotebookFindPanel(
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
           FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_find_prev),
-            { selected = (index + found.size - 1) % found.size }, enabled = pending == null && found.size > 1)
+            { if (stillFresh()) selected = (index + found.size - 1) % found.size }, enabled = fresh && pending == null && found.size > 1)
           FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_find_next),
-            { selected = (index + 1) % found.size }, enabled = pending == null && found.size > 1)
+            { if (stillFresh()) selected = (index + 1) % found.size }, enabled = fresh && pending == null && found.size > 1)
         }
         hit.cell?.let { cell ->
           Text(stringResource(R.string.qn6_table_cell_label, cell.row + 1, cell.column + 1), style = MaterialTheme.typography.labelMedium)
         }
         Text(hit.snippet, style = MaterialTheme.typography.bodyMedium)
-        FluidButton(stringResource(R.string.qn_find_show), { withdraw(); jump(hit) }, fillWidth = true)
+        FluidButton(stringResource(R.string.qn_find_show), {
+          if (stillFresh() && pending == null && session.noteId == note.info.id) {
+            withdraw()
+            jump(hit)
+          }
+        }, enabled = fresh && pending == null, fillWidth = true)
         if (!readingOnly) {
           // Keep the same controls when moving between two results. A block
           // changes the actions available, not the position of the next tap.
@@ -211,10 +267,10 @@ internal fun NotebookFindPanel(
             enabled = !blocked,
           )
           FluidButton(stringResource(R.string.qn_find_replace), { replace(listOf(hit)) },
-            style = FluidButtonStyle.Tinted, enabled = !blocked && pending == null, fillWidth = true)
-          if (alike.size > 1 && result?.truncated != true) {
+            style = FluidButtonStyle.Tinted, enabled = fresh && !blocked && pending == null, fillWidth = true)
+          if (alike.size > 1 && shown?.set?.truncated != true) {
             FluidButton(stringResource(R.string.qn_find_replace_all, alike.size), { replace(alike) },
-              style = FluidButtonStyle.Tinted, enabled = !includesBlock && pending == null, fillWidth = true)
+              style = FluidButtonStyle.Tinted, enabled = fresh && !includesBlock && pending == null, fillWidth = true)
           }
           val reason = when {
             hit.cell != null -> R.string.qlottobq_find_cell
@@ -225,7 +281,7 @@ internal fun NotebookFindPanel(
           }
           if (reason != null) Text(stringResource(reason), style = MaterialTheme.typography.bodySmall)
         }
-        if (result?.truncated == true) {
+        if (shown?.set?.truncated == true) {
           Text(stringResource(if (readingOnly) R.string.qlottobq_find_more else R.string.qn_find_more),
             style = MaterialTheme.typography.bodySmall)
         }

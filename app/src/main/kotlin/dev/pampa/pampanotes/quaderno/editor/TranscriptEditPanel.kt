@@ -25,6 +25,8 @@ import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.RecordingVersion
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,6 +56,7 @@ internal class TranscriptPassage(
 internal data class TranscriptChange(val start: Int, val end: Int, val replacement: String)
 
 internal class Characters(private val text: String) {
+  private val lock = Any()
   private val iterator by lazy(LazyThreadSafetyMode.NONE) {
     BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(this@Characters.text) }
   }
@@ -67,18 +70,18 @@ internal class Characters(private val text: String) {
     // Android 8's ICU predates several emoji bases, skin tones and ZWJ sequences.
     if (next.isLowSurrogate() || before == '\u200D' || next == '\u200D') return false
     val point = text.codePointAt(at)
-    return point !in 0x1F3FB..0x1F3FF && point !in 0xE0020..0xE007F && iterator.isBoundary(at)
+    return point !in 0x1F3FB..0x1F3FF && point !in 0xE0020..0xE007F && synchronized(lock) { iterator.isBoundary(at) }
   }
 
   fun floor(at: Int): Int {
     var i = at
-    while (!boundary(i)) i = iterator.preceding(i)
+    while (!boundary(i)) i = synchronized(lock) { iterator.preceding(i) }
     return i
   }
 
   fun ceiling(at: Int): Int {
     var i = at
-    while (!boundary(i)) i = iterator.following(i)
+    while (!boundary(i)) i = synchronized(lock) { iterator.following(i) }
     return i
   }
 }
@@ -104,56 +107,91 @@ private fun String.safeText(multiline: Boolean): Boolean {
   return visible
 }
 
+/** Precomputed passage boundaries and character iterator kept once per transcript version. */
+internal class TranscriptPassages private constructor(
+  val text: String,
+  private val boundaries: Characters,
+  private val slices: List<Slice>,
+  val all: List<TranscriptPassage>,
+) {
+  private class Slice(val number: Int, val start: Int, val end: Int, val left: Int, val right: Int)
+
+  fun filter(query: String, checkCancelled: () -> Unit = {}): List<TranscriptPassage> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return all
+    return buildList {
+      var nextHit = text.indexOf(needle, 0, ignoreCase = true)
+      for (slice in slices) {
+        checkCancelled()
+        if (nextHit < 0) break
+        if (nextHit < slice.start) {
+          nextHit = text.indexOf(needle, slice.start, ignoreCase = true)
+          if (nextHit < 0) break
+        }
+        if (nextHit >= slice.end) continue
+        val hit = nextHit
+        val first = boundaries.floor(hit)
+        val last = boundaries.ceiling(hit + needle.length)
+        val stop = maxOf(slice.end, last)
+        val left = slice.left
+        val right = if (stop == slice.end) slice.right else if (stop == text.length) stop else boundaries.ceiling(stop + 1)
+        if (stop - slice.start <= MAX_PASSAGE && right - left <= 3 * MAX_PASSAGE) {
+          add(TranscriptPassage(slice.number, slice.start, stop, TextRange(first - slice.start, last - slice.start), left, right))
+        }
+      }
+    }
+  }
+
+  companion object {
+    fun build(text: String, checkCancelled: () -> Unit = {}): TranscriptPassages {
+      val boundaries = Characters(text)
+      val slices = ArrayList<Slice>()
+      val all = ArrayList<TranscriptPassage>()
+      var number = 0
+      var start = 0
+      while (start < text.length) {
+        checkCancelled()
+        if (text[start].isLineBreak()) {
+          start++
+          continue
+        }
+        var end = start
+        var wordBreak = start
+        while (end < text.length && end - start < PASSAGE_SIZE && !text[end].isLineBreak()) {
+          if (text[end].isWhitespace()) wordBreak = end + 1
+          end++
+        }
+        if (end < text.length && !text[end].isLineBreak() && wordBreak - start >= PASSAGE_SIZE / 2) {
+          end = wordBreak
+        }
+        end = boundaries.floor(end)
+        if (end <= start) {
+          // A single oversized grapheme cannot safely be offered as multiple editable fields.
+          start = boundaries.ceiling(start + 1)
+          continue
+        }
+        if ((start until end).any { !text[it].isWhitespace() }) {
+          number++
+          val left = if (start == 0) 0 else boundaries.floor(start - 1)
+          val right = if (end == text.length) end else boundaries.ceiling(end + 1)
+          slices.add(Slice(number, start, end, left, right))
+          if (end - start <= MAX_PASSAGE && right - left <= 3 * MAX_PASSAGE) {
+            all.add(TranscriptPassage(number, start, end, TextRange(0, 0), left, right))
+          }
+        }
+        start = end
+      }
+      return TranscriptPassages(text, boundaries, slices, all)
+    }
+  }
+}
+
 /** Store only offsets. A match crossing a soft wrap belongs to the preceding passage. */
 internal fun transcriptPassages(
   text: String,
   query: String = "",
   checkCancelled: () -> Unit = {},
-): List<TranscriptPassage> = buildList {
-  val boundaries = Characters(text)
-  val needle = query.trim()
-  var number = 0
-  var start = 0
-  while (start < text.length) {
-    checkCancelled()
-    if (text[start].isLineBreak()) {
-      start++
-      continue
-    }
-    var end = start
-    var wordBreak = start
-    while (end < text.length && end - start < PASSAGE_SIZE && !text[end].isLineBreak()) {
-      if (text[end].isWhitespace()) wordBreak = end + 1
-      end++
-    }
-    if (end < text.length && !text[end].isLineBreak() && wordBreak - start >= PASSAGE_SIZE / 2) {
-      end = wordBreak
-    }
-    end = boundaries.floor(end)
-    if (end <= start) {
-      // A single oversized grapheme cannot safely be offered as multiple editable fields.
-      start = boundaries.ceiling(start + 1)
-      continue
-    }
-    if ((start until end).any { !text[it].isWhitespace() }) {
-      number++
-      val hit = if (needle.isEmpty()) start else (start until end).firstOrNull {
-        text.regionMatches(it, needle, 0, needle.length, ignoreCase = true)
-      }
-      if (hit != null) {
-        val first = boundaries.floor(hit)
-        val last = boundaries.ceiling(hit + needle.length)
-        val stop = maxOf(end, last)
-        val left = if (start == 0) 0 else boundaries.floor(start - 1)
-        val right = if (stop == text.length) stop else boundaries.ceiling(stop + 1)
-        if (stop - start <= MAX_PASSAGE && right - left <= 3 * MAX_PASSAGE) {
-          add(TranscriptPassage(number, start, stop, TextRange(first - start, last - start), left, right))
-        }
-      }
-    }
-    start = end
-  }
-}
+): List<TranscriptPassage> = TranscriptPassages.build(text, checkCancelled).filter(query, checkCancelled)
 
 /** Trim equal UTF-16 runs only at boundaries shared by the old and new graphemes. Include the
  * neighbours in the check so a pasted accent, joiner or line break cannot absorb text outside. */
@@ -199,6 +237,8 @@ internal class TranscriptDraftState {
   var discard by mutableStateOf(false)
 }
 
+private class PassageSearch(val query: String, val passages: List<TranscriptPassage>)
+
 /** Outside taps and sheet drags arrive through the host's monotonically increasing request. */
 @Composable
 internal fun TranscriptEditPanel(
@@ -211,15 +251,36 @@ internal fun TranscriptEditPanel(
   refused: Boolean = false,
   memory: TranscriptDraftState = remember(version.id) { TranscriptDraftState() },
   partIds: List<String> = emptyList(),
+  preparePassages: (String, () -> Unit) -> TranscriptPassages = TranscriptPassages::build,
+  filterPassages: (TranscriptPassages, String, () -> Unit) -> List<TranscriptPassage> =
+    { index, term, check -> index.filter(term, check) },
 ) = key(version.id) {
   var speakers by memory::speakers
   var query by memory::query
   val list = remember { LazyListState() }
-  val term = query
-  var results by remember(term) { mutableStateOf<List<TranscriptPassage>?>(null) }
-  LaunchedEffect(term) {
-    results = withContext(Dispatchers.Default) { transcriptPassages(version.text, term) { ensureActive() } }
+  val needle = query.trim()
+  var prepared by remember(version.text) { mutableStateOf<TranscriptPassages?>(null) }
+  var results by remember(version.text) { mutableStateOf<PassageSearch?>(null) }
+  // On its own: who begins to write at once must not make it start again at every letter.
+  LaunchedEffect(version.text) {
+    if (prepared == null) prepared = withContext(Dispatchers.Default) {
+      val job = currentCoroutineContext()
+      preparePassages(version.text) { job.ensureActive() }
+    }
   }
+  LaunchedEffect(version.text, prepared, needle) {
+    val index = prepared ?: return@LaunchedEffect
+    if (results?.query == needle) return@LaunchedEffect
+    if (needle.isNotEmpty()) delay(FIND_DEBOUNCE_MS)
+    val matches = if (needle.isEmpty()) index.all else withContext(Dispatchers.Default) {
+      val job = currentCoroutineContext()
+      filterPassages(index, needle) { job.ensureActive() }
+    }
+    results = PassageSearch(needle, matches)
+  }
+  val effective = if (needle.isEmpty() && prepared != null) PassageSearch("", prepared!!.all) else results
+  val fresh = effective != null && effective.query == needle
+  val slow = rememberSlowSearch(fresh, needle)
   var editing by memory::editing
   var discard by memory::discard
   val draft = editing
@@ -270,7 +331,10 @@ internal fun TranscriptEditPanel(
       if (speakers) {
         SpeakerRows(version, modifier, busy, partIds) { editing = it }
       } else {
-        PassageRows(version, modifier, list, results, query, { query = it }, busy, { speakers = true }) { editing = it }
+        PassageRows(version, modifier, list, effective, slow, query, { query = it }, busy, { speakers = true }) {
+          // A letter can have been written after these rows were drawn.
+          if (effective != null && query.trim() == effective.query) editing = it
+        }
       }
     }
   }
@@ -281,7 +345,8 @@ private fun PassageRows(
   version: RecordingVersion,
   modifier: Modifier,
   list: LazyListState,
-  results: List<TranscriptPassage>?,
+  results: PassageSearch?,
+  slow: Boolean,
   query: String,
   search: (String) -> Unit,
   busy: Boolean,
@@ -289,6 +354,7 @@ private fun PassageRows(
   pick: (Draft) -> Unit,
 ) {
   val scope = rememberCoroutineScope()
+  val items = results?.passages
   LazyColumn(modifier.onKeyEvent {
     if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
     val layout = list.layoutInfo
@@ -312,13 +378,14 @@ private fun PassageRows(
         Modifier.padding(bottom = FluidMetrics.GlassSpacing), fillWidth = true,
         enabled = !busy, style = FluidButtonStyle.Tinted, grip = FluidPressGrip.YieldsToScroll)
     }
-    if (results.isNullOrEmpty()) item {
+    if (slow && !items.isNullOrEmpty()) item { Text(stringResource(R.string.qn_working)) }
+    if (items.isNullOrEmpty()) item {
       Text(stringResource(when {
-        results == null -> R.string.qn_working
-        query.isBlank() -> R.string.qn_transcript_empty
+        results == null || slow -> R.string.qn_working
+        results.query.isBlank() -> R.string.qn_transcript_empty
         else -> R.string.qn_transcript_no_match
       }), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    } else fluidGroupedItems(results, key = { it.start }, animateItems = false) { passage ->
+    } else fluidGroupedItems(items, key = { it.start }, animateItems = false) { passage ->
       val original = remember(passage) { version.text.substring(passage.start, passage.end) }
       // maxLines clips visually only. Bound the text TalkBack receives as well.
       val preview = remember(passage) {

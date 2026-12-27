@@ -44,6 +44,13 @@ internal data class PdfMatches(
   val hasText: Boolean = false,
 )
 
+internal data class PdfFindProgress(
+  val scanned: Int,
+  val total: Int,
+  val result: PdfMatches,
+  val finished: Boolean,
+)
+
 internal data class PdfTarget(val page: PdfNotePage, val top: Float? = null, val title: String = "")
 
 internal data class PdfTextPage(
@@ -216,7 +223,12 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
     PdfMatches(matches, truncated = matches.size >= limit, unavailable = 0, hasText = hasText)
   }
 
-  suspend fun find(note: NotebookDocument, query: String, limit: Int = MAX_RESULTS): PdfMatches =
+  suspend fun find(
+    note: NotebookDocument,
+    query: String,
+    limit: Int = MAX_RESULTS,
+    onProgress: (PdfFindProgress) -> Unit = {},
+  ): PdfMatches =
     reading { ticket ->
       require(limit in 1..MAX_RESULTS && query.length <= MAX_TERM)
       val pages = references(note)
@@ -229,13 +241,29 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
       var hasText = false
       var characters = 0L
       var copied = 0L
-      fun result(truncated: Boolean) = PdfMatches(hits, truncated, unavailable, hasText)
-      for (page in pages) {
+      var published: List<PdfMatch> = emptyList()
+      var publishedSize = 0
+      fun result(truncated: Boolean): PdfMatches {
+        if (hits.size != publishedSize) {
+          published = hits.toList()
+          publishedSize = hits.size
+        }
+        return PdfMatches(published, truncated, unavailable, hasText)
+      }
+      fun finish(scanned: Int, truncated: Boolean): PdfMatches =
+        result(truncated).also { onProgress(PdfFindProgress(scanned, pages.size, it, finished = true)) }
+      if (pages.isNotEmpty()) {
+        onProgress(PdfFindProgress(0, pages.size, result(false), finished = false))
+      }
+      for ((index, page) in pages.withIndex()) {
         currentCoroutineContext().ensureActive()
         checkCurrent(ticket)
         val source = page.source
         if (!page.matches(note) || source in failed) {
           unavailable++
+          if (index + 1 < pages.size) {
+            onProgress(PdfFindProgress(index + 1, pages.size, result(false), finished = false))
+          }
           continue
         }
         val occurrences = seen[source] ?: try {
@@ -249,24 +277,30 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
             }
           }
           characters += layout.text.length
-          if (characters > MAX_SEARCH_CHARS) return@reading result(true)
+          if (characters > MAX_SEARCH_CHARS) return@reading finish(index + 1, true)
           if (!layout.isBlank) hasText = true
           layout.findOnPage(page, term, limit - hits.size + 1).also { seen[source] = it }
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: PdfScanLimit) {
-          return@reading result(true)
+          return@reading finish(index + 1, true)
         } catch (_: Exception) {
           failed.add(source)
           unavailable++
+          if (index + 1 < pages.size) {
+            onProgress(PdfFindProgress(index + 1, pages.size, result(false), finished = false))
+          }
           continue
         }
         for (match in occurrences) {
-          if (hits.size == limit) return@reading result(true)
+          if (hits.size == limit) return@reading finish(index + 1, true)
           hits.add(if (match.page === page) match else match.copy(page = page))
         }
+        if (index + 1 < pages.size) {
+          onProgress(PdfFindProgress(index + 1, pages.size, result(false), finished = false))
+        }
       }
-      result(false)
+      finish(pages.size, false)
     }
 
   /** The last pages whose words were asked for: a second choice on the same page is immediate. */
