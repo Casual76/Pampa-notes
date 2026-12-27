@@ -244,14 +244,22 @@ class NotebookSheetTest {
     touch(MotionEvent.ACTION_DOWN, 340f, 100)
     touch(MotionEvent.ACTION_UP, 340f, 130)
     assertEquals(listOf(stroke.audio), played)
+    // Where one writes, any touch stops the paper: whoever has chosen what to hear starts it again. While reading a tap is only a tap.
+    assertTrue(suspended)
+    suspended = false
+    sheet.readingOnly = true
+    touch(MotionEvent.ACTION_DOWN, 340f, 100)
+    touch(MotionEvent.ACTION_UP, 340f, 130)
+    assertEquals(2, played.size)
     assertFalse(suspended)
+    sheet.readingOnly = false
     sheet.listening.follow(index.at(part.id, 3000), android.graphics.Color.BLUE)
     assertTrue(sheet.transform!!.origin.y < -1000)
     touch(MotionEvent.ACTION_DOWN, 340f, 100)
     touch(MotionEvent.ACTION_MOVE, 160f, 120)
     touch(MotionEvent.ACTION_UP, 68f, 130)
     assertTrue(suspended)
-    assertEquals(1, played.size)
+    assertEquals(2, played.size)
     assertTrue(edits.isEmpty())
   }
 

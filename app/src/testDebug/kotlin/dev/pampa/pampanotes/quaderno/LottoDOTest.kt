@@ -131,7 +131,7 @@ class LottoDOTest {
   }
   private fun middle(area: Rect) = SheetPoint(area.center.x * 1080.0, area.center.y * 1526.0)
   private fun rest() {
-    repeat(20) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); Thread.sleep(2); rule.waitForIdle() }
+    repeat(20) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); Thread.sleep(15); rule.waitForIdle() }
     now += 2_000
     ready()
   }

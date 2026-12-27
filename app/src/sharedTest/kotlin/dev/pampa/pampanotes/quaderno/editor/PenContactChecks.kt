@@ -281,7 +281,8 @@ internal class PenContactChecks(context: Context) {
       val other = at.copy(id = 9, x = 520f)
       send(ACTION_POINTER_DOWN or (1 shl ACTION_POINTER_INDEX_SHIFT), at, other)
       send(ACTION_POINTER_UP or (1 shl ACTION_POINTER_INDEX_SHIFT), at, other)
-      assertEquals(0, pans)
+      // Lotto DN · Each hand which lands where one writes stops the paper. The lost contact adds nothing of its own.
+      assertEquals(2, pans)
       assertTrue(sheet.listening.hitsAnchorAt(ScreenPoint(320.0, 320.0)))
       send(ACTION_UP, at)
       assertEquals(0, jumps)

@@ -280,7 +280,12 @@ class LottoDQByItselfTest {
     val edited = store.save(NotebookDocument(info = NoteInfo("lezione", "Lezione"), pages = listOf(NotePage(text = PageText("Prima")))))
     fun copy() = LocalBackupManager.captureToTree(app, tree, store, LibraryPreferences(), pass.toCharArray(), device.unfinishedBackups)
 
+    // Known before the stick has anything of it: the app can die at the first byte.
+    var known = false
+    provider.beforeCreate = { if (it.endsWith(".snapshot")) known = DevicePreferences(devicePrefs).unfinishedBackups.of(tree.toString()).any { id -> it == "$id.snapshot" } }
     val first = copy()
+    assertTrue(known)
+    provider.beforeCreate = {}
     assertTrue("a whole one is not remembered", device.unfinishedBackups.of(tree.toString()).isEmpty())
     store.save(edited.copy(pages = listOf(edited.pages.single().copy(text = PageText("Dopo")))))
     val rest = interrupted(provider) { copy() }
@@ -536,6 +541,7 @@ internal class WritableBackupStick : ContentProvider() {
   var failDelete = false
   /** Then the stick is not there any more. */
   var createsLeft = Int.MAX_VALUE
+  var beforeCreate: (String) -> Unit = {}
 
   override fun onCreate() = true
   override fun getType(uri: Uri): String? = null
@@ -556,6 +562,7 @@ internal class WritableBackupStick : ContentProvider() {
         val parentUri = extras?.getParcelable<Uri>("uri") ?: return null
         val mime = extras.getString(Document.COLUMN_MIME_TYPE) ?: "application/octet-stream"
         val name = extras.getString(Document.COLUMN_DISPLAY_NAME) ?: return null
+        beforeCreate(name)
         val parent = docFile(DocumentsContract.getDocumentId(parentUri))
         val target = File(parent, name)
         if (mime == Document.MIME_TYPE_DIR) target.mkdirs() else {

@@ -2031,6 +2031,17 @@ internal open class NotebookSheet(
   }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) handDown = true
+    else if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) handDown = false
+    val handled = takeContact(event)
+    // Whoever puts something on the paper to write, also only a hand, does not want it to go away with the voice. To uncover an answer
+    // is to study, and the voice goes on.
+    if (!readingOnly && !contactRefused && !study.pending &&
+      (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN)) listening.onPan()
+    return handled
+  }
+
+  private fun takeContact(event: MotionEvent): Boolean {
     val closed = noteClosed()
     if (event.actionMasked == MotionEvent.ACTION_DOWN) contactRefused = closed
     else if (closed && !contactRefused) {
@@ -2040,11 +2051,7 @@ internal open class NotebookSheet(
       if (scroll.dragging) scroll.reset()
       touch.cancel()
     }
-    if (event.actionMasked == MotionEvent.ACTION_DOWN) handDown = true
-    else if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) handDown = false
     if (contactRefused) return true
-    // Whoever puts something on the paper to write, also only a hand, does not want it to go away with the voice.
-    if (!readingOnly && (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN)) listening.onPan()
     if (scroll.dragging) scroll.checkHand(event)
     // CANCEL belongs to the whole gesture, even if a child or the thumb owns the finger.
     if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
