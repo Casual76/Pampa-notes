@@ -600,7 +600,7 @@ internal fun NotebookEditor(
   if (beside != null) SideEffect {
     beside.leave = {
       finish()
-      follow = false
+      pauseFollow()
       pasteOffer = null
       if (canvas?.editor?.hasFocus() == true) focus.clearFocus()
     }

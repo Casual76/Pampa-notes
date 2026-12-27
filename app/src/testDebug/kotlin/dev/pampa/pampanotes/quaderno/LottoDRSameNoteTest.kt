@@ -157,6 +157,13 @@ class LottoDRSameNoteTest {
     tapPane(swap)
     assertPlace("below, to write", below, editor())
     assertPlace("above, to look at", top, pane())
+    // It is one page, seen from two places: the next time it opens where one was writing.
+    tapPane(close)
+    rule.runOnUiThread { model.close() }; settle()
+    open(long)
+    // Without the side it is larger: the middle of the view is not on the same line to the point.
+    val again = half(editor())
+    assertTrue("where one was writing: $below, not $top, but $again", kotlin.math.abs(again.y - below.y) < kotlin.math.abs(again.y - top.y) / 2)
   }
 
   @Test fun thePageAtTheSideStaysWhenOthersComeOrGo() = desk.run {
