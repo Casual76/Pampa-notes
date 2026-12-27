@@ -105,15 +105,22 @@ class HeardMatch(
 class HeardMatches(val matches: List<HeardMatch>, val truncated: Boolean)
 
 /** What was said in the recordings of the note, in the order in which they are, with the same rules as [findTyped]. */
-fun NotebookDocument.findHeard(query: String, limit: Int = 300, checkCancelled: () -> Unit = {}): HeardMatches {
+fun NotebookDocument.findHeard(
+  query: String,
+  limit: Int = 300,
+  momentsOf: (RecordingVersion) -> SpokenMoments = ::SpokenMoments,
+  checkCancelled: () -> Unit = {},
+): HeardMatches {
   if (query.isBlank() || query.length > SearchText.MAX_QUERY_LENGTH) return HeardMatches(emptyList(), query.isNotBlank())
   val term = SearchText.normalizeQuery(query).takeIf { it.length >= 2 }
   val found = ArrayList<HeardMatch>()
   for (recording in recordings) {
     checkCancelled()
     val version = recording.versions.firstOrNull { it.id == recording.currentVersion } ?: continue
-    val moments = SpokenMoments(version)
-    version.text.occurrences(query, term, limit - found.size + 1, checkCancelled).mapTo(found) { (range, _) ->
+    val ranges = version.text.occurrences(query, term, limit - found.size + 1, checkCancelled)
+    if (ranges.isEmpty()) continue
+    val moments = momentsOf(version)
+    ranges.mapTo(found) { (range, _) ->
       HeardMatch(recording, version, range.first, range.last + 1, recording.heardAt(moments, range.first))
     }
     if (found.size > limit) return HeardMatches(found.take(limit), truncated = true)

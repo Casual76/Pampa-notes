@@ -20,32 +20,112 @@ import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.editing.HeardMatches
 import dev.pampa.pampanotes.core.quaderno.editing.findHeard
+import dev.pampa.pampanotes.core.quaderno.model.TextAnchor
 import dev.pampa.pampanotes.core.quaderno.model.AudioAnchor
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.Recording
+import dev.pampa.pampanotes.core.quaderno.model.RecordingVersion
+import dev.pampa.pampanotes.core.quaderno.timeline.SpokenMoments
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+internal const val FIND_DEBOUNCE_MS = 150L
+/** After this the results of before say that others are being looked for. Sooner it would only flash at every letter. */
+private const val FIND_SLOW_MS = 400L
+
+/** Whether what is asked for with [query] takes long enough to be said. */
+@Composable
+internal fun rememberSlowSearch(fresh: Boolean, query: String, debounce: Long = FIND_DEBOUNCE_MS): Boolean {
+  val slow by produceState(false, fresh, query) {
+    value = false
+    if (!fresh && query.isNotBlank()) {
+      delay(debounce + FIND_SLOW_MS)
+      value = true
+    }
+  }
+  return slow
+}
+
+/** Sorted transcript anchors kept once per immutable version while searching. */
+internal class SpokenMomentCache(
+  private val build: (RecordingVersion) -> SpokenMoments = ::SpokenMoments,
+) {
+  /** Only the times: the words of the transcript stay in the note. */
+  private class Entry(val anchors: List<TextAnchor>, val moments: SpokenMoments)
+  private val entries = HashMap<String, Entry>()
+  /** What was asked for before somebody emptied it does not come back in. */
+  private var turn = 0
+
+  fun of(version: RecordingVersion): SpokenMoments {
+    val asked = synchronized(entries) {
+      entries[version.id]?.takeIf { it.anchors == version.anchors }?.let { return it.moments }
+      turn
+    }
+    val built = build(version)
+    synchronized(entries) {
+      entries[version.id]?.takeIf { it.anchors == version.anchors }?.let { return it.moments }
+      if (asked == turn) entries[version.id] = Entry(version.anchors, built)
+      return built
+    }
+  }
+
+  fun retain(recordings: List<Recording>) {
+    val active = recordings.mapNotNullTo(hashSetOf()) { it.currentVersion }
+    synchronized(entries) { if (entries.keys.retainAll(active)) turn++ }
+  }
+
+  fun clear() = synchronized(entries) { turn++; entries.clear() }
+}
+
+private class HeardSearch(val noteId: String, val recordings: List<Recording>, val query: String, val set: HeardMatches)
+
 /** The words which were said in the recordings of the note: each is shown with its minute, and is heard from there. */
 @Composable
-internal fun HeardResults(note: NotebookDocument, query: String, listen: (AudioAnchor) -> Unit) {
+internal fun HeardResults(
+  note: NotebookDocument,
+  query: String,
+  moments: SpokenMomentCache = remember(note.info.id) { SpokenMomentCache() },
+  findHeard: (NotebookDocument, String, (RecordingVersion) -> SpokenMoments, () -> Unit) -> HeardMatches =
+    { doc, term, lookup, check -> doc.findHeard(term, momentsOf = lookup, checkCancelled = check) },
+  listen: (AudioAnchor) -> Unit,
+) {
+  var result by remember(note.info.id) { mutableStateOf<HeardSearch?>(null) }
+  LaunchedEffect(note.info.id, query, note.recordings) {
+    moments.retain(note.recordings)
+    if (query.isBlank()) {
+      result = null
+      return@LaunchedEffect
+    }
+    val current = result
+    if (current != null && current.noteId == note.info.id && current.query == query && current.recordings == note.recordings) {
+      return@LaunchedEffect
+    }
+    if (current == null || current.noteId != note.info.id || current.query != query) {
+      delay(FIND_DEBOUNCE_MS)
+    }
+    val matches = withContext(Dispatchers.Default) {
+      val job = currentCoroutineContext()
+      findHeard(note, query, moments::of) { job.ensureActive() }
+    }
+    result = HeardSearch(note.info.id, note.recordings, query, matches)
+  }
   if (query.isBlank()) {
     Text(stringResource(R.string.qlottocs_find_hint), style = MaterialTheme.typography.bodyMedium)
     return
   }
-  var selected by remember(query) { mutableIntStateOf(0) }
-  var result by remember(query, note.recordings) { mutableStateOf<HeardMatches?>(null) }
-  LaunchedEffect(query, note.recordings) {
-    result = withContext(Dispatchers.Default) { note.findHeard(query) { ensureActive() } }
-  }
-  val found = result
-  if (found == null) {
-    Text(stringResource(R.string.qn_working))
-    return
-  }
+  val shown = result?.takeIf { it.noteId == note.info.id }
+  val sameRecordings = remember(shown, note.recordings) { shown != null && shown.recordings == note.recordings }
+  val fresh = shown != null && shown.query == query && sameRecordings
+  var selected by remember(note.info.id, shown?.query) { mutableIntStateOf(0) }
+  val found = shown?.set
+  val slow = rememberSlowSearch(fresh, query)
+  if (found == null || slow) Text(stringResource(R.string.qn_working))
+  if (found == null) return
   if (found.matches.isEmpty()) {
-    Text(stringResource(R.string.qlottocs_find_none), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (!slow) Text(stringResource(R.string.qlottocs_find_none), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     return
   }
   val index = selected.coerceIn(found.matches.indices)
@@ -58,16 +138,17 @@ internal fun HeardResults(note: NotebookDocument, query: String, listen: (AudioA
     Text(stringResource(R.string.qlottocs_find_count, index + 1, found.matches.size), style = MaterialTheme.typography.labelLarge,
       modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
     FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_find_prev),
-      { selected = (index + found.matches.size - 1) % found.matches.size }, enabled = found.matches.size > 1)
+      { if (fresh) selected = (index + found.matches.size - 1) % found.matches.size }, enabled = fresh && found.matches.size > 1)
     FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_find_next),
-      { selected = (index + 1) % found.matches.size }, enabled = found.matches.size > 1)
+      { if (fresh) selected = (index + 1) % found.matches.size }, enabled = fresh && found.matches.size > 1)
   }
   if (hit.recording.title.isNotBlank()) Text(hit.recording.title, style = MaterialTheme.typography.labelMedium)
   SensitiveSelectionContainer(true, note.info.id) { Text(hit.snippet, style = MaterialTheme.typography.bodyMedium) }
   when {
     issue != null -> Text(stringResource(issue), style = MaterialTheme.typography.bodySmall)
     moment == null || minute == null -> Text(stringResource(R.string.qlottocs_find_no_minute), style = MaterialTheme.typography.bodySmall)
-    else -> FluidButton(stringResource(R.string.qlottocs_listen_from, minute), { listen(moment) }, fillWidth = true, modifier = Modifier.testTag("qfind:listen"))
+    else -> FluidButton(stringResource(R.string.qlottocs_listen_from, minute), { if (fresh) listen(moment) },
+      enabled = fresh, fillWidth = true, modifier = Modifier.testTag("qfind:listen"))
   }
   if (found.truncated) Text(stringResource(R.string.qlottobq_find_more), style = MaterialTheme.typography.bodySmall)
 }
