@@ -19,6 +19,9 @@ class TranscriptLinks(
   private val anchors = ArrayList<TextAnchor>()
   private val maxEnd: IntArray
   private val segments: List<IntRange>
+  private val byPart: Map<String, PartPlayback>
+
+  val hasTimings: Boolean get() = anchors.isNotEmpty()
 
   init {
     checkCancelled()
@@ -45,6 +48,7 @@ class TranscriptLinks(
     maxEnd = IntArray(anchors.size)
     index(0, anchors.size)
     segments = buildSegments(checkCancelled)
+    byPart = buildPlayback(recording, checkCancelled)
   }
 
   /** Inclusive runs with the same jump choices, clipped inward to whole characters in [start, end). */
@@ -73,6 +77,19 @@ class TranscriptLinks(
     return hits.toList()
   }
 
+  /** Spoken word or phrase at [positionMs] in [partId], preferring a word over an enclosing phrase. */
+  fun activeRangeAt(partId: String, positionMs: Long): IntRange? = byPart[partId]?.at(positionMs)
+
+  /** Earliest audio moment covering or intersecting [range], in recording order. */
+  fun earliestIn(range: IntRange): AudioAnchor? {
+    if (anchors.isEmpty() || range.isEmpty()) return null
+    var best: AudioAnchor? = null
+    collectRange(range.first, range.last + 1, 0, anchors.size) { audio ->
+      if (best == null || byJump.compare(audio, best!!) < 0) best = audio
+    }
+    return best
+  }
+
   // A balanced interval tree over the start-sorted list. Only a tap materialises its alternatives.
   private fun index(from: Int, until: Int): Int {
     if (from == until) return 0
@@ -89,6 +106,36 @@ class TranscriptLinks(
     val anchor = anchors[mid]
     if (offset >= anchor.start && offset < anchor.end) hits.add(anchor.audio)
     collect(offset, mid + 1, until, hits)
+  }
+
+  private fun collectRange(fromOffset: Int, untilOffset: Int, from: Int, until: Int, visit: (AudioAnchor) -> Unit) {
+    if (from == until || anchors[from].start >= untilOffset) return
+    val mid = (from + until) ushr 1
+    if (maxEnd[mid] <= fromOffset) return
+    collectRange(fromOffset, untilOffset, from, mid, visit)
+    val anchor = anchors[mid]
+    if (anchor.start < untilOffset && anchor.end > fromOffset) visit(anchor.audio)
+    collectRange(fromOffset, untilOffset, mid + 1, until, visit)
+  }
+
+  private fun buildPlayback(recording: Recording, checkCancelled: () -> Unit): Map<String, PartPlayback> {
+    if (anchors.isEmpty()) return emptyMap()
+    val grouped = hashMapOf<String, ArrayList<TextAnchor>>()
+    for (anchor in anchors) {
+      checkCancelled()
+      val part = recording.parts[order[anchor.audio.partId] ?: continue]
+      val audio = anchor.audio
+      val kept = !part.isTrimmed ||
+        audio.endMs > part.effectiveStartMs && audio.startMs < part.effectiveEndMs ||
+        audio.startMs == audio.endMs && audio.startMs in part.effectiveStartMs until part.effectiveEndMs
+      if (kept) grouped.getOrPut(part.id, ::ArrayList).add(anchor)
+    }
+    return buildMap(grouped.size) {
+      for ((partId, items) in grouped) {
+        checkCancelled()
+        put(partId, PartPlayback(recording.parts[order.getValue(partId)], items))
+      }
+    }
   }
 
   private fun buildSegments(checkCancelled: () -> Unit): List<IntRange> {
@@ -150,5 +197,95 @@ class TranscriptLinks(
       i = iterator.next()
     }
     boundaries.set(text.length)
+  }
+
+  private class PartPlayback(private val part: RecordingPart, items: List<TextAnchor>) {
+    private val anchors = items.sortedWith(byTime)
+    private val maxEndMs = LongArray(anchors.size)
+    private val latestEnded = IntArray(anchors.size)
+
+    init {
+      index(0, anchors.size)
+      var best = 0
+      for (i in anchors.indices) {
+        if (i == 0 || endsLater(i, best)) best = i
+        latestEnded[i] = best
+      }
+    }
+
+    private fun index(from: Int, until: Int): Long {
+      if (from == until) return Long.MIN_VALUE
+      val mid = (from + until) ushr 1
+      maxEndMs[mid] = maxOf(anchors[mid].audio.endMs, index(from, mid), index(mid + 1, until))
+      return maxEndMs[mid]
+    }
+
+    fun at(positionMs: Long): IntRange? {
+      if (anchors.isEmpty() || positionMs !in 0L..part.durationMs) return null
+      if (part.isTrimmed && positionMs !in part.effectiveStartMs until part.effectiveEndMs) return null
+      var best = -1
+      findCovering(positionMs, 0, anchors.size) { i ->
+        if (best < 0 || moreSpecific(anchors[i], anchors[best])) best = i
+      }
+      if (best >= 0) return anchors[best].start until anchors[best].end
+      val last = lastStartingAtOrBefore(positionMs)
+      if (last < 0) return null
+      val recent = anchors[latestEnded[last]]
+      return if (positionMs - recent.audio.endMs <= HOLD_MS) recent.start until recent.end else null
+    }
+
+    private fun findCovering(positionMs: Long, from: Int, until: Int, visit: (Int) -> Unit) {
+      if (from == until || anchors[from].audio.startMs > positionMs) return
+      val mid = (from + until) ushr 1
+      if (maxEndMs[mid] < positionMs) return
+      findCovering(positionMs, from, mid, visit)
+      val audio = anchors[mid].audio
+      if (audio.startMs <= positionMs &&
+        (positionMs < audio.endMs || audio.startMs == audio.endMs && positionMs == audio.startMs)) {
+        visit(mid)
+      }
+      findCovering(positionMs, mid + 1, until, visit)
+    }
+
+    private fun lastStartingAtOrBefore(positionMs: Long): Int {
+      var low = 0
+      var high = anchors.size - 1
+      var found = -1
+      while (low <= high) {
+        val mid = (low + high) ushr 1
+        if (anchors[mid].audio.startMs <= positionMs) {
+          found = mid
+          low = mid + 1
+        } else {
+          high = mid - 1
+        }
+      }
+      return found
+    }
+
+    private fun endsLater(a: Int, b: Int): Boolean {
+      val left = anchors[a]
+      val right = anchors[b]
+      if (left.audio.endMs != right.audio.endMs) return left.audio.endMs > right.audio.endMs
+      return moreSpecific(left, right)
+    }
+
+    companion object {
+      private const val HOLD_MS = 1_000L
+      private val byTime = compareBy<TextAnchor>(
+        { it.audio.startMs }, { it.audio.endMs - it.audio.startMs }, { it.end - it.start }, { it.start },
+      )
+
+      private fun moreSpecific(a: TextAnchor, b: TextAnchor): Boolean {
+        val da = a.audio.endMs - a.audio.startMs
+        val db = b.audio.endMs - b.audio.startMs
+        if (da != db) return da < db
+        val la = a.end - a.start
+        val lb = b.end - b.start
+        if (la != lb) return la < lb
+        if (a.audio.startMs != b.audio.startMs) return a.audio.startMs > b.audio.startMs
+        return a.start < b.start
+      }
+    }
   }
 }

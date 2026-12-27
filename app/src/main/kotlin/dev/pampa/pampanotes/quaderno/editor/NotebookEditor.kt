@@ -246,10 +246,15 @@ internal fun NotebookEditor(
   // M7 · Osserva alla radice solo l'attivazione/chiusura della riproduzione (`Boolean` distinto): i tick da 150 ms
   // aggiornano la sola `EditorPlaybackBarHost` e `canvas.listening.follow(...)` senza ricomporre l'intero editor.
   val listening by remember(player) {
-    player.state.map { it.partId != null && !it.failed }.distinctUntilChanged()
+    player.state.map { it.partId != null && !it.failed && !it.preview }.distinctUntilChanged()
   }.collectAsStateWithLifecycle(initialValue = false)
   var voices by voiceEdits::visible
-  var follow by rememberSaveable { mutableStateOf(false) }
+  var follow by rememberSaveable(info.id) { mutableStateOf(false) }
+  var followPaused by rememberSaveable(info.id) { mutableStateOf(false) }
+  fun pauseFollow() {
+    if (follow) followPaused = true
+    follow = false
+  }
   val listeningSession by rememberUpdatedState(session)
   var hits by remember(session, note.pages, note.recordings, note.draft) { mutableStateOf(emptyList<AudioAnchor>()) }
   // D12 / Lotto E · Indice riascolto attivo non solo durante la riproduzione, ma anche a player fermo appena la nota
@@ -638,7 +643,7 @@ internal fun NotebookEditor(
   fun openSearch() {
     finish()
     focus.clearFocus()
-    follow = false
+    pauseFollow()
     find = true
   }
 
@@ -659,7 +664,7 @@ internal fun NotebookEditor(
     readPdf = false
     finish()
     focus.clearFocus()
-    follow = false
+    pauseFollow()
     if (!target.page.matches(session.state.value.document)) {
       onNotice(R.string.qn_pdf_changed)
       return
@@ -778,7 +783,14 @@ internal fun NotebookEditor(
       }
     }
   }
-  LaunchedEffect(listening) { if (!listening) follow = false }
+  LaunchedEffect(listening, hasAudioAnchors) {
+    if (!listening) {
+      follow = false
+      followPaused = false
+    } else if (!followPaused && hasAudioAnchors && listeningLead.followSheet) {
+      follow = true
+    }
+  }
   LibraryHitVisit(
     jump = visit, session = session, canvas = canvas, foreground = foreground, cache = cache, tint = accent,
     current = { request ->
@@ -1101,7 +1113,12 @@ internal fun NotebookEditor(
     EditorPlaybackBarHost(
       player = player,
       follow = follow,
-      onToggleFollow = { follow = !follow },
+      onToggleFollow = {
+        val next = !follow
+        follow = next
+        followPaused = false
+        listeningLead.followSheet = next
+      },
       onAddBookmark = if (readingOnly || note.draft != null) null else ({ partId, timeMs ->
         val rec = session.state.value.document.recordings.firstOrNull { r -> r.parts.any { it.id == partId } }
         val part = rec?.parts?.firstOrNull { it.id == partId }
@@ -1122,11 +1139,11 @@ internal fun NotebookEditor(
         index = state.index,
         count = note.pages.size,
         bookmarked = page.isBookmarked,
-        open = { finish(); follow = false; pageList = true },
+        open = { finish(); pauseFollow(); pageList = true },
         back = remember(wayBack.page, state.index, note.pages) { wayBack.place(state) },
       ) {
         finish()
-        follow = false
+        pauseFollow()
         session.showPage(it)
         canvas?.scrollToPage(it)
       }
@@ -1428,7 +1445,7 @@ internal fun NotebookEditor(
                   val choices = session.state.value.document.reachable(found)
                   if (choices.size == 1) playLinked(choices.single()) else hits = choices
                 }
-                sheet.listening.onPan = { follow = false }
+                sheet.listening.onPan = ::pauseFollow
               },
               onReset = null,
               onRelease = {
@@ -1624,7 +1641,7 @@ internal fun NotebookEditor(
                   if (held.group !== group || latest.page !== page || latest.document.pages !== note.pages ||
                     canvas?.selectedObjects()?.first != requested) onNotice(R.string.qn_selection_changed)
                   else {
-                    follow = false
+                    pauseFollow()
                     selectionWork.transfer(scope, requested, {
                       session.state.value.document.pages === note.pages &&
                         session.transferSelectionAsync(page, it, target, copy)
@@ -1778,7 +1795,7 @@ internal fun NotebookEditor(
         add(NoteCommand(R.string.qn6_table_insert, FluidIcons.TableChart) {
           finish()
           focus.clearFocus()
-          follow = false
+          pauseFollow()
           createTable = true
         })
         if (InkClipboard.entry != null) add(NoteCommand(R.string.qn_paste_ink, FluidIcons.Inbox) { pasteInk(null) })
@@ -1809,7 +1826,7 @@ internal fun NotebookEditor(
         add(NoteCommand(R.string.qn6b_outline, FluidIcons.FormatListBulleted) {
           finish()
           focus.clearFocus()
-          follow = false
+          pauseFollow()
           outlineOpen = true
         })
         if (onSearchAllNotes != null) {
@@ -1837,7 +1854,7 @@ internal fun NotebookEditor(
         }
         if (page.pdf != null) add(NoteCommand(R.string.qn_pdf_page_action, FluidIcons.PictureAsPdf) {
           focus.clearFocus()
-          follow = false
+          pauseFollow()
           handout = null
           readPdf = true
         })
@@ -1936,7 +1953,7 @@ internal fun NotebookEditor(
             add(NoteCommand(R.string.qn6_share, FluidIcons.Share) {
               finish()
               // The page which is shared is the one which is seen now, also if the voice goes on.
-              follow = false
+              pauseFollow()
               shareSheet = true
             })
           }
@@ -1976,7 +1993,7 @@ internal fun NotebookEditor(
       outlineOpen = false
       finish()
       focus.clearFocus()
-      follow = false
+      pauseFollow()
       handout = id
       readPdf = true
     },
@@ -1984,7 +2001,7 @@ internal fun NotebookEditor(
       outlineOpen = false
       finish()
       focus.clearFocus()
-      follow = false
+      pauseFollow()
       val liveDoc = session.state.value.document
       val targetPage = liveDoc.pages.getOrNull(item.pageIndex)
       if (targetPage != null && targetPage.id == item.pageId) {
@@ -2004,7 +2021,7 @@ internal fun NotebookEditor(
       outlineOpen = false
       finish()
       focus.clearFocus()
-      follow = false
+      pauseFollow()
       if (idx in session.state.value.document.pages.indices) {
         wayBack.jumped(session.state.value, idx)
         session.showPage(idx)
@@ -2088,7 +2105,7 @@ internal fun NotebookEditor(
       onGoToPage = { idx ->
         finish()
         focus.clearFocus()
-        follow = false
+        pauseFollow()
         // Of the file it comes from: other pages can have been born for its text.
         val place = session.state.value.document.placeOfSourcePage(idx) ?: return@SamsungConversionReportSheet
         wayBack.jumped(session.state.value, place)

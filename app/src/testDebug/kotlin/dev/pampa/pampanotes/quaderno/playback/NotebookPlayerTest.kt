@@ -515,6 +515,29 @@ class NotebookPlayerTest {
     assertEquals(2f, tracks.last().speed)
   }
 
+  @Test fun onePointSeventyFiveAndTwoPointFiveSpeedsWorkAndPersistAlongsidePreviousRates() {
+    var kept = 1.5f
+    val custom = NotebookPlayer(store, { cache }, { worker }, StandardTestDispatcher(copies),
+      { FakeTrack().also(tracks::add) }, {}, route, usualSpeed = { kept }, keepSpeed = { kept = it })
+    try {
+      custom.play(note, "prima")
+      drain()
+      tracks.last().ready(1000)
+      assertEquals("previously saved speed still restores", 1.5f, tracks.last().speed)
+      custom.setSpeed(1.75f)
+      drain()
+      assertEquals(1.75f, custom.state.value.speed)
+      assertEquals(1.75f, kept)
+      custom.setSpeed(2.5f)
+      drain()
+      assertEquals(2.5f, custom.state.value.speed)
+      assertEquals(2.5f, kept)
+    } finally {
+      custom.close()
+      drain()
+    }
+  }
+
   @Test fun refusedOrAdjustedSpeedReportsTheRealRateWithoutSeekingOrFailingPlayback() {
     player.play(note, "prima", 450)
     drain()

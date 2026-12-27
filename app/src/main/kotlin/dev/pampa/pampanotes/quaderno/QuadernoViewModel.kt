@@ -81,6 +81,7 @@ import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionLedger
 import dev.pampa.pampanotes.core.quaderno.transcription.TranscriptionOwner
 import dev.pampa.pampanotes.core.quaderno.voice.TranscriptExportFormat
 import dev.pampa.pampanotes.core.quaderno.voice.CaptureDraft
+import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.ListeningPlace
 import dev.pampa.pampanotes.quaderno.playback.ListeningPlaces
 import dev.pampa.pampanotes.quaderno.editor.isOnlyAVoice
@@ -2593,7 +2594,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       return@fromLibrary
     }
     val left = note.recordings.firstOrNull { it.id == place.recordingId }?.let { listeningPlaces.of(note, it) }
-    if (left != null) player.play(note, left.partId, left.positionMs) else {
+    val part = left?.let { l -> note.recordings.firstOrNull { it.id == l.recordingId }?.parts?.firstOrNull { it.id == l.partId } }
+    if (left != null && part != null) player.play(note, left.partId, ListeningLead(context).resumeStartMs(left, part)) else {
       // It is not there any more: it is not offered again.
       listeningPlaces.settle(note)
       if (note.recordings.isNotEmpty()) voiceEdits.visible = true

@@ -103,10 +103,11 @@ internal class VoiceSearchTarget(val mark: VoiceSearchMark, private val owner: V
 @Composable
 internal fun VoiceResultText(
   text: AnnotatedString, style: TextStyle, target: VoiceSearchTarget?, base: Int = 0,
+  modifier: Modifier = Modifier, onLayout: ((androidx.compose.ui.text.TextLayoutResult) -> Unit)? = null,
 ) {
   val mark = target?.mark
   if (mark == null || mark.end <= base || mark.start >= base + text.length) {
-    Text(text, style = style)
+    Text(text, style = style, modifier = modifier, onTextLayout = { onLayout?.invoke(it) })
     return
   }
   val color = MaterialTheme.colorScheme.primary.copy(alpha = .22f)
@@ -116,8 +117,10 @@ internal fun VoiceResultText(
     }.toAnnotatedString()
   }
   val requester = remember { BringIntoViewRequester() }
+  val host = LocalTranscriptSheetHost.current
   var line by remember(mark, base) { mutableStateOf<Rect?>(null) }
-  Text(highlighted, style = style, modifier = Modifier.bringIntoViewRequester(requester), onTextLayout = {
+  Text(highlighted, style = style, modifier = modifier.bringIntoViewRequester(requester), onTextLayout = {
+    onLayout?.invoke(it)
     if (target.pending && mark.start >= base) {
       val first = mark.start - base
       val end = minOf(text.length, mark.end - base)
@@ -129,7 +132,8 @@ internal fun VoiceResultText(
   LaunchedEffect(target) {
     if (target.pending && target.current()) {
       target.pending = false
-      requester.bringIntoView(rect)
+      if (host != null) host.runProgrammatic { requester.bringIntoView(rect) }
+      else requester.bringIntoView(rect)
     }
   }
 }

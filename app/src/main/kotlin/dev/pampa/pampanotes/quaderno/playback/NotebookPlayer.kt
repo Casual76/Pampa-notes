@@ -109,7 +109,7 @@ internal class NotebookPlayer internal constructor(
   private val keepSpeed: (Float) -> Unit = {},
 ) : AutoCloseable {
   companion object {
-    val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+    val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f)
     /** How long it is said that a silence has been passed over. */
     private const val SAID_MS = 3_000L
     /** To go on by less than this, near the end of a silence, would only be a stumble. */

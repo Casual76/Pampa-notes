@@ -18,8 +18,11 @@ import dev.antigravity.fluidengine.ui.fluid.*
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
 import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
+import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.ui.theme.PampaTheme
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -46,7 +49,7 @@ class VoiceSearchMarkTest {
     val note = NotebookDocument(recordings = listOf(first, recording), missingMedia = missing)
     note.validate()
     val session = NotebookSession(note) { _, _ -> error("save") }
-    val player = mockk<NotebookPlayer>()
+    val player = mockk<NotebookPlayer> { every { state } returns MutableStateFlow(Playback()) }
     edits.searchMark = mark
     edits.expandedTranscriptId = mark.recordingId.takeIf { mark.versionId != null }
     edits.visible = true

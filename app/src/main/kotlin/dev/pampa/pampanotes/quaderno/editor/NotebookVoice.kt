@@ -433,7 +433,7 @@ internal fun VoicePanel(
         player = player,
         correction = correction,
         play = { onDismiss(); play(it) },
-        playLinked = { onDismiss(); playLinked(it) },
+        playLinked = playLinked,
         onAppendPart = onAppendPart?.let { append -> { onDismiss(); append(picked.id) } },
         onMoveRecording = onMoveRecording?.let { move -> { targetId -> onDismiss(); move(picked.id, targetId) } },
         moveCandidates = moveCandidates,
@@ -444,8 +444,15 @@ internal fun VoicePanel(
       )
     } else if (showLinks) {
       ListeningPoints(note, { showLinks = false }, { onDismiss(); playLinked(it) })
-    } else FluidSheetScaffold(title = title, modifier = target?.observeInput() ?: Modifier, message = stringResource(
-      if (note.recordings.isEmpty()) R.string.qn_no_recordings else R.string.qn_listen_hint)) {
+    } else TranscriptSheetScaffold(
+      title = title,
+      noteId = note.info.id,
+      player = player,
+      modifier = target?.observeInput() ?: Modifier,
+      message = stringResource(if (note.recordings.isEmpty()) R.string.qn_no_recordings else R.string.qn_listen_hint),
+    ) {
+      val context = LocalContext.current
+      val listeningLead = remember(context) { ListeningLead(context) }
       if (!readingOnly) FluidButton(stringResource(R.string.qn_record), { onDismiss(); onRecord() }, fillWidth = true)
       if (!readingOnly && onTranscribe != null && note.recordings.any { it.canTranscribe }) {
         FluidButton(stringResource(R.string.qn_transcribe_all), { onDismiss(); onTranscribe() },
@@ -481,12 +488,17 @@ internal fun VoicePanel(
             val left = leftAt(recording)
             if (left != null) {
               rowCount++
+              val part = recording.parts.firstOrNull { it.id == left.partId }
               FluidListRow(
                 title = stringResource(R.string.qlottocw_resume_from, elapsedLabel(left.heardMs)),
                 // With more than one of them, which one.
                 subtitle = if (note.recordings.size > 1) name else "", subtitleMaxLines = 1,
                 leading = { Icon(FluidIcons.PlayArrow, null) },
-                onClick = { onDismiss(); play(AudioAnchor(left.partId, left.positionMs, left.positionMs)) },
+                onClick = {
+                  val start = if (part != null) listeningLead.resumeStartMs(left, part) else left.positionMs
+                  onDismiss()
+                  play(AudioAnchor(left.partId, start, left.positionMs))
+                },
                 modifier = Modifier.testTag("qvoice:resume"),
               )
             }
@@ -547,7 +559,7 @@ internal fun VoicePanel(
             }
           }
           if (showTranscript && version != null) {
-            TranscriptText(note, recording, version, session, transcript) { onDismiss(); playLinked(it) }
+            TranscriptText(note, recording, version, session, transcript, player.state, playLinked)
           }
           if (!readingOnly) FluidButton(
             stringResource(R.string.qn_voice_options),
@@ -739,7 +751,7 @@ private fun VoiceDetails(
     }
     return
   }
-  FluidSheetScaffold(title = stringResource(R.string.qn_voice_options)) {
+  TranscriptSheetScaffold(title = stringResource(R.string.qn_voice_options), noteId = note.info.id, player = player) {
     FluidTextField(value = name, onValueChange = { if (it.length <= 512) name = it },
       label = stringResource(R.string.qn_voice_title), modifier = Modifier.fillMaxWidth())
     FluidButton(stringResource(R.string.qn_voice_save), {
@@ -1034,7 +1046,7 @@ private fun VoiceDetails(
           }
         }
         if (!compareWithCurrent || version.id == recording.currentVersion) {
-          TranscriptText(note, recording, version, session, playLinked)
+          TranscriptText(note, recording, version, session, null, player.state, playLinked)
         }
       }
     }
