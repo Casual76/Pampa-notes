@@ -391,6 +391,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   var catalog by mutableStateOf(NotebookCatalog(emptyList(), 0))
     private set
+  /** [catalog] is what is on the disk, or could not be read: before, it says nothing. */
+  var libraryRead by mutableStateOf(false)
+    private set
   /** D51 · Le note con registrazioni e niente di scritto: la sezione Registrazioni del cassetto. */
   var recordingsOnly by mutableStateOf(emptySet<String>())
     private set
@@ -959,6 +962,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         throw it
       }
     }
+    viewModelScope.launch {
+      // Also if the disk refuses: then what there is to say is the error.
+      snapshotFlow { busy }.first { !it }
+      libraryRead = true
+    }
     player.permit = ::mayListen
     viewModelScope.launch {
       player.state.collect { playback ->
@@ -1519,6 +1527,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       store.catalog() to store.notesWithWaitingInk()
     }
     catalog = nextCatalog
+    libraryRead = true
     waitingInkNotes = waitingInk
     val (locked, open) = catalog.notes.partition { it.locked }
     // Protected from somewhere else: nobody has said what is recorded in it. Of the open one it is known, and the others keep their own.

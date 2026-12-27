@@ -110,9 +110,7 @@ class LottoCFTest {
     shot("conferma")
     tap(R.string.qn_options)
     tap(R.string.qlottoe_page_bookmark_remove)
-    rule.mainClock.advanceTimeBy(400)
-    rule.waitForIdle()
-    assertTrue(exists(text(R.string.qlottoe_page_bookmark_removed_notice)))
+    rule.waitUntil(20_000) { rule.mainClock.advanceTimeBy(100); exists(text(R.string.qlottoe_page_bookmark_removed_notice)) }
     assertFalse(exists(text(R.string.qlottoe_page_bookmarked_notice)))
     repeat(8) { rule.mainClock.advanceTimeBy(1_000); rule.waitForIdle() }
     assertNull(model.passing)

@@ -104,7 +104,8 @@ internal fun NotebookLibrary(
   val collection = remember(catalog.notes) { LibraryNotes(catalog.notes) }
   val storage = rememberLibraryStorage(collection.active)
   LibrarySurface(modifier) {
-    if (storage != null) {
+    // Until the notes have been read nobody can say that there are none.
+    if (storage != null && extras.read) {
       LibraryBrowser(
         storage, catalog, collection, onNew, onOpen, onImport, onExport, onCover, preview,
         onNewPaged.takeUnless { it === noPagedCreation },
@@ -130,6 +131,8 @@ internal class BackupReminderAction(
 )
 
 internal class LibraryExtras(
+  /** The notes have been looked for on the disk at least once. */
+  val read: Boolean = true,
   val opened: Map<String, Long> = emptyMap(),
   val recordings: Set<String> = emptySet(),
   /** Lotto CW · The voice which was left in the middle, among the notes which are shown: its note, the minute, and how to go on. */

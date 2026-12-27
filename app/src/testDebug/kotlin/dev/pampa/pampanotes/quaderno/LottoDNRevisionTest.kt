@@ -869,7 +869,8 @@ class LottoDNRevisionTest {
     // Tap word -> triggers failed playback while transcript stays open.
     val node = rule.onNodeWithText("Parola danneggiata", useUnmergedTree = true).performScrollTo()
     node.performTouchInput { click(textLayoutOf("Parola danneggiata").getBoundingBox(2).center) }
-    rule.waitForIdle()
+    // Which moments a word has is looked for away from the screen.
+    rule.waitUntil(20_000) { rule.onAllNodesWithText(failMsg).fetchSemanticsNodes().isNotEmpty() }
 
     val errorNode = rule.onNodeWithText(failMsg)
     errorNode.assertIsDisplayed()

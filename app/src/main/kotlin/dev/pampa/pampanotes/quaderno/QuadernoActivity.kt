@@ -738,6 +738,7 @@ private fun NotebookPages(
           }
         },
         extras = LibraryExtras(
+          read = model.libraryRead,
           navigation = model.libraryNavigation,
           toolbar = libraryToolbar,
           opened = model.device.opened.at,

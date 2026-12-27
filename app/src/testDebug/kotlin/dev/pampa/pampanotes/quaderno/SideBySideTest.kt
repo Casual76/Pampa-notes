@@ -1,6 +1,8 @@
 package dev.pampa.pampanotes.quaderno
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
@@ -102,6 +104,26 @@ class SideBySideTest {
     tapPane(close); assertNull(pane())
     beside(other); assertPlace("formulas after ×", formulas, pane())
     beside(exercises); assertPlace("exercises after ×", right, pane())
+  }
+
+  // ---------- What is seen ----------
+
+  /** On a real screen a view paints wherever it wants: the pane was all that could be seen, over the editor and the bars. */
+  @Test @Config(sdk = [32]) fun eachHalfPaintsOnlyItself() = desk.run {
+    openBoth()
+    settle()
+    val window = rule.runOnUiThread<Bitmap> {
+      Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also { root.draw(Canvas(it)) }
+    }
+    val pane = pane()!!
+    val place = rule.runOnUiThread<IntArray> { IntArray(2).also(pane::getLocationInWindow) }
+    val around = rule.runOnUiThread<Int> { pane.surround!! }
+    // The paper of the lesson is white in the middle of its own half, and the title of the exercises can be read over theirs.
+    val paper = at(editor(), .5f, .02f)
+    assertEquals(android.graphics.Color.WHITE, window.getPixel(paper.x.toInt(), paper.y.toInt()))
+    val header = (0 until place[1]).count { y -> (place[0] until place[0] + pane.width).any { x -> window.getPixel(x, y) != around } }
+    assertTrue("the header of the pane: $header of ${place[1]}", header > place[1] / 2)
+    window.recycle()
   }
 
   // ---------- D4 · the window changes under a contact ----------
