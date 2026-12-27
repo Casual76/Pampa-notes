@@ -315,7 +315,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private var waitingReferenceTapes: Bundle? = saved["referenceTapes"]
 
   fun keepReferenceTapes(noteId: String, tapes: Map<String, Set<String>>) {
-    if (referenceDoc?.info?.id != noteId) return
+    if (noteId != (referenceDoc?.info?.id ?: session?.noteId.takeIf { ownPlaces != null })) return
     referenceTapes = EditorPlace.capTapes(tapes)
   }
 
@@ -411,6 +411,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** NUCLEO §1.7 · Seconda nota affiancata in sola lettura accanto all'editor attivo sul tablet. */
   var referenceDoc by mutableStateOf<NotebookDocument?>(null)
     private set
+  /** At the side there is the open note itself, somewhere else: where it is being read there. Null: it is not at its own side. */
+  var ownPlaces by mutableStateOf<ReadingPositions?>(null)
+    private set
   /** Scelta a mano nel pannello (null = il tema): vale finché il pannello resta aperto, anche con ⇄ o sotto i 720 dp. */
   var referenceDark by mutableStateOf(saved.get<Boolean>("referenceDark"))
     private set
@@ -422,6 +425,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun showReference(doc: NotebookDocument?, tapes: Map<String, Set<String>> = emptyMap()) {
     val previous = referenceDoc
     referenceDoc = doc
+    if (doc != null) ownPlaces = null
     if (doc == null || doc.info.id != previous?.info?.id || tapes.isNotEmpty()) {
       referenceTapes = if (doc == null) emptyMap() else EditorPlace.capTapes(tapes)
     }
@@ -1054,7 +1058,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         if (previousReference != null) restoreReference(previousReference)
       }
       waitingReferenceTapes = null
-      if (referenceDoc == null) saved.remove<String>("reference")
+      if (referenceDoc == null && ownPlaces == null) saved.remove<String>("reference")
     } else {
       saved.remove<String>("page")
       saved.remove<String>("reference")
@@ -1073,6 +1077,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   /** Riapre la nota affiancata. Senza un'autenticazione una nota protetta non torna, e un guasto non ferma l'avvio. */
   private suspend fun restoreReference(id: String) {
     val active = session ?: return
+    if (id == active.noteId) {
+      if (!activeLocked) showBesideItself(active)
+      return
+    }
     val doc = try {
       val inspection = withContext(Dispatchers.IO) { store.inspect(id) }
       if (!inspection.supported || inspection.info.locked) return
@@ -2750,14 +2758,40 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
   }
 
+  /** The exercise at page 145 and the formulas at page 12 of the same handout. It begins from where the note is being read. */
+  fun openBesideItself() {
+    val active = session ?: return
+    if (busy || relocked) return
+    clearReference()
+    showBesideItself(active)
+  }
+
+  private fun showBesideItself(active: NotebookSession) {
+    val id = active.noteId
+    val page = active.state.value.page.id
+    ownPlaces = ReadingPositions(null).apply {
+      visit(id, page)
+      reading.view(id, page).copyInto(view(id, page))
+    }
+    referenceTapes = emptyMap()
+    if (activeLocked) saved.remove<String>("reference") else saved["reference"] = id
+  }
+
   /** NUCLEO §1.7 · Chiude il pannello affiancato dalla UI (ignorato mentre un'operazione come Swap è in corso). */
   fun closeReference() {
     if (busy) return
-    if (referenceDoc != null) session?.let(editorDrafts::finishInk)
+    if (referenceDoc != null || ownPlaces != null) session?.let(editorDrafts::finishInk)
     clearReference()
   }
 
   private fun clearReference() {
+    if (ownPlaces != null) {
+      ownPlaces = null
+      referenceTapes = emptyMap()
+      referenceDark = null
+      saved.remove<Boolean>("referenceDark")
+      saved.remove<String>("reference")
+    }
     val previous = referenceDoc ?: return
     if (previous.info.locked) WaveformCache.forget(previous.audioDigests())
     showReference(null)
@@ -4614,6 +4648,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
 
   /** [written]: what is in the editor is what is on the disk. In a conflict it can be thrown away, or go into another note. */
   private fun leaveEditor(active: NotebookSession, written: Boolean = true) {
+    if (ownPlaces != null) clearReference()
     editorDrafts.retireInput(active)
     separateInk = null
     chosenBefore = null

@@ -370,6 +370,18 @@ internal class BesideWords {
   var copy: () -> Unit = {}
   val active get() = printed?.chosen != null
   fun clear() { printed?.clear() }
+
+  /** The two sheets, when both show the same note. */
+  var writing: NotebookSheet? = null
+  var reading: NotebookSheet? = null
+
+  /** Whoever writes goes where they were looking, and has at the side the place which they leave. */
+  fun swapPlaces() {
+    val one = writing ?: return
+    val other = reading ?: return
+    val here = one.placeNow() ?: return
+    if (one.lookAt(other.placeNow() ?: return)) other.lookAt(here)
+  }
 }
 
 /** The two ends of a choice, to make it longer or shorter. */

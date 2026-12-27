@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottodr_itself">This same note</string>
+  <string name="qlottodr_itself_detail">Another place in the note, beside the one where you write</string>
+  <string name="qlottodr_badge">Same note, read only</string>
+  <string name="qlottodr_swap">Swap the two places</string>
+</resources>

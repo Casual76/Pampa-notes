@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottodr_itself">Questa stessa nota</string>
+  <string name="qlottodr_itself_detail">Un altro punto della nota, accanto a quello in cui scrivi</string>
+  <string name="qlottodr_badge">Stessa nota, sola lettura</string>
+  <string name="qlottodr_swap">Scambia i due punti</string>
+</resources>

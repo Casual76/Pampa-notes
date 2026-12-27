@@ -56,6 +56,7 @@ import kotlinx.coroutines.awaitCancellation
 /**
  * NUCLEO §1.7 · Pannello affiancato in sola lettura per consultare una seconda nota (es. formulario,
  * PDF di riferimento o lezione precedente) accanto all'editor attivo sul tablet, senza conflitti di scrittura.
+ * With [itself] it is another place of the note which is being written, and what is written shows here too.
  */
 @Composable
 internal fun ReferenceNotePane(
@@ -77,6 +78,7 @@ internal fun ReferenceNotePane(
   words: BesideWords = remember { BesideWords() },
   revealedTapes: Map<String, Set<String>> = emptyMap(),
   onRevealedTapes: (Map<String, Set<String>>) -> Unit = {},
+  itself: Boolean = false,
 ) {
   val info = document.info
   val context = LocalContext.current
@@ -93,12 +95,15 @@ internal fun ReferenceNotePane(
   var pageIndex by remember(info.id) {
     mutableIntStateOf(reading.lastPage(document)?.let { id -> document.pages.indexOfFirst { it.id == id } } ?: 0)
   }
-  val safeIndex = pageIndex.coerceIn(0, document.pages.lastIndex.coerceAtLeast(0))
+  // Pages can be added or moved while it is open: the page stays, not its number.
+  var pageId by remember(info.id) { mutableStateOf(document.pages[pageIndex].id) }
+  val safeIndex = document.pages.indexOfFirst { it.id == pageId }.takeIf { it >= 0 } ?: pageIndex.coerceIn(0, document.pages.lastIndex)
   val page = document.pages[safeIndex]
   // Remembered before the next event: a swap right after a page change opens the editor there.
   fun showPage(index: Int) {
     pageIndex = index.coerceIn(0, document.pages.lastIndex.coerceAtLeast(0))
-    reading.visit(info.id, document.pages[pageIndex].id)
+    pageId = document.pages[pageIndex].id
+    reading.visit(info.id, pageId)
   }
   // One holder per note: choosing another one must not write its page under the note which leaves.
   val place = remember(info.id) { mutableStateOf(page.id to info.locked) }
@@ -184,7 +189,7 @@ internal fun ReferenceNotePane(
           modifier = Modifier.semantics { heading() },
         )
         Text(
-          text = stringResource(R.string.qlotto6_split_readonly_badge),
+          text = stringResource(if (itself) R.string.qlottodr_badge else R.string.qlotto6_split_readonly_badge),
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
@@ -206,7 +211,7 @@ internal fun ReferenceNotePane(
       }
       FluidBarAction(
         icon = FluidIcons.SwapHoriz,
-        contentDescription = stringResource(R.string.qlotto6_split_swap),
+        contentDescription = stringResource(if (itself) R.string.qlottodr_swap else R.string.qlotto6_split_swap),
         onClick = onSwap,
       )
       FluidBarAction(
@@ -295,6 +300,7 @@ internal fun ReferenceNotePane(
             NotebookSheet(ctx).also { sheet ->
               canvas = sheet
               words.printed = sheet.printed
+              words.reading = sheet
               sheet.focusForReading = false
               sheet.readingOnly = true
               sheet.wet.enabled = false
@@ -361,6 +367,7 @@ internal fun ReferenceNotePane(
           onRelease = {
             it.study.onRevealed = null
             it.editor.finishEditing()
+            if (words.reading === it) words.reading = null
             if (words.printed === it.printed) {
               words.printed = null
               words.copy = {}

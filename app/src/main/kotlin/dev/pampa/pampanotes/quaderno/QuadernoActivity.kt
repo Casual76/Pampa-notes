@@ -30,6 +30,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -37,7 +38,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.catch
@@ -592,6 +596,7 @@ private fun NotebookPages(
       pickingReference = false
       model.openReference(picked, authenticator)
     },
+    onItself = ({ pickingReference = false; model.openBesideItself() }).takeIf { model.ownPlaces == null },
     onDismiss = { pickingReference = false },
   )
   val sending = sendingPages
@@ -784,6 +789,8 @@ private fun NotebookPages(
         val refDoc = model.visibleReferenceDoc?.takeIf {
           session === active && splitAllowed && !lockedNow && it.info.id != session.noteId
         }
+        val ownPlaces = model.ownPlaces?.takeIf { refDoc == null && session === active && splitAllowed && !lockedNow }
+        val besideOpen = refDoc != null || ownPlaces != null
         val moveCandidates by produceState<List<NoteInfo>>(
           emptyList(),
           model.catalog,
@@ -826,7 +833,7 @@ private fun NotebookPages(
         ) {
           val beside = remember { BesideWords() }
           Row(Modifier.fillMaxSize().onSizeChanged { splitWidthPx = it.width }) {
-            Box(Modifier.weight(if (refDoc != null) dragRatio.coerceIn(0.35f, 0.65f) else 1f).fillMaxHeight()) {
+            Box(Modifier.weight(if (besideOpen) dragRatio.coerceIn(0.35f, 0.65f) else 1f).fillMaxHeight()) {
               NoteClipboardScope(
                 session.noteId, protected = { !model.acceptsClipboard(session, false) },
                 allowed = { model.acceptsClipboard(session, editorLocked) },
@@ -920,8 +927,8 @@ private fun NotebookPages(
                     onSharePageRegion = { seen -> model.shareActivePage(seen) },
                     onShareSelection = model::shareSelection,
                     onOpenLink = onOpenLink,
-                    referenceOpen = model.referenceDoc != null,
-                    referenceVisible = refDoc != null,
+                    referenceOpen = model.referenceDoc != null || model.ownPlaces != null,
+                    referenceVisible = besideOpen,
                     splitAvailable = splitAllowed,
                     onOpenReference = { pickingReference = true },
                     onSendPages = { pages, move -> sendingPages = pages to move },
@@ -944,7 +951,7 @@ private fun NotebookPages(
                 }
               }
             }
-            if (refDoc != null) {
+            if (besideOpen) {
               Box(
                 modifier = Modifier
                   .width(24.dp)
@@ -993,24 +1000,29 @@ private fun NotebookPages(
                 VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
               }
               Box(Modifier.weight((1f - dragRatio).coerceIn(0.35f, 0.65f)).fillMaxHeight()) {
-                ReferenceNotePane(
-                  document = refDoc,
-                  reading = model.reading,
-                  clipboardAllowed = { model.visibleReferenceDoc === refDoc && !model.relocked },
-                  words = beside,
-                  media = model.media,
-                  dark = model.referenceDark ?: initialDark ?: isSystemInDarkTheme(),
-                  onDark = model::chooseReferenceDark,
-                  pageScrollMode = model.device.pageScrollMode,
-                  leftHanded = model.device.leftHanded,
-                  onSwap = { model.swapWithReference(authenticator) },
-                  onClose = model::closeReference,
-                  onNotice = model::say,
-                  onOpenLink = onOpenLink,
-                  onPickAnother = { pickingReference = true },
-                  revealedTapes = model.referenceTapes,
-                  onRevealedTapes = { model.keepReferenceTapes(refDoc.info.id, it) },
-                )
+                val focus = LocalFocusManager.current
+                val pane: @Composable (NotebookDocument) -> Unit = { shown ->
+                  ReferenceNotePane(
+                    document = shown,
+                    reading = ownPlaces ?: model.reading,
+                    clipboardAllowed = { !model.relocked && if (ownPlaces != null) model.ownPlaces === ownPlaces else model.visibleReferenceDoc === refDoc },
+                    words = beside,
+                    media = model.media,
+                    dark = model.referenceDark ?: initialDark ?: isSystemInDarkTheme(),
+                    onDark = model::chooseReferenceDark,
+                    pageScrollMode = model.device.pageScrollMode,
+                    leftHanded = model.device.leftHanded,
+                    onSwap = { if (ownPlaces == null) model.swapWithReference(authenticator) else { focus.clearFocus(); beside.swapPlaces() } },
+                    onClose = model::closeReference,
+                    onNotice = model::say,
+                    onOpenLink = onOpenLink,
+                    onPickAnother = { pickingReference = true },
+                    revealedTapes = model.referenceTapes,
+                    onRevealedTapes = { model.keepReferenceTapes(shown.info.id, it) },
+                    itself = ownPlaces != null,
+                  )
+                }
+                if (refDoc != null) pane(refDoc) else key(session, ownPlaces) { AsItIsWritten(session, pane) }
               }
             }
           }
@@ -1044,6 +1056,18 @@ internal fun conversionMessage(notice: ConversionNotice, hasSource: Boolean): St
   }
   if (notice.uncertainTiming) lines += stringResource(R.string.qn_times_unconfirmed)
   return lines.joinToString("\n\n")
+}
+
+/** The open note, for whoever only looks at it: every word which is typed changes it, and a few times a second are enough. */
+@Composable
+private fun AsItIsWritten(session: NotebookSession, content: @Composable (NotebookDocument) -> Unit) {
+  val shown by produceState(session.state.value.document, session) {
+    session.state.collect {
+      value = it.document
+      delay(150)
+    }
+  }
+  content(shown)
 }
 
 private val PagesToSend = Saver<Pair<Set<String>, Boolean>?, ArrayList<String>>(

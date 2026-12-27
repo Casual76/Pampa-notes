@@ -59,6 +59,8 @@ internal fun RecentNotesSheet(
   durations: Map<String, Long> = emptyMap(),
   /** A note which is not there yet, before the others. */
   onNew: (() -> Unit)? = null,
+  /** The open note itself, before the others. */
+  onItself: (() -> Unit)? = null,
 ) {
   FluidGlassSheet(visible = visible, onDismissRequest = onDismiss, paneTitle = title) {
     var tab by rememberSaveable(visible, activeNoteId) { mutableStateOf(SwitchTab.Recent) }
@@ -113,6 +115,11 @@ internal fun RecentNotesSheet(
         if (onNew != null) item(key = "new") {
           FluidListGroup(gap) {
             FluidListRow(title = stringResource(R.string.qlibrary_new_note), subtitle = stringResource(R.string.qlottoby_new_detail), onClick = onNew)
+          }
+        }
+        if (onItself != null) item(key = "itself") {
+          FluidListGroup(gap) {
+            FluidListRow(title = stringResource(R.string.qlottodr_itself), subtitle = stringResource(R.string.qlottodr_itself_detail), onClick = onItself)
           }
         }
         if (shown == null) return@LazyColumn

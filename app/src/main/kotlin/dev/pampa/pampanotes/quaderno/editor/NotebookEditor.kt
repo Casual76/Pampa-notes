@@ -1259,6 +1259,7 @@ internal fun NotebookEditor(
                 .semantics { contentDescription = content },
               factory = { context -> NotebookSheet(context).also { sheet ->
                 canvas = sheet
+                beside?.writing = sheet
                 editorDrafts?.attach(session, sheet.editor)
                 sheet.setWetHost(wetHostRef[0])
                 sheet.onHoverInvalidate = { hoverTick++ }
@@ -1483,6 +1484,7 @@ internal fun NotebookEditor(
                 sheetInteracting = false
                 it.editor.finishEditing()
                 editorDrafts?.detach(session, it.editor)
+                if (beside?.writing === canvas) beside?.writing = null
                 canvas = null
               },
             )
