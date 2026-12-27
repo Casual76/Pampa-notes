@@ -103,9 +103,9 @@ class LottoDNListeningTest {
     every { state } returns flow
   }
 
-  private fun activeRangeOf(text: String): IntRange? =
-    rule.onNode(hasText(text) and SemanticsMatcher.keyIsDefined(ActiveSpokenRange), useUnmergedTree = true)
-      .fetchSemanticsNode().config.getOrNull(ActiveSpokenRange)
+  private val transcriptObserver = TranscriptObserver()
+
+  private fun activeRangeOf(text: String): IntRange? = transcriptObserver.activeRanges[text]
 
   private fun textLayoutOf(text: String): TextLayoutResult {
     val out = mutableListOf<TextLayoutResult>()
@@ -174,7 +174,10 @@ class LottoDNListeningTest {
       PampaTheme(EngineSettings()) {
         val host = rememberFluidGlassModalHostState()
         val backdrop = rememberGlassBackdrop()
-        CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+        CompositionLocalProvider(
+          LocalFluidGlassModalHostState provides host,
+          LocalTranscriptObserver provides transcriptObserver,
+        ) {
           Box(Modifier.fillMaxSize()) {
             SideEffect { panelRecompositions++ }
             VoicePanel(
@@ -269,7 +272,10 @@ class LottoDNListeningTest {
       PampaTheme(EngineSettings()) {
         val host = rememberFluidGlassModalHostState()
         val backdrop = rememberGlassBackdrop()
-        CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+        CompositionLocalProvider(
+          LocalFluidGlassModalHostState provides host,
+          LocalTranscriptObserver provides transcriptObserver,
+        ) {
           Box(Modifier.fillMaxSize()) {
             VoicePanel(note, session, player, visible = true, onDismiss = {}, onRecord = {}, play = {}, onTranscribe = null)
             FluidGlassModalHost(state = host, backdrop = backdrop)
@@ -336,7 +342,10 @@ class LottoDNListeningTest {
       PampaTheme(EngineSettings()) {
         val host = rememberFluidGlassModalHostState()
         val backdrop = rememberGlassBackdrop()
-        CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+        CompositionLocalProvider(
+          LocalFluidGlassModalHostState provides host,
+          LocalTranscriptObserver provides transcriptObserver,
+        ) {
           Box(Modifier.fillMaxSize()) {
             VoicePanel(note, session, player, visible = true, onDismiss = {}, onRecord = {},
               play = {}, onTranscribe = null, playLinked = { played.add(it) })
@@ -402,7 +411,10 @@ class LottoDNListeningTest {
       PampaTheme(EngineSettings()) {
         val host = rememberFluidGlassModalHostState()
         val backdrop = rememberGlassBackdrop()
-        CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+        CompositionLocalProvider(
+          LocalFluidGlassModalHostState provides host,
+          LocalTranscriptObserver provides transcriptObserver,
+        ) {
           Box(Modifier.fillMaxSize()) {
             VoicePanel(state.document, session, player, visible = true, onDismiss = {}, onRecord = {},
               play = {}, onTranscribe = null, correction = edits)
@@ -482,7 +494,10 @@ class LottoDNListeningTest {
         PampaTheme(EngineSettings()) {
           val host = rememberFluidGlassModalHostState()
           val backdrop = rememberGlassBackdrop()
-          CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+          CompositionLocalProvider(
+          LocalFluidGlassModalHostState provides host,
+          LocalTranscriptObserver provides transcriptObserver,
+        ) {
             Box(Modifier.fillMaxSize()) {
               VoicePanel(note, session, player, visible = true, onDismiss = {}, onRecord = {}, play = {}, onTranscribe = null)
               FluidGlassModalHost(state = host, backdrop = backdrop)
@@ -607,7 +622,10 @@ class LottoDNListeningTest {
       PampaTheme(EngineSettings()) {
         val host = rememberFluidGlassModalHostState()
         val backdrop = rememberGlassBackdrop()
-        CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+        CompositionLocalProvider(
+          LocalFluidGlassModalHostState provides host,
+          LocalTranscriptObserver provides transcriptObserver,
+        ) {
           Box(Modifier.fillMaxSize()) {
             VoicePanel(
               note = note, session = session, player = player, visible = true,
@@ -704,7 +722,10 @@ class LottoDNListeningTest {
         PampaTheme(EngineSettings()) {
           val host = rememberFluidGlassModalHostState()
           val backdrop = rememberGlassBackdrop()
-          CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+          CompositionLocalProvider(
+          LocalFluidGlassModalHostState provides host,
+          LocalTranscriptObserver provides transcriptObserver,
+        ) {
             key(currentSession) {
               NotebookEditor(
                 session = currentSession, reading = reading, media = media, player = player, voiceEdits = voice,
@@ -775,7 +796,10 @@ class LottoDNListeningTest {
       PampaTheme(EngineSettings()) {
         val host = rememberFluidGlassModalHostState()
         val backdrop = rememberGlassBackdrop()
-        CompositionLocalProvider(LocalFluidGlassModalHostState provides host) {
+        CompositionLocalProvider(
+          LocalFluidGlassModalHostState provides host,
+          LocalTranscriptObserver provides transcriptObserver,
+        ) {
           Box(Modifier.fillMaxSize()) {
             val status by player.state.collectAsState()
             PlaybackBar(player = player, status = status, follow = false, onFollow = {})

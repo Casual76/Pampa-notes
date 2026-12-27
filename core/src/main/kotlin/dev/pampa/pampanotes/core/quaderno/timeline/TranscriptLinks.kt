@@ -21,7 +21,9 @@ class TranscriptLinks(
   private val segments: List<IntRange>
   private val byPart: Map<String, PartPlayback>
 
-  val hasTimings: Boolean get() = anchors.isNotEmpty()
+  val hasTimings: Boolean get() = byPart.isNotEmpty()
+
+  fun hasTimingsFor(partId: String): Boolean = partId in byPart
 
   init {
     checkCancelled()

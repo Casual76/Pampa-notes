@@ -109,6 +109,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
         val thumb = thumb() ?: return false
         if (!thumb.contains(event.getX(0), event.getY(0))) return false
         stop()
+        sheet.listening.onPan()
         grabbed = true
         pointer = event.getPointerId(0)
         if (tool == MotionEvent.TOOL_TYPE_FINGER) {
@@ -292,6 +293,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
     var vertical = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
     var horizontal = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
     if (vertical == 0f && horizontal == 0f) return false
+    sheet.listening.onPan()
     if (event.metaState and KeyEvent.META_CTRL_ON != 0) {
       reset()
       if (vertical == 0f) return true
@@ -322,6 +324,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
       else -> return false
     }
     stop()
+    sheet.listening.onPan()
     moveTo(view, view.panBy(0.0, dy))
     return true
   }
@@ -330,6 +333,7 @@ internal class SheetScroll(private val sheet: NotebookSheet) {
   fun page(forward: Boolean): Boolean {
     val view = sheet.transform ?: return false
     stop()
+    sheet.listening.onPan()
     val dy = view.viewport.heightPx * PAGE
     return moveTo(view, view.panBy(0.0, if (forward) -dy else dy))
   }

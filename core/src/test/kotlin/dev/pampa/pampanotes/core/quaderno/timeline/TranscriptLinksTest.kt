@@ -245,4 +245,18 @@ class TranscriptLinksTest {
     assertNull(index.earliestIn(7..7))
     assertNull(index.earliestIn(IntRange.EMPTY))
   }
+
+  @Test fun hasTimingsForDistinguishesUntimedAndFullyTrimmedParts() {
+    val untimed = links("prima parte", TextAnchor(0, 5, AudioAnchor(first.id, 1_000, 2_000)))
+    assertTrue(untimed.hasTimings)
+    assertTrue(untimed.hasTimingsFor(first.id))
+    assertFalse("part without anchors has no timings", untimed.hasTimingsFor(second.id))
+
+    val trimmedOut = first.copy(trimStartMs = 10_000, trimEndMs = 20_000)
+    val ver = version("fuori taglio", listOf(TextAnchor(0, 5, AudioAnchor(trimmedOut.id, 1_000, 2_000))))
+    val rec = Recording(parts = listOf(trimmedOut), versions = listOf(ver), currentVersion = ver.id)
+    val cutIndex = TranscriptLinks(rec, ver)
+    assertFalse("all anchors trimmed out leaves hasTimings false", cutIndex.hasTimings)
+    assertFalse(cutIndex.hasTimingsFor(trimmedOut.id))
+  }
 }

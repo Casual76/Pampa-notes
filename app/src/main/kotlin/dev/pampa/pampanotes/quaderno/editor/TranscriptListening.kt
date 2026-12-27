@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
@@ -16,13 +17,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -55,15 +62,66 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val MAX_LINKS = 64
+private const val JUMP_ARRIVAL_WINDOW_MS = 2_000L
 
-/** Exposed for verification without triggering composition or layout on playback ticks. */
-internal val ActiveSpokenRange = SemanticsPropertyKey<IntRange?>("ActiveSpokenRange")
+/** Test-only hook: null in the real app, so playback ticks never invalidate semantics. */
+internal class TranscriptObserver {
+  val activeRanges = mutableMapOf<String, IntRange?>()
+  val drawnRanges = mutableMapOf<String, IntRange?>()
+  var bringIntoViewCalls = 0
+  val pointRowCompositions = mutableMapOf<Int, Int>()
+}
+
+internal val LocalTranscriptObserver = staticCompositionLocalOf<TranscriptObserver?> { null }
+
+private class HighlightPathCache {
+  private var cachedLayout: TextLayoutResult? = null
+  private var cachedStart = -1
+  private var cachedEnd = -1
+  private var cachedPath: Path? = null
+
+  fun pathFor(layout: TextLayoutResult, start: Int, end: Int): Path {
+    val existing = cachedPath
+    if (existing != null && cachedLayout === layout && cachedStart == start && cachedEnd == end) return existing
+    return layout.getPathForRange(start, end).also {
+      cachedLayout = layout
+      cachedStart = start
+      cachedEnd = end
+      cachedPath = it
+    }
+  }
+}
+
+private fun hasReachedAnchor(p: Playback, anchor: AudioAnchor): Boolean {
+  if (p.loading || p.failed || p.preview || p.partId != anchor.partId) return false
+  val end = p.trimEndMs.takeIf { it > 0L } ?: p.durationMs
+  val targetStart = if (end > p.trimStartMs) anchor.startMs.coerceIn(p.trimStartMs, end - 1L)
+    else anchor.startMs.coerceAtLeast(p.trimStartMs)
+  val targetEnd = maxOf(anchor.endMs, targetStart) + JUMP_ARRIVAL_WINDOW_MS
+  if (p.followFromMs > 0L && (end <= 0L || p.followFromMs < end) && p.positionMs < p.followFromMs) return false
+  return p.positionMs in targetStart..targetEnd
+}
+
+@Composable
+private fun rememberTouchExploration(): Boolean {
+  val manager = LocalContext.current.getSystemService(AccessibilityManager::class.java)
+  var exploring by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
+  DisposableEffect(manager) {
+    val listener = AccessibilityManager.TouchExplorationStateChangeListener { exploring = it }
+    manager?.addTouchExplorationStateChangeListener(listener)
+    exploring = manager?.isTouchExplorationEnabled == true
+    onDispose { manager?.removeTouchExplorationStateChangeListener(listener) }
+  }
+  return exploring
+}
 
 internal class TranscriptSheetHost(val scroll: ScrollState) {
   var manualScroll by mutableIntStateOf(0)
     private set
+  var viewportHeight by mutableIntStateOf(0)
   private var programmatic = 0
   private var expectedScroll: Int? = null
+  private var lastObservedScroll = scroll.value
   private val followActions = mutableStateMapOf<String, () -> Unit>()
   private val listeningParts = mutableStateMapOf<String, Set<String>>()
 
@@ -82,22 +140,27 @@ internal class TranscriptSheetHost(val scroll: ScrollState) {
   }
 
   suspend fun runProgrammatic(block: suspend () -> Unit) {
+    val before = scroll.value
     programmatic++
     try {
       block()
     } finally {
-      expectedScroll = scroll.value
       programmatic--
+      if (programmatic == 0) {
+        val now = scroll.value
+        expectedScroll = now.takeIf { it != before && it != lastObservedScroll }
+      }
     }
+  }
+
+  fun noteObservedScroll(value: Int) {
+    lastObservedScroll = value
   }
 
   fun consumeExpectedScroll(value: Int): Boolean {
     val expected = expectedScroll ?: return false
-    if (expected == value) {
-      expectedScroll = null
-      return true
-    }
-    return false
+    expectedScroll = null
+    return expected == value
   }
 
   fun onManualScroll() {
@@ -110,7 +173,7 @@ internal class TranscriptSheetHost(val scroll: ScrollState) {
 
 internal val LocalTranscriptSheetHost = compositionLocalOf<TranscriptSheetHost?> { null }
 
-private data class TranscriptPlayControl(val playing: Boolean, val loading: Boolean)
+private data class TranscriptPlayControl(val playing: Boolean, val loading: Boolean, val failed: Boolean = false)
 
 @Composable
 internal fun TranscriptSheetScaffold(
@@ -131,11 +194,13 @@ internal fun TranscriptSheetScaffold(
     }
     var lastValue = host.scroll.value
     var lastMax = host.scroll.maxValue
+    host.noteObservedScroll(lastValue)
     snapshotFlow { host.scroll.value to host.scroll.maxValue }.collect { (value, max) ->
       val clampedByShrink = value == max && max < lastMax
       lastMax = max
       if (value != lastValue) {
         lastValue = value
+        host.noteObservedScroll(value)
         val expected = host.consumeExpectedScroll(value)
         if (!host.isProgrammatic && !expected && !clampedByShrink) host.onManualScroll()
       }
@@ -144,8 +209,10 @@ internal fun TranscriptSheetScaffold(
   val control by remember(player, host, noteId) {
     combine(player.state, snapshotFlow { host.openPartIds }) { p, openParts ->
       val partId = p.partId
-      if (partId == null || p.failed || p.preview || (p.noteId != null && p.noteId != noteId) || partId !in openParts) {
+      if (partId == null || p.preview || (p.noteId != null && p.noteId != noteId) || partId !in openParts) {
         null
+      } else if (p.failed) {
+        TranscriptPlayControl(playing = false, loading = false, failed = true)
       } else {
         val end = p.trimEndMs.takeIf { it > 0L } ?: p.durationMs
         if (!p.playing && !p.wanted && end > 0L && p.positionMs >= end) null
@@ -166,13 +233,22 @@ internal fun TranscriptSheetScaffold(
         horizontalArrangement = Arrangement.spacedBy(FluidMetrics.GlassSpacing),
       ) {
         control?.let { live ->
-          FluidBarAction(
-            if (live.playing) FluidIcons.Pause else FluidIcons.PlayArrow,
-            stringResource(if (live.playing) R.string.qn_listen_pause else R.string.qn_listen_resume),
-            if (live.playing) player::pause else player::resume,
-            Modifier.testTag("qvoice:transcript-toggle"),
-            enabled = !live.loading,
-          )
+          if (live.failed) {
+            Text(
+              stringResource(R.string.qn_listen_failed),
+              Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+              color = MaterialTheme.colorScheme.error,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+          } else {
+            FluidBarAction(
+              if (live.playing) FluidIcons.Pause else FluidIcons.PlayArrow,
+              stringResource(if (live.playing) R.string.qn_listen_pause else R.string.qn_listen_resume),
+              if (live.playing) player::pause else player::resume,
+              Modifier.testTag("qvoice:transcript-toggle"),
+              enabled = !live.loading,
+            )
+          }
         }
         followBack?.let { back ->
           FluidButton(
@@ -190,6 +266,7 @@ internal fun TranscriptSheetScaffold(
       Column(
         modifier = Modifier
           .fillMaxWidth()
+          .onSizeChanged { host.viewportHeight = it.height }
           .pointerInput(host) {
             awaitPointerEventScope {
               while (true) {
@@ -273,7 +350,7 @@ internal class SpokenPassages(
   /** Whether [playback] is active on this recording (playing or paused mid-part, not ended or previewing). */
   fun isListening(noteId: String, playback: Playback): Boolean {
     val partId = playback.partId ?: return false
-    if (playback.failed || playback.preview || !index.hasTimings) return false
+    if (playback.failed || playback.preview || !index.hasTimingsFor(partId)) return false
     if (playback.noteId != null && playback.noteId != noteId) return false
     if (partId !in listeningPartIds) return false
     val end = playback.trimEndMs.takeIf { it > 0L } ?: playback.durationMs
@@ -303,13 +380,14 @@ internal class SpokenPassages(
 internal fun TranscriptText(
   note: NotebookDocument, recording: Recording, version: RecordingVersion,
   session: NotebookSession, play: (AudioAnchor) -> Unit,
-) = TranscriptText(note, recording, version, session, null, null, play)
+) = TranscriptText(note, recording, version, session, null, null, true, play)
 
 @Composable
 internal fun TranscriptText(
   note: NotebookDocument, recording: Recording, version: RecordingVersion,
   session: NotebookSession, target: VoiceSearchTarget?,
   playback: StateFlow<Playback>? = null,
+  autoFollow: Boolean = true,
   play: (AudioAnchor) -> Unit,
 ) = key(recording.id, version.id) {
   val contents by produceState<SpokenPassages?>(null, recording, version, note.missingMedia, note.draft != null) {
@@ -325,16 +403,35 @@ internal fun TranscriptText(
   } else if (sections.pages.isNotEmpty()) {
     if (sections.needsReview) Text(stringResource(R.string.qn_part_check), style = MaterialTheme.typography.bodySmall)
     if (sections.waiting) Text(stringResource(R.string.qn_media_waiting), style = MaterialTheme.typography.bodySmall)
+    val touchExploration = rememberTouchExploration()
+    val allowAutoFollow = autoFollow && !touchExploration
+    val currentAllowAutoFollow by rememberUpdatedState(allowAutoFollow)
+    val currentTarget by rememberUpdatedState(target)
     var section by rememberSaveable { mutableIntStateOf(0) }
-    var following by remember { mutableStateOf(target?.pending != true) }
+    var following by remember { mutableStateOf(allowAutoFollow && target?.pending != true) }
     var followRequest by remember { mutableIntStateOf(0) }
-    var plain by remember(target) { mutableStateOf(false) }
+    var plain by remember { mutableStateOf(false) }
+    var pendingJump by remember { mutableStateOf<AudioAnchor?>(null) }
     // Keep the active range in a state read only during drawing and scroll effects, never in composition.
-    val activeRangeState = remember(playback, sections, note.info.id) { mutableStateOf<IntRange?>(null) }
-    var listeningHere by remember(playback, sections, note.info.id) { mutableStateOf(false) }
+    val activeRangeState = remember { mutableStateOf<IntRange?>(null) }
+    var listeningHere by remember { mutableStateOf(false) }
+    LaunchedEffect(target) {
+      if (target?.pending == true) {
+        following = false
+        pendingJump = null
+      }
+      plain = false
+    }
+    LaunchedEffect(touchExploration) {
+      if (touchExploration) {
+        following = false
+        pendingJump = null
+      }
+    }
     LaunchedEffect(playback, sections, note.info.id) {
       if (playback == null || !sections.hasTimings) {
         listeningHere = false
+        pendingJump = null
         activeRangeState.value = null
         return@LaunchedEffect
       }
@@ -342,27 +439,38 @@ internal fun TranscriptText(
         val live = sections.isListening(note.info.id, p)
         if (listeningHere != live) {
           listeningHere = live
-          if (!live) following = target?.pending != true
+          if (!live) {
+            pendingJump = null
+            following = currentAllowAutoFollow && currentTarget?.pending != true
+          }
+        } else if (!live && (p.failed || p.partId == null)) {
+          pendingJump = null
         }
         val next = if (live) sections.activeRange(note.info.id, p) else null
         if (activeRangeState.value != next) activeRangeState.value = next
+        val waiting = pendingJump
+        if (live && waiting != null && hasReachedAnchor(p, waiting)) {
+          pendingJump = null
+          if (currentAllowAutoFollow && currentTarget?.pending != true && !plain) following = true
+        }
       }
     }
     val sheetHost = LocalTranscriptSheetHost.current
-    DisposableEffect(sheetHost, recording.id, sections, listeningHere) {
-      if (sheetHost != null) {
-        sheetHost.setListeningParts(recording.id, if (listeningHere) sections.listeningPartIds else null)
-      }
+    DisposableEffect(sheetHost, recording.id, sections) {
+      sheetHost?.setListeningParts(recording.id, sections.listeningPartIds)
       onDispose {
         sheetHost?.setListeningParts(recording.id, null)
         sheetHost?.setFollowAction(recording.id, null)
       }
     }
-    val showFollowButton = listeningHere && !following && !plain
+    val effectiveFollowing = following && target?.pending != true
+    val showPlain = plain && target?.pending != true
+    val showFollowButton = listeningHere && !effectiveFollowing && !showPlain && pendingJump == null
     DisposableEffect(sheetHost, recording.id, showFollowButton) {
       if (sheetHost != null) {
         sheetHost.setFollowAction(recording.id, if (showFollowButton) ({
           target?.pending = false
+          pendingJump = null
           following = true
           followRequest++
         }) else null)
@@ -372,11 +480,14 @@ internal fun TranscriptText(
     LaunchedEffect(sheetHost) {
       if (sheetHost == null) return@LaunchedEffect
       snapshotFlow { sheetHost.manualScroll }.drop(1).collect {
-        if (listeningHere && !plain) following = false
+        if (listeningHere && !plain) {
+          following = false
+          pendingJump = null
+        }
       }
     }
-    LaunchedEffect(sections, following, followRequest, plain) {
-      if (!following || plain) return@LaunchedEffect
+    LaunchedEffect(sections, effectiveFollowing, followRequest, showPlain) {
+      if (!effectiveFollowing || showPlain) return@LaunchedEffect
       snapshotFlow { activeRangeState.value }.collect { active ->
         if (active != null) {
           val dest = sections.pages.indexOfFirst { active.first in it }
@@ -403,7 +514,8 @@ internal fun TranscriptText(
       FluidButton(stringResource(R.string.qlottocs_listen_from, elapsedLabel(note.heardTime(recording, from))), {
         if (target?.current() == true) {
           target.pending = false
-          following = true
+          following = false
+          pendingJump = if (allowAutoFollow) from else null
           play(from)
         }
       }, style = FluidButtonStyle.Tinted, fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("qvoice:listen-here"))
@@ -413,6 +525,7 @@ internal fun TranscriptText(
         text = stringResource(R.string.qlottodn_follow_voice),
         onClick = {
           target?.pending = false
+          pendingJump = null
           following = true
           followRequest++
         },
@@ -426,34 +539,40 @@ internal fun TranscriptText(
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.qn_transcript_section, page + 1, sections.pages.size), Modifier.weight(1f))
         FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_transcript_previous),
-          { target?.pending = false; following = false; plain = false; section = page - 1 }, enabled = page > 0)
+          { target?.pending = false; following = false; pendingJump = null; plain = false; section = page - 1 }, enabled = page > 0)
         FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_transcript_next),
-          { target?.pending = false; following = false; plain = false; section = page + 1 }, enabled = page < sections.pages.lastIndex)
+          { target?.pending = false; following = false; pendingJump = null; plain = false; section = page + 1 }, enabled = page < sections.pages.lastIndex)
+      }
+    }
+    val currentNote by rememberUpdatedState(note)
+    fun stillCurrent(): Boolean {
+      val liveNote = currentNote
+      val current = session.state.value.document
+      if (current.info.id != liveNote.info.id || current.draft != null || current.info.trashedAt != null) return false
+      val live = current.recordings.firstOrNull { it.id == recording.id } ?: return false
+      if (live.currentVersion != version.id || live.versions.firstOrNull { it.id == version.id } != version) return false
+      return live.parts == recording.parts && current.missingMedia == liveNote.missingMedia
+    }
+    fun available(anchor: AudioAnchor): Boolean {
+      val part = recording.parts.firstOrNull { it.id == anchor.partId } ?: return false
+      return stillCurrent() && part.playbackIssue(currentNote) == null
+    }
+    var requested by remember(sections) { mutableStateOf<Int?>(null) }
+    var hits by remember(sections) { mutableStateOf(emptyList<AudioAnchor>()) }
+    val onPlay by rememberUpdatedState(play)
+    LaunchedEffect(sections, requested) {
+      val offset = requested ?: return@LaunchedEffect
+      val choices = currentNote.reachable(withContext(Dispatchers.Default) { sections.at(offset) })
+      requested = null
+      if (!stillCurrent()) return@LaunchedEffect
+      if (choices.size > 1) hits = choices
+      else choices.singleOrNull()?.takeIf(::available)?.let { anchor ->
+        following = false
+        pendingJump = if (currentAllowAutoFollow) anchor else null
+        onPlay(anchor)
       }
     }
     key(page, sections) {
-      fun stillCurrent(): Boolean {
-        val current = session.state.value.document
-        if (current.info.id != note.info.id || current.draft != null || current.info.trashedAt != null) return false
-        val live = current.recordings.firstOrNull { it.id == recording.id } ?: return false
-        if (live.currentVersion != version.id || live.versions.firstOrNull { it.id == version.id } != version) return false
-        return live.parts == recording.parts && current.missingMedia == note.missingMedia
-      }
-      fun available(anchor: AudioAnchor): Boolean {
-        val part = recording.parts.firstOrNull { it.id == anchor.partId } ?: return false
-        return stillCurrent() && part.playbackIssue(note) == null
-      }
-      var requested by remember { mutableStateOf<Int?>(null) }
-      var hits by remember { mutableStateOf(emptyList<AudioAnchor>()) }
-      val onPlay by rememberUpdatedState(play)
-      LaunchedEffect(requested) {
-        val offset = requested ?: return@LaunchedEffect
-        val choices = note.reachable(withContext(Dispatchers.Default) { sections.at(offset) })
-        requested = null
-        if (!stillCurrent()) return@LaunchedEffect
-        if (choices.size > 1) hits = choices
-        else choices.singleOrNull()?.takeIf(::available)?.let { onPlay(it) }
-      }
       val minute = remember(note, recording, sections, page) {
         sections.earliestTimeMs(note, recording, sections.plain(page))?.let(::elapsedLabel)
       }
@@ -463,26 +582,61 @@ internal fun TranscriptText(
         section = page,
         index = sections,
         target = target,
-        plain = plain,
+        plain = showPlain,
         onPlainChange = { plain = it },
         minute = minute,
         activeRange = { activeRangeState.value },
-        following = following,
+        following = effectiveFollowing,
         followRequest = followRequest,
-        onManualScroll = { if (listeningHere && !plain) following = false },
+        onManualScroll = {
+          if (listeningHere && !plain) {
+            following = false
+            pendingJump = null
+          }
+        },
         current = ::stillCurrent,
       ) {
         if (requested == null && hits.isEmpty()) {
           target?.pending = false
-          following = true
           requested = it
         }
       }
-      JumpToAudio(note, hits, { hits = emptyList() }) { anchor ->
-        if (available(anchor)) onPlay(anchor)
+    }
+    JumpToAudio(note, hits, { hits = emptyList() }) { anchor ->
+      if (available(anchor)) {
+        following = false
+        pendingJump = if (allowAutoFollow) anchor else null
+        onPlay(anchor)
       }
     }
   }
+}
+
+@Composable
+private fun SpokenPointRow(
+  title: String,
+  order: Int,
+  isActive: () -> Boolean,
+  requester: BringIntoViewRequester,
+  onPositioned: (LayoutCoordinates) -> Unit,
+  onClick: () -> Unit,
+) {
+  val observer = LocalTranscriptObserver.current
+  val selected by remember(isActive) { derivedStateOf(isActive) }
+  if (observer != null) {
+    SideEffect { observer.pointRowCompositions[order] = (observer.pointRowCompositions[order] ?: 0) + 1 }
+  }
+  FluidListRow(
+    title = title,
+    titleMaxLines = 2,
+    subtitle = stringResource(R.string.qn_transcript_point, order + 1),
+    leading = { Icon(FluidIcons.PlayArrow, stringResource(R.string.qn_listen_here)) },
+    selected = selected,
+    modifier = Modifier
+      .bringIntoViewRequester(requester)
+      .onGloballyPositioned(onPositioned),
+    onClick = onClick,
+  )
 }
 
 @Composable
@@ -506,38 +660,54 @@ private fun SpokenSection(
       { list = !list }, style = FluidButtonStyle.Plain, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)
   }
   val host = LocalTranscriptSheetHost.current
+  val observer = LocalTranscriptObserver.current
   if (list) {
     val requesters = remember(ranges) { List(ranges.size) { BringIntoViewRequester() } }
-    val activePoint by remember(ranges) {
+    val rowCoords = remember(ranges) { arrayOfNulls<LayoutCoordinates>(ranges.size) }
+    val activePointState = remember(ranges) {
       derivedStateOf {
         val active = activeRange() ?: return@derivedStateOf -1
         ranges.indexOfFirst { active.first <= it.last && active.last >= it.first }
       }
     }
-    LaunchedEffect(following, followRequest, activePoint, requesters) {
-      if (!following || activePoint !in requesters.indices) return@LaunchedEffect
-      val targetRequester = requesters[activePoint]
-      if (host != null) host.runProgrammatic { targetRequester.bringIntoView() }
-      else targetRequester.bringIntoView()
+    LaunchedEffect(following, followRequest, requesters, activePointState) {
+      if (!following) return@LaunchedEffect
+      snapshotFlow { activePointState.value to (host?.viewportHeight ?: 0) }.collect { (point, _) ->
+        if (point !in requesters.indices) return@collect
+        val coords = rowCoords[point]?.takeIf { it.isAttached }
+        if (coords != null) {
+          val visible = coords.boundsInRoot()
+          if (visible.height >= coords.size.height - 1f && visible.height > 0f) return@collect
+        }
+        val targetRequester = requesters[point]
+        observer?.let { it.bringIntoViewCalls++ }
+        if (host != null) host.runProgrammatic { targetRequester.bringIntoView() }
+        else targetRequester.bringIntoView()
+      }
     }
     FluidListGroup(if (host == null) Modifier.detectVerticalScroll(onManualScroll) else Modifier) {
       ranges.forEachIndexed { order, range ->
-        FluidListRow(
-          title = text.substring(range), titleMaxLines = 2,
-          subtitle = stringResource(R.string.qn_transcript_point, order + 1),
-          leading = { Icon(FluidIcons.PlayArrow, stringResource(R.string.qn_listen_here)) },
-          selected = order == activePoint,
-          modifier = Modifier.bringIntoViewRequester(requesters[order]),
-          onClick = { tap(range.first) },
+        val rowTitle = remember(text, range) { text.substring(range) }
+        val isActive = remember(order, activePointState) { { activePointState.value == order } }
+        val onPositioned = remember(order, rowCoords) { { coords: LayoutCoordinates -> rowCoords[order] = coords } }
+        val onRowClick = remember(range.first) { { tap(range.first) } }
+        SpokenPointRow(
+          title = rowTitle,
+          order = order,
+          isActive = isActive,
+          requester = requesters[order],
+          onPositioned = onPositioned,
+          onClick = onRowClick,
         )
       }
     }
   } else {
     val ink = MaterialTheme.colorScheme.primary
     val activeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+    val sectionText = remember(text, page) { text.substring(page) }
     val highlighted = remember(index, page, ink) {
       val underline = TextLinkStyles(SpanStyle(color = ink, textDecoration = TextDecoration.Underline))
-      AnnotatedString.Builder(text.substring(page)).apply {
+      AnnotatedString.Builder(sectionText).apply {
         for (range in ranges) {
           val action = LinkAnnotation.Clickable("anchor.${range.first}", underline) { tap(range.first) }
           addLink(action, range.first - page.first, range.last + 1 - page.first)
@@ -545,45 +715,72 @@ private fun SpokenSection(
       }.toAnnotatedString()
     }
     val activeRequester = remember(page) { BringIntoViewRequester() }
+    val coordsRef = remember(page) { arrayOfNulls<LayoutCoordinates>(1) }
+    val pathCache = remember(page) { HighlightPathCache() }
     var textLayout by remember(page, index) { mutableStateOf<TextLayoutResult?>(null) }
+    if (observer != null) {
+      LaunchedEffect(observer, page, index) {
+        snapshotFlow { activeRange() }.collect { active ->
+          val local = if (active != null && active.last >= page.first && active.first <= page.last) {
+            val s = maxOf(0, active.first - page.first)
+            val e = minOf(page.last + 1 - page.first, active.last + 1 - page.first)
+            if (s < e) s until e else null
+          } else null
+          observer.activeRanges[sectionText] = local
+        }
+      }
+    }
     LaunchedEffect(following, followRequest, page, index) {
       if (!following) return@LaunchedEffect
-      snapshotFlow { activeRange() to textLayout }.collect { (active, layout) ->
+      snapshotFlow { Triple(activeRange(), textLayout, host?.viewportHeight ?: 0) }.collect { (active, layout, _) ->
         if (active == null || layout == null) return@collect
         if (active.last < page.first || active.first > page.last) return@collect
         val start = maxOf(0, active.first - page.first)
         val end = minOf(layout.layoutInput.text.length, active.last + 1 - page.first)
         if (start >= end) return@collect
-        val box = layout.getPathForRange(start, end).getBounds()
-          .let { if (it.isEmpty) layout.getBoundingBox(start) else it }
-        val lineHeight = (box.bottom - box.top).coerceAtLeast(1f)
+        val firstLine = layout.getLineForOffset(start)
+        val lastLine = layout.getLineForOffset((end - 1).coerceAtLeast(start))
+        val lineTop = layout.getLineTop(firstLine)
+        val lineBottom = layout.getLineBottom(lastLine)
+        val coords = coordsRef[0]?.takeIf { it.isAttached }
+        if (coords != null) {
+          val originY = coords.positionInRoot().y
+          val visible = coords.boundsInRoot()
+          val screenTop = originY + lineTop
+          val screenBottom = originY + lineBottom
+          if (visible.height > 0f && screenTop >= visible.top - 1f && screenBottom <= visible.bottom + 1f) {
+            return@collect
+          }
+        }
+        val lineHeight = (lineBottom - lineTop).coerceAtLeast(1f)
         val padded = Rect(
-          left = box.left,
-          top = (box.top - lineHeight).coerceAtLeast(0f),
-          right = box.right,
-          bottom = (box.bottom + lineHeight).coerceAtMost(layout.size.height.toFloat()),
+          left = layout.getLineLeft(firstLine),
+          top = (lineTop - lineHeight).coerceAtLeast(0f),
+          right = maxOf(layout.getLineRight(firstLine), layout.getLineRight(lastLine)),
+          bottom = (lineBottom + lineHeight).coerceAtMost(layout.size.height.toFloat()),
         )
+        observer?.let { it.bringIntoViewCalls++ }
         if (host != null) host.runProgrammatic { activeRequester.bringIntoView(padded) }
         else activeRequester.bringIntoView(padded)
       }
     }
     val liveModifier = Modifier
       .bringIntoViewRequester(activeRequester)
+      .onGloballyPositioned { coordsRef[0] = it }
       .then(if (host == null) Modifier.detectVerticalScroll(onManualScroll) else Modifier)
-      .semantics {
-        val active = activeRange()
-        this[ActiveSpokenRange] = if (active != null && active.last >= page.first && active.first <= page.last) {
-          maxOf(0, active.first - page.first)..minOf(page.last - page.first, active.last - page.first)
-        } else null
-      }
       .drawBehind {
-        val active = activeRange() ?: return@drawBehind
+        val active = activeRange()
+        val local = if (active != null && active.last >= page.first && active.first <= page.last) {
+          val s = maxOf(0, active.first - page.first)
+          val e = minOf(page.last + 1 - page.first, active.last + 1 - page.first)
+          if (s < e) s until e else null
+        } else null
+        observer?.drawnRanges?.set(sectionText, local)
+        if (local == null) return@drawBehind
         val layout = textLayout ?: return@drawBehind
-        if (active.last < page.first || active.first > page.last) return@drawBehind
-        val start = maxOf(0, active.first - page.first)
-        val end = minOf(layout.layoutInput.text.length, active.last + 1 - page.first)
-        if (start >= end) return@drawBehind
-        drawPath(layout.getPathForRange(start, end), activeColor)
+        val end = minOf(layout.layoutInput.text.length, local.last + 1)
+        if (local.first >= end) return@drawBehind
+        drawPath(pathCache.pathFor(layout, local.first, end), activeColor)
       }
     if (ranges.isNotEmpty()) FluidButton(stringResource(R.string.qn_transcript_select), { onPlainChange(true) },
       style = FluidButtonStyle.Plain, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)

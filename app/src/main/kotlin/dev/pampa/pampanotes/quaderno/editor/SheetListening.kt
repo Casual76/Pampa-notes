@@ -186,7 +186,7 @@ internal class SheetListening(private val sheet: NotebookSheet) {
     val y = pos.y
     val dx = if (x !in sheet.width * .08..sheet.width * .92) sheet.width * .5 - x else 0.0
     val dy = if (y !in sheet.height * .08..sheet.height * .85) sheet.height * .35 - y else 0.0
-    if (dx != 0.0 || dy != 0.0) sheet.display(view.panBy(dx, dy))
+    if ((dx != 0.0 || dy != 0.0) && !sheet.isBusyWriting()) sheet.display(view.panBy(dx, dy))
     sheet.invalidate()
   }
 

@@ -61,6 +61,9 @@ class ListeningLeadTest {
     lead.seconds = 5
     assertEquals("short pause stays exact", 45_000L, lead.resumeStartMs(place, untrimmed, nowMs = 129_999))
     assertEquals("clock moved back stays exact", 45_000L, lead.resumeStartMs(place, untrimmed, nowMs = 50_000))
+    assertEquals("extreme negative clock never underflows", 45_000L,
+      ListeningLead.resumeStartMs(45_000L, leftAtMs = 100_000L, minStartMs = 0L, leadSeconds = 5, nowMs = Long.MIN_VALUE))
+    assertEquals("equal timestamp stays exact", 45_000L, lead.resumeStartMs(place, untrimmed, nowMs = 100_000))
     assertEquals("at 30s caps backup at 3s", 42_000L, lead.resumeStartMs(place, untrimmed, nowMs = 130_000))
 
     lead.seconds = 2

@@ -46,7 +46,7 @@ internal class ListeningLead(context: Context) {
 
     fun resumeStartMs(positionMs: Long, leftAtMs: Long, minStartMs: Long, leadSeconds: Int, nowMs: Long): Long {
       val base = positionMs.coerceAtLeast(minStartMs)
-      if (nowMs - leftAtMs < RESUME_PAUSE_MS) return base
+      if (nowMs <= leftAtMs || nowMs - leftAtMs < RESUME_PAUSE_MS) return base
       val back = minOf(leadSeconds.coerceIn(0, MAX_SECONDS), MAX_RESUME_BACK_SECONDS)
       return (base - back * 1_000L).coerceAtLeast(minStartMs)
     }
@@ -54,7 +54,7 @@ internal class ListeningLead(context: Context) {
     const val MAX_SECONDS = 10
     const val RESUME_PAUSE_MS = 30_000L
     const val MAX_RESUME_BACK_SECONDS = 3
-    private const val DEFAULT_SECONDS = 2
+    internal const val DEFAULT_SECONDS = 2
     private const val KEY = "leadSeconds"
     private const val PASS = "passSilences"
     private const val FOLLOW = "followSheet"

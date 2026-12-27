@@ -559,7 +559,7 @@ internal fun VoicePanel(
             }
           }
           if (showTranscript && version != null) {
-            TranscriptText(note, recording, version, session, transcript, player.state, playLinked)
+            TranscriptText(note, recording, version, session, transcript, player.state, play = playLinked)
           }
           if (!readingOnly) FluidButton(
             stringResource(R.string.qn_voice_options),
@@ -1046,7 +1046,7 @@ private fun VoiceDetails(
           }
         }
         if (!compareWithCurrent || version.id == recording.currentVersion) {
-          TranscriptText(note, recording, version, session, null, player.state, playLinked)
+          TranscriptText(note, recording, version, session, null, player.state, autoFollow = false, play = playLinked)
         }
       }
     }

@@ -297,8 +297,20 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var chooser = -1
   /** When the pen was last seen, on the glass or above it: a hand which rests near it does not choose words. */
   private var penSeen = Long.MIN_VALUE / 2
+  private var penSeenUptime = -1L
   /** Also where the pen does nothing else, as in reading. */
-  fun penNear(event: MotionEvent) { if (event.isStylus(event.actionIndex)) penSeen = event.eventTime }
+  fun penNear(event: MotionEvent) {
+    for (i in 0 until event.pointerCount) {
+      if (event.isStylus(i)) {
+        penSeen = event.eventTime
+        penSeenUptime = SystemClock.uptimeMillis()
+        return
+      }
+    }
+  }
+  internal fun penRecentlySeen(): Boolean =
+    hoverPoint != null || (penSeenUptime >= 0L && (SystemClock.uptimeMillis() - penSeenUptime) in 0L..PEN_AWAY_MS)
+  internal fun clearRecentPen() { penSeenUptime = -1L }
   private val chooseWord = Runnable {
     val press = wordPress ?: return@Runnable
     val byPen = stylus
@@ -506,6 +518,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       (0 until event.pointerCount).none { it != event.actionIndex && event.isStylus(it) }
 
   fun takeWheelEraser(event: MotionEvent) {
+    penNear(event)
     wheelTip = -1
     awaitingContact = false
     clearMultiTap()

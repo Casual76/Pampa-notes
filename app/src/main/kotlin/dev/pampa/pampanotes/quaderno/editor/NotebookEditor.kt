@@ -251,9 +251,19 @@ internal fun NotebookEditor(
   var voices by voiceEdits::visible
   var follow by rememberSaveable(info.id) { mutableStateOf(false) }
   var followPaused by rememberSaveable(info.id) { mutableStateOf(false) }
+  val wasListening = remember(info.id) { booleanArrayOf(false) }
+  val followPages = remember(session) { arrayOf(session.state.value.document.pages) }
   fun pauseFollow() {
-    if (follow) followPaused = true
+    followPaused = true
     follow = false
+  }
+  LaunchedEffect(session) {
+    session.state.collect { latest ->
+      if (latest.document.pages !== followPages[0]) {
+        followPages[0] = latest.document.pages
+        pauseFollow()
+      }
+    }
   }
   val listeningSession by rememberUpdatedState(session)
   var hits by remember(session, note.pages, note.recordings, note.draft) { mutableStateOf(emptyList<AudioAnchor>()) }
@@ -618,6 +628,7 @@ internal fun NotebookEditor(
       // AndroidView receives the tool on the next frame. Stop delayed edits at the tap itself.
       if (tools.selected == EditorTool.TEXT) canvas?.editor?.invalidatePageInput()
     }
+    if (next.selected == EditorTool.TEXT) pauseFollow()
     if (tools.drawWithFinger != next.drawWithFinger) onDrawWithFinger(next.drawWithFinger)
     tools = next
   }
@@ -769,11 +780,19 @@ internal fun NotebookEditor(
     }
     lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
       player.state.collect { p ->
+        val latest = session.state.value
+        if (latest.document.pages !== followPages[0]) {
+          followPages[0] = latest.document.pages
+          pauseFollow()
+          return@collect
+        }
+        if (canvas?.isBusyWriting() == true) return@collect
         val currentMoment = p.moment(activeTimeline)
         val target = currentMoment?.pageId
-        if (target != null && target != session.state.value.page.id) {
+        if (target != null && target != latest.page.id) {
+          if (canvas?.isBusyWriting() == true) return@collect
           finish()
-          val idx = session.state.value.document.pages.indexOfFirst { it.id == target }
+          val idx = latest.document.pages.indexOfFirst { it.id == target }
           if (idx >= 0) {
             session.showPage(idx)
             canvas.displayPageChange(session, reading)
@@ -786,9 +805,18 @@ internal fun NotebookEditor(
   LaunchedEffect(listening, hasAudioAnchors) {
     if (!listening) {
       follow = false
-      followPaused = false
-    } else if (!followPaused && hasAudioAnchors && listeningLead.followSheet) {
-      follow = true
+      if (wasListening[0]) followPaused = false
+      wasListening[0] = false
+    } else {
+      wasListening[0] = true
+      if (!followPaused && hasAudioAnchors && listeningLead.followSheet) {
+        if (canvas?.isBusyWriting() == true || (!readingOnly && tools.selected == EditorTool.TEXT)) {
+          followPaused = true
+        } else {
+          followPages[0] = session.state.value.document.pages
+          follow = true
+        }
+      }
     }
   }
   LibraryHitVisit(
@@ -1115,9 +1143,16 @@ internal fun NotebookEditor(
       follow = follow,
       onToggleFollow = {
         val next = !follow
+        if (next) {
+          canvas?.editor?.finishEditing()
+          canvas?.editor?.clearFocus()
+          focus.clearFocus()
+          canvas?.clearRecentPenForFollow()
+          followPages[0] = session.state.value.document.pages
+        }
         follow = next
         followPaused = false
-        listeningLead.followSheet = next
+        if (!info.locked) listeningLead.followSheet = next
       },
       onAddBookmark = if (readingOnly || note.draft != null) null else ({ partId, timeMs ->
         val rec = session.state.value.document.recordings.firstOrNull { r -> r.parts.any { it.id == partId } }
@@ -1446,6 +1481,11 @@ internal fun NotebookEditor(
                   if (choices.size == 1) playLinked(choices.single()) else hits = choices
                 }
                 sheet.listening.onPan = ::pauseFollow
+                sheet.editor.onFocusGained = ::pauseFollow
+                sheet.editor.onInput = {
+                  pauseFollow()
+                  onEditorInput()
+                }
               },
               onReset = null,
               onRelease = {
@@ -1453,6 +1493,7 @@ internal fun NotebookEditor(
                 it.pageCursor = null
                 it.listening.index = null
                 it.listening.currentDocument = null
+                it.editor.onFocusGained = {}
                 it.onSelection = {}
                 it.onChange = {}
                 it.onImage = {}
@@ -1665,7 +1706,10 @@ internal fun NotebookEditor(
                     canvas?.eyedropperActive = false
                     canvas?.showWheelFromDock(wheelOrigin[0])
                   }, wheelPosition = { wheelOrigin[0] = it }, study = canvas?.study,
-                  onKeyboard = { canvas?.editor?.focusForTyping() },
+                  onKeyboard = {
+                    pauseFollow()
+                    canvas?.editor?.focusForTyping()
+                  },
                   clearPage = if (tools.selected == EditorTool.ERASER && !selectionWork.busy &&
                     StudyTape.canClear(page, tools.eraseHighlighterOnly, tools.eraseTapeOnly)) {
                     { clearInk = page to tools }

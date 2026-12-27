@@ -232,6 +232,7 @@ internal open class NotebookSheet(
   /** Lotto E · Ingrandisce o riduce lo zoom rispetto al centro del foglio (scorciatoie tastiera Ctrl+ / Ctrl−). */
   fun zoomStep(factor: Double) {
     val current = transform ?: return
+    listening.onPan()
     scroll.reset()
     val center = ScreenPoint(width * 0.5, height * 0.5)
     display(current.zoomBy(factor, center, center), fromScroll = true)
@@ -240,6 +241,7 @@ internal open class NotebookSheet(
   /** Lotto E · Ripristina lo zoom al 100% centrato (scorciatoia tastiera Ctrl+0). */
   fun resetZoom() {
     val current = transform ?: return
+    listening.onPan()
     if (current.zoom > 0.01) zoomStep(1.0 / current.zoom)
   }
   /** Lotto 5 · Invocato al passaggio su un angolo magnetico del righello per annunci TalkBack puntuali. */
@@ -1469,7 +1471,10 @@ internal open class NotebookSheet(
     val viewMoved = before != null && (before.scale != view.scale || before.origin != view.origin)
     if (viewMoved) wet.handoff()
     transform = view
-    if (fromScroll) syncActivePageFromScroll(view)
+    if (fromScroll) {
+      listening.onPan()
+      syncActivePageFromScroll(view)
+    }
     placeActive(view)
     writeLastView(view)
     notifyVisiblePages()
@@ -1918,6 +1923,7 @@ internal open class NotebookSheet(
         retirePendingSelection()
         onGestureStart()
         listening.cancelTap()
+        listening.onPan()
         touch.takeWheelEraser(local)
       }
     } finally { local.recycle() }
@@ -2119,6 +2125,7 @@ internal open class NotebookSheet(
     val handled = touch.consume(event, stoppedFling)
     if (study.pending || stoppedFling || wasRuler || touch.isManipulatingRuler()) {
       listening.cancelTap()
+      if (stoppedFling || wasRuler || touch.isManipulatingRuler()) listening.onPan()
     } else {
       listening.input(event)
     }
@@ -2444,6 +2451,7 @@ internal open class NotebookSheet(
       else -> return false
     }
     if (next == active) return false
+    listening.onPan()
     ruler = next
     if (next.snapped && next.displayDegrees != active.displayDegrees) onRulerSnap(next.displayDegrees)
     invalidate()
@@ -2527,6 +2535,25 @@ internal open class NotebookSheet(
 
   internal fun drawHoverOverlay(canvas: Canvas) {
     touch.drawHoverOverlay(canvas)
+  }
+
+  internal fun isBusyWriting(): Boolean =
+    touch.contact ||
+      touch.isInteracting ||
+      touch.isManipulatingRuler() ||
+      touch.activeRulerEdgeSide() != 0 ||
+      touch.wheelEraser ||
+      touch.penRecentlySeen() ||
+      textTouch ||
+      scroll.dragging ||
+      scroll.moving ||
+      selection.active ||
+      study.pending ||
+      editor.hasFocus() ||
+      !editor.settled
+
+  internal fun clearRecentPenForFollow() {
+    touch.clearRecentPen()
   }
 
   internal fun updateInteracting() {
