@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="qlottodk_unused">Nota vuota nel cestino</string>
+  <string name="qlottodk_voice">Registrazione del %1$s</string>
+  <string name="qlottodk_beside">Affianca</string>
+</resources>

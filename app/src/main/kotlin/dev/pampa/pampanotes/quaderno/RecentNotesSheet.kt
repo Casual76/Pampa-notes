@@ -33,6 +33,7 @@ import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.quaderno.editor.FEW_NOTES
 import dev.pampa.pampanotes.quaderno.editor.nameOf
 import dev.pampa.pampanotes.quaderno.editor.rememberFoundNotes
+import dev.pampa.pampanotes.quaderno.library.shownTitle
 import java.text.DateFormat
 import java.util.Date
 
@@ -54,6 +55,8 @@ internal fun RecentNotesSheet(
   loadFolders: suspend () -> Map<String, String> = { emptyMap() },
   activeNoteId: String? = null,
   title: String = stringResource(R.string.qnav_switch),
+  /** Of the notes which have a voice: without a title it is all that they are known by. */
+  durations: Map<String, Long> = emptyMap(),
   /** A note which is not there yet, before the others. */
   onNew: (() -> Unit)? = null,
 ) {
@@ -75,7 +78,6 @@ internal fun RecentNotesSheet(
     val folders by produceState<Map<String, String>?>(null, visible, activeTab, loadFolders) {
       if (visible && activeTab == SwitchTab.All) value = loadFolders()
     }
-    val untitled = stringResource(R.string.qlibrary_untitled)
     val locale = fluidFormatLocale()
     val format = remember(locale) { DateFormat.getDateInstance(DateFormat.MEDIUM, locale) }
     val root = stringResource(R.string.qlibrary_root)
@@ -134,7 +136,7 @@ internal fun RecentNotesSheet(
           val note = found[index]
           val date = format.format(Date(if (activeTab == SwitchTab.Folder) note.createdAt else note.updatedAt))
           FluidListRow(
-            title = note.title.ifBlank { untitled },
+            title = note.shownTitle(durations[note.id]),
             titleMaxLines = if (everywhere) 2 else 1,
             subtitle = if (everywhere) names.nameOf(note, root) + " · " + date else date,
             onClick = { onPick(note.id) },

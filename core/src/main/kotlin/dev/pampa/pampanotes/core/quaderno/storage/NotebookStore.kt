@@ -595,9 +595,9 @@ class NotebookStore internal constructor(
    * now, and gives null to leave it. Returns whether something was written.
    *
    * A damaged page is not found here, as it is not when the trash is emptied: a note which does not open any more can still
-   * be put away.
+   * be put away. With [revision], nothing is written over another one.
    */
-  fun updateInfo(id: String, change: (NoteInfo) -> NoteInfo?): Boolean {
+  fun updateInfo(id: String, revision: Long? = null, change: (NoteInfo) -> NoteInfo?): Boolean {
     var written: DocumentInspection? = null
     var rewritten: NotebookDocument? = null
     DocumentLocks.hold(directory, listOf(id)) {
@@ -610,6 +610,7 @@ class NotebookStore internal constructor(
           if (!entry.supported) throw UnsupportedDocument(entry.info, entry.containerVersion)
           require(entry.info.id == id)
           if (!transcriptionReady && entry.indexRecord?.publication != null) throw IOException("Unconfirmed transcription order")
+          if (revision != null && entry.revision != revision) return@change null
           val next = change(entry.info) ?: return@change null
           require(next.id == id && next.locked == entry.info.locked && next.kind == entry.info.kind)
           if (entry.indexRecord?.activePart != null) throw RecordingToRecover(entry.info)
@@ -1110,6 +1111,12 @@ class NotebookStore internal constructor(
         entry.revision
       }
     }
+  }
+
+  /** The same means that nobody has written there since, and it is asked of the system without opening the file. Null when it cannot tell. */
+  fun stamp(id: String): Any? = File(directory, "$id.pn").let { file ->
+    // A change which was interrupted is still beside it.
+    if (PrivateZip(file).interrupted) null else try { FileState.of(file).takeIf { it.changed is FileTime } } catch (_: IOException) { null }
   }
 
   fun deliver(expected: Map<String, Long>, allowed: (NoteInfo) -> Boolean = { true }, write: () -> Unit) {

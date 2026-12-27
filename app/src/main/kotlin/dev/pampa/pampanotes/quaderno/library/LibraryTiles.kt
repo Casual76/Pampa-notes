@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.library
 
+import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -14,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -38,6 +40,7 @@ import dev.pampa.pampanotes.ui.common.Formats
 import dev.pampa.pampanotes.ui.common.folderAccent
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
 @Composable
 internal fun rememberFolderNames(library: LibraryPreferences): Map<String, String> {
@@ -159,6 +162,20 @@ internal fun LibraryFolderTile(
   }
 }
 
+/** Lotto DK · A note with a voice and no title has nothing to be known by, and five of them are all the same: it is called by when it was born. */
+@Composable
+internal fun NoteInfo.shownTitle(durationMs: Long?): String {
+  val locale = fluidFormatLocale()
+  val resources = LocalResources.current
+  return remember(this, durationMs != null, locale, resources) { shownTitle(resources, locale, voice = durationMs != null) }
+}
+
+internal fun NoteInfo.shownTitle(resources: Resources, locale: Locale, voice: Boolean): String = when {
+  title.isNotBlank() -> title
+  !voice || locked -> resources.getString(R.string.qlibrary_untitled)
+  else -> resources.getString(R.string.qlottodk_voice, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale).format(Date(createdAt)))
+}
+
 @Composable
 internal fun LibraryNoteTile(
   note: NoteInfo,
@@ -174,7 +191,7 @@ internal fun LibraryNoteTile(
   /** NUCLEO §5.1 · Vero per documenti di tipo o versione contenitore più nuovi di questa app. */
   unsupported: Boolean = !DocumentKind.isSupported(note.kind),
 ) {
-  val title = note.title.ifBlank { stringResource(R.string.qlibrary_untitled) }
+  val title = note.shownTitle(durationMs)
   val locale = fluidFormatLocale()
   val date = remember(locale, dateMillis) {
     DateFormat.getDateInstance(DateFormat.MEDIUM, locale).format(Date(dateMillis))
@@ -362,7 +379,7 @@ internal fun LibraryNoteListRow(
   dateMillis: Long = note.updatedAt,
   unsupported: Boolean = !DocumentKind.isSupported(note.kind),
 ) {
-  val title = note.title.ifBlank { stringResource(R.string.qlibrary_untitled) }
+  val title = note.shownTitle(durationMs)
   val locale = fluidFormatLocale()
   val date = remember(locale, dateMillis) {
     DateFormat.getDateInstance(DateFormat.MEDIUM, locale).format(Date(dateMillis))

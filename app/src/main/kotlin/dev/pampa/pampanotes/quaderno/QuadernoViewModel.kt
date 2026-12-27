@@ -1112,6 +1112,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val fresh = NotebookDocument(info = NoteInfo(folderId = createFolder), pages = listOf(first), paginated = false)
         val created = withContext(Dispatchers.IO) { store.save(fresh) }
         activate(created)
+        bornBlank = session?.state?.value?.document
         refresh()
         val current = session ?: return@operation
         player.stop()
@@ -1876,6 +1877,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         .withPaperTemplate(folders.template(folder))
       val note = NotebookDocument(info = NoteInfo(folderId = folder).info(), pages = listOf(first), paginated = paginated)
       activate(withContext(Dispatchers.IO) { store.save(note) })
+      bornBlank = session?.state?.value?.document
     }
 
   suspend fun search(query: String): Set<String> = withContext(Dispatchers.IO) {
@@ -3200,7 +3202,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun recordingBlock(draft: CaptureDraft? = session?.state?.value?.document?.draft) = context.getString(
     if (draft == null || NotebookCapture.state.value.partId == draft.partId) R.string.qn_record_block else R.string.qn_record_incomplete)
 
-  private fun isActiveRecording(): Boolean {
+  internal fun isActiveRecording(): Boolean {
     val active = session ?: return false
     val draft = active.state.value.document.draft ?: return false
     return NotebookCapture.state.value.partId == draft.partId
@@ -3223,8 +3225,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (!keepIncomingShare) dismissIncomingShare()
   }
 
-  /** The note born from the shortcut and still open, as it was: until it changes there is no need for another. */
-  private var bornFromShortcut: NotebookDocument? = null
+  /**
+   * The blank note which has just been born and is open, as it was: until it changes the shortcut has no need for another, and
+   * who goes back does not leave it among the others.
+   */
+  private var bornBlank: NotebookDocument? = null
 
   /** N4b · Scorciatoia «Nuova nota» sull'icona dell'app: crea e apre una nota nell'ultima cartella visibile. */
   fun createFromShortcut() = whenReady {
@@ -3239,7 +3244,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // What is still under the pen or in the keyboard counts: the note is no longer empty.
       session?.let { editorDrafts.finishInk(it); editorDrafts.finishInput(it) }
       val open = session?.state?.value?.document
-      if (open != null && open == bornFromShortcut) return@operation
+      if (open != null && open == bornBlank) return@operation
       if (session != null && !flushAndCloseActive()) return@operation
       val folders = context.notebookFolders().forDisplay()
       val folder = folders.currentId
@@ -3252,7 +3257,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         .withPaperTemplate(folders.template(folder))
       val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(first), paginated = false)
       activate(withContext(Dispatchers.IO) { store.save(note) })
-      bornFromShortcut = session?.state?.value?.document
+      bornBlank = session?.state?.value?.document
       refresh()
     }
   }
@@ -3898,7 +3903,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val draft = active.state.value.document.draft
     if (!saveAndFinish(active, leaveDraft = draft != null)) return false
     clearReference()
+    val unused = unused(active)
     leaveEditor(active)
+    if (unused != null) putAwayUnused(unused)
     return true
   }
 
@@ -4004,7 +4011,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       val path = previousNotes
       // D54 · It can be seen again without asking only if it was protected and open, and nobody has gone away in the meantime.
       val seen = backgroundGeneration.takeIf { activeLocked && !relocked }
+      val unused = if (next == null) unused(active) else null
       leaveEditor(active)
+      if (unused != null) putAwayUnused(unused)
       val (target, returnTo) = if (next != null) {
         next to path.filter { it != left && it != next } + left
       } else {
@@ -4044,6 +4053,33 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     } finally {
       if (unlockedNext && next != null) access = access.revoke(next)
     }
+  }
+
+  /** The note in [active], if nobody has ever put anything in it. A sheet which goes on grows also under a finger which only pulls it. */
+  private fun unused(active: NotebookSession): NotebookDocument? {
+    val born = bornBlank ?: return null
+    val state = active.state.value
+    val now = state.document
+    if (state.canUndo || state.canRedo || now.pages.size != born.pages.size) return null
+    val same = now.copy(revision = born.revision, info = now.info.copy(updatedAt = born.info.updatedAt), pages = if (now.paginated) now.pages
+      else now.pages.mapIndexed { i, page -> page.copy(height = born.pages[i].height) })
+    return now.takeIf { same == born }
+  }
+
+  /** Lotto DK · Nothing was ever put in it. In the trash and not thrown away: a blank note can also be one which somebody wanted. */
+  private suspend fun putAwayUnused(note: NotebookDocument) {
+    val id = note.info.id
+    val gone = try {
+      withContext(Dispatchers.IO) { store.updateInfo(id, note.revision) { info -> if (info == note.info) info.copy(trashedAt = now()) else null } }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // It stays where it is, as before.
+      return
+    }
+    if (!gone) return
+    refresh()
+    offerUndo(context.getString(R.string.qlottodk_unused)) { manage(listOf(id), LibraryAction.Restore) }
   }
 
   fun keepLocalCopy() = operation(R.string.qn_write_failed) {
@@ -4551,7 +4587,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     voiceEdits = VoiceEditing(::editorInput)
     editorDrafts.clear()
     editorPlace.clearObjects()
-    bornFromShortcut = null
+    bornBlank = null
     flushSearchIndexNowAsync()
     reading.save(active.noteId, active.state.value.page.id, active.state.value.document.info.locked)
     if (written) listeningPlaces.settle(active.state.value.document)
