@@ -257,9 +257,11 @@ internal fun NotebookEditor(
   // Over, or of the note which has just been left, it is not heard here.
   fun heard(p: Playback) = p.partId != null && !p.failed && !p.preview && (p.noteId == null || p.noteId == info.id) &&
     (p.playing || p.wanted || p.loading || (p.trimEndMs.takeIf { it > 0L } ?: p.durationMs).let { end -> end <= 0L || p.positionMs < end })
+  // Turning the screen does not begin the listening again.
+  val heardAlready = remember(player, info.id) { heard(player.state.value) }
   val listening by remember(player, info.id) {
     player.state.map(::heard).distinctUntilChanged()
-  }.collectAsStateWithLifecycle(initialValue = heard(player.state.value))
+  }.collectAsStateWithLifecycle(initialValue = heardAlready)
   var voices by voiceEdits::visible
   var follow by rememberSaveable(info.id) { mutableStateOf(false) }
   var followPaused by rememberSaveable(info.id) { mutableStateOf(false) }
