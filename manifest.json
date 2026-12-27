@@ -15,22 +15,34 @@
       "ref": "main"
     },
     "stable": {
-      "version": "1.4.2",
-      "releaseDate": "2026-11-09",
-      "changelog": "Pampa Notes 1.4.2\n\nCorrette esportazione e importazione dei pacchetti .pn con trascrizioni dal computer e dal cloud.\nI tempi originali di segmenti e parole sono conservati anche quando superano la durata indicata nei metadati audio, insieme a testi, cronologie e selezioni.\nCorretta la verifica degli allegati nei percorsi equivalenti della memoria privata Android. Gli errori di importazione mostrano un codice per l'assistenza.\nRestano attivi i controlli di integrità, riferimenti, intervalli e limiti numerici.\n\nConfermata funzionante dall'utente dopo la beta2.\nPer leggere questi pacchetti, aggiorna anche l'app di destinazione alla 1.4.2 o successiva.",
-      "releaseTag": "stable-pampa-notes-v1.4.2",
-      "apkAsset": "pampa-notes-1.4.2.apk",
-      "sizeBytes": 13524005
+      "version": "1.4.3",
+      "versionCode": 26,
+      "releaseDate": "2026-12-27",
+      "changelog": "• Backup: su Android 11 i backup potevano essere illeggibili. Ora sono corretti, e l'app rilegge ogni backup prima di dire che è fatto. Se usi Android 11, rifai un backup dopo l'aggiornamento.\n• Se l'elenco degli appunti si rovina, le registrazioni restano al loro posto e l'app te lo dice.\n• Serve Android 11 o più recente: su Android 8, 9 e 10 l'app non si apriva.",
+      "releaseTag": "stable-pampa-notes-v1.4.3",
+      "apkAsset": "pampa-notes-1.4.3.apk",
+      "sizeBytes": 13482781,
+      "sha256": "3ed6871586e17f20e034dfac63b93381c3435c9108b09ee7f06ec378c8d44ca6"
     },
     "beta": {
-      "version": "1.4.2",
-      "releaseDate": "2026-11-09",
-      "changelog": "Pampa Notes 1.4.2\n\nCorrette esportazione e importazione dei pacchetti .pn con trascrizioni dal computer e dal cloud.\nI tempi originali di segmenti e parole sono conservati anche quando superano la durata indicata nei metadati audio, insieme a testi, cronologie e selezioni.\nCorretta la verifica degli allegati nei percorsi equivalenti della memoria privata Android. Gli errori di importazione mostrano un codice per l'assistenza.\nRestano attivi i controlli di integrità, riferimenti, intervalli e limiti numerici.\n\nConfermata funzionante dall'utente dopo la beta2.\nPer leggere questi pacchetti, aggiorna anche l'app di destinazione alla 1.4.2 o successiva.",
-      "releaseTag": "stable-pampa-notes-v1.4.2",
-      "apkAsset": "pampa-notes-1.4.2.apk",
-      "sizeBytes": 13524005
+      "version": "1.4.3",
+      "versionCode": 26,
+      "releaseDate": "2026-12-27",
+      "changelog": "• Backup: su Android 11 i backup potevano essere illeggibili. Ora sono corretti, e l'app rilegge ogni backup prima di dire che è fatto. Se usi Android 11, rifai un backup dopo l'aggiornamento.\n• Se l'elenco degli appunti si rovina, le registrazioni restano al loro posto e l'app te lo dice.\n• Serve Android 11 o più recente: su Android 8, 9 e 10 l'app non si apriva.",
+      "releaseTag": "stable-pampa-notes-v1.4.3",
+      "apkAsset": "pampa-notes-1.4.3.apk",
+      "sizeBytes": 13482781,
+      "sha256": "3ed6871586e17f20e034dfac63b93381c3435c9108b09ee7f06ec378c8d44ca6"
     },
     "history": [
+      {
+        "version": "1.4.2",
+        "releaseDate": "2026-11-09",
+        "changelog": "Pampa Notes 1.4.2\n\nCorrette esportazione e importazione dei pacchetti .pn con trascrizioni dal computer e dal cloud.\nI tempi originali di segmenti e parole sono conservati anche quando superano la durata indicata nei metadati audio, insieme a testi, cronologie e selezioni.\nCorretta la verifica degli allegati nei percorsi equivalenti della memoria privata Android. Gli errori di importazione mostrano un codice per l'assistenza.\nRestano attivi i controlli di integrità, riferimenti, intervalli e limiti numerici.\n\nConfermata funzionante dall'utente dopo la beta2.\nPer leggere questi pacchetti, aggiorna anche l'app di destinazione alla 1.4.2 o successiva.",
+        "releaseTag": "stable-pampa-notes-v1.4.2",
+        "apkAsset": "pampa-notes-1.4.2.apk",
+        "sizeBytes": 13524005
+      },
       {
         "version": "1.4.2-beta.1",
         "releaseDate": "2026-11-09",
