@@ -42,9 +42,9 @@ internal class WayBack {
     private set
   private var steps = -1L
 
-  /** From the page which is open in [from] to the one at [to]. */
-  fun jumped(from: EditingState, to: Int) {
-    if (to !in from.document.pages.indices || abs(to - from.index) < LONG_JUMP) return
+  /** From the page which is open in [from] to the one at [to]. [led]: something printed there has brought elsewhere, and nobody knew how far. */
+  fun jumped(from: EditingState, to: Int, led: Boolean = false) {
+    if (to !in from.document.pages.indices || abs(to - from.index) < (if (led) 1 else LONG_JUMP)) return
     // Going back is not leaving: otherwise the two places would offer each other for ever.
     if (from.document.pages[to].id == page) return
     // Whoever looks for something in more than one place wants to go back to where the work was, not to the last place.

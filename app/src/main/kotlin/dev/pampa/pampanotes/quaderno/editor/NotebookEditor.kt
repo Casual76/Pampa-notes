@@ -242,6 +242,8 @@ internal fun NotebookEditor(
   val page = state.page
   val info = note.info
   val wayBack = remember(session) { WayBack() }
+  /** It is said once for each time the note is opened: who has locked it knows. */
+  var zoomSaid by remember(session) { mutableStateOf(false) }
   LaunchedEffect(wayBack, page.id) { wayBack.reached(page.id) }
   // M7 · Osserva alla radice solo l'attivazione/chiusura della riproduzione (`Boolean` distinto): i tick da 150 ms
   // aggiornano la sola `EditorPlaybackBarHost` e `canvas.listening.follow(...)` senza ricomporre l'intero editor.
@@ -664,8 +666,8 @@ internal fun NotebookEditor(
     prefillFindHeard = false
   }
 
-  fun visitPdf(target: PdfJump) {
-    if (!find && !readPdf) return
+  fun visitPdf(target: PdfJump, led: Boolean = false) {
+    if (!led && !find && !readPdf) return
     find = false
     readPdf = false
     finish()
@@ -676,7 +678,7 @@ internal fun NotebookEditor(
       return
     }
     if (!readingOnly && tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
-    wayBack.jumped(session.state.value, target.page.index)
+    wayBack.jumped(session.state.value, target.page.index, led)
     session.showPage(target.page.index)
     pdfDestination = target
   }
@@ -1341,6 +1343,17 @@ internal fun NotebookEditor(
                 sheet.onCopyPrinted = ::copyPrinted
                 sheet.writesElsewhere = { renaming || ariaVisible || modals?.isPresenting == true }
                 sheet.readPrinted = scope.printedReader(cache.pdf) { session.state.value.document }
+                sheet.readLinks = scope.printedLinks(cache.pdf) { session.state.value.document }
+                sheet.onPrintedLink = { link ->
+                  if (foreground) {
+                    link.target?.let { visitPdf(PdfJump(it.page, top = it.top), led = true) }
+                    link.address?.let(sheet.onOpenLink)
+                  }
+                }
+                sheet.onZoomKept = {
+                  if (!zoomSaid) onNotice(R.string.qlottodo_zoom_kept)
+                  zoomSaid = true
+                }
                 val latest = session.state.value
                 sheet.offersPicture = acceptsClipboard(false)
                 sheet.selectionAllowed = acceptsClipboard
@@ -1708,7 +1721,7 @@ internal fun NotebookEditor(
     visible = find && foreground,
     close = { find = false },
     pdfReader = cache.pdf,
-    visitPdf = ::visitPdf,
+    visitPdf = { visitPdf(it) },
     readingOnly = readingOnly,
     initialQuery = prefillFindQuery,
     initialPdf = prefillFindPdf,
@@ -1746,7 +1759,7 @@ internal fun NotebookEditor(
   val printedPage = handout.let { id -> if (id == null) page else note.pages.firstOrNull { it.id == id } }?.takeIf { it.pdf != null }
   // The page has gone away under its panel: nothing is open any more, and the keys are for the sheet again.
   LaunchedEffect(readPdf, printedPage == null) { if (readPdf && printedPage == null) readPdf = false }
-  if (printedPage != null) PdfPagePanel(note, printedPage, cache.pdf, readPdf && foreground, { readPdf = false }, ::visitPdf, sensitive = info.locked,
+  if (printedPage != null) PdfPagePanel(note, printedPage, cache.pdf, readPdf && foreground, { readPdf = false }, { visitPdf(it) }, open = { canvas?.onOpenLink?.invoke(it) }, sensitive = info.locked,
     outline = handout != null)
   MissingMediaSheet(
     note = note,
