@@ -4,6 +4,7 @@ import dev.pampa.pampanotes.core.archive.ArchiveRepository
 import dev.pampa.pampanotes.core.archive.ComputerOnlyItems
 import dev.pampa.pampanotes.core.archive.ComputerOnlyScope
 import dev.pampa.pampanotes.core.db.AudioPartDao
+import dev.pampa.pampanotes.core.db.DamagedDatabase
 import dev.pampa.pampanotes.core.db.JobDao
 import dev.pampa.pampanotes.core.db.SizeTotal
 import dev.pampa.pampanotes.core.db.SourceDao
@@ -75,14 +76,15 @@ class StorageRepository internal constructor(
   private val archivePresence: suspend (Collection<String>) -> Map<String, Boolean>,
   private val inUse: FilesInUse,
   private val transactions: DatabaseTransactions,
+  private val damaged: DamagedDatabase = DamagedDatabase(files.root),
 ) {
   /** Production always confirms against the configured archive. The internal confirmation port
    * lets the Room regressions supply an offline answer without replacing the transaction runner. */
   @Inject constructor(
     audioParts: AudioPartDao, sources: SourceDao, jobs: JobDao, files: AppFiles,
     computerOnly: ComputerOnlyScope, archive: ArchiveRepository, inUse: FilesInUse,
-    transactions: DatabaseTransactions,
-  ) : this(audioParts, sources, jobs, files, computerOnly, archive::presence, inUse, transactions)
+    transactions: DatabaseTransactions, damaged: DamagedDatabase = DamagedDatabase(files.root),
+  ) : this(audioParts, sources, jobs, files, computerOnly, archive::presence, inUse, transactions, damaged)
 
   /**
    * Le sessioni che [evictComputerOnly] non tocca anche se la regola le copre: quella che si stava
@@ -169,6 +171,8 @@ class StorageRepository internal constructor(
    * riuscita e quando si accende una regola.
    */
   suspend fun evictComputerOnly(): SizeTotal = withContext(Dispatchers.IO) {
+    // Da solo, dopo un database rovinato, non si toglie niente: lo dice l'avviso.
+    if (damaged.isKept) return@withContext SizeTotal(0, 0)
     evict(EvictionRequest(sources = true, audio = true, computerOnly = true))
   }
 
@@ -342,8 +346,18 @@ class StorageRepository internal constructor(
 
   private suspend fun busySessions(): Set<String> = jobs.all().filter { !it.state.isTerminal }.mapTo(HashSet()) { it.sessionId }
 
-  /** Elimina i file che nessuna riga cita piu'. Torna quanti ne ha tolti. */
-  suspend fun sweepOrphans(): Int = withContext(Dispatchers.IO) {
+  /**
+   * Elimina i file che nessuna riga cita piu'. Torna quanti ne ha tolti.
+   *
+   * Mai dopo un database rovinato ([DamagedDatabase]), e mai quando nessuna riga cita niente: un elenco
+   * vuoto e' molto piu' spesso un database perso che un archivio svuotato, e di mezzo ci sono le
+   * registrazioni. Quello che resta costa spazio; quello che se ne va non torna.
+   *
+   * [justCited] sono i file che le righe citavano un momento fa, prima che la persona cancellasse una nota
+   * o una cartella: se era l'ultima, l'elenco vuoto e' quello che ha chiesto, e quei file se ne vanno.
+   */
+  suspend fun sweepOrphans(justCited: Set<String> = emptySet()): Int = withContext(Dispatchers.IO) {
+    if (damaged.isKept) return@withContext 0
     // Capture protection before the DB references: an import may commit and release its files
     // while these queries are running. The sweep must still recognize that older snapshot.
     val snapshot = files.beginOrphanSweep()
@@ -354,23 +368,45 @@ class StorageRepository internal constructor(
         (it.type == dev.pampa.pampanotes.core.db.JobType.TRANSCRIBE && it.provider != "custom" &&
           work.hasRetainedWork(java.io.File(files.jobs, it.id))) }.map { it.id }.toSet()
       val referencedAudio = audioParts.fileNames().toSet()
+      val referencedSources = sources.storedFileNames().toSet()
+      val emptied = referencedAudio.isEmpty() && referencedSources.isEmpty()
+      // Con un elenco vuoto, ogni altro file puo' essere di un elenco perso prima.
+      fun unknown(dir: File) = if (emptied) dir.list().orEmpty().toSet() - justCited else emptySet()
+      // Puo' essersi scoperto rovinato mentre lo si leggeva.
+      if (damaged.isKept) return@withContext 0
+      val keptAudio = referencedAudio + unknown(files.audio)
       val orphanAudioNames = files.audio.listFiles()
-        ?.mapNotNull { file -> file.name.takeIf { file.isFile && it !in referencedAudio } }
+        ?.mapNotNull { file -> file.name.takeIf { file.isFile && it !in keptAudio } }
         ?.toSet()
         .orEmpty()
       if (orphanAudioNames.isNotEmpty()) {
         runCatching { beforeDeleteAudioFiles(orphanAudioNames) }
       }
       files.sweepOrphans(
-        referencedAudio = referencedAudio,
-        referencedSources = sources.storedFileNames().toSet(),
+        referencedAudio = keptAudio,
+        referencedSources = referencedSources + unknown(files.sources),
         activeJobIds = activeJobs,
         snapshot = snapshot,
+        // Dopo l'ultima nota non ci sara' un'altra pulizia che li prenda quando saranno vecchi.
+        justCited = if (emptied) justCited else emptySet(),
       )
     } finally {
       snapshot.close()
     }
   }
+
+  /** I file che le righe citano adesso, da dare a [sweepOrphans] dopo aver tolto quelle righe. */
+  suspend fun citedFiles(): Set<String> = withContext(Dispatchers.IO) { audioParts.fileNames().toSet() + sources.storedFileNames() }
+
+  /** Il database rovinato messo da parte, e quello che un ripristino gli ha messo accanto. Zero: non ce n'e'. */
+  suspend fun damagedBytes(): Long = withContext(Dispatchers.IO) { if (damaged.isKept) damaged.bytes.coerceAtLeast(1L) else 0L }
+
+  /** Una copia da condividere, fra gli export: se ne va con loro. */
+  suspend fun damagedCopy(): File = withContext(Dispatchers.IO) {
+    File(files.exports.apply { mkdirs() }, "pampa-notes-elenco-rovinato.zip").also(damaged::copyTo)
+  }
+
+  suspend fun forgetDamaged() = withContext(Dispatchers.IO) { damaged.forget() }
 
   suspend fun clearExports(): Int = withContext(Dispatchers.IO) { files.clearExports() }
 }

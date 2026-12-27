@@ -66,6 +66,7 @@ class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
   @Inject lateinit var syncApplier: dev.pampa.pampanotes.core.sync.SyncApplier
   @Inject lateinit var playbackCoordinator: PlaybackCoordinator
   @Inject lateinit var updates: dev.pampa.pampanotes.update.UpdateController
+  @Inject lateinit var damagedDatabase: dev.pampa.pampanotes.core.db.DamagedDatabase
   @Inject lateinit var transcribingMarkers: dev.pampa.pampanotes.work.TranscribingMarkers
   @Inject lateinit var accountSignIn: dev.pampa.pampanotes.ui.settings.AccountSignIn
   @Inject lateinit var searchEngine: dev.pampa.pampanotes.search.PampaSearchEngine
@@ -84,6 +85,18 @@ class PampaNotesApp : Application(), Configuration.Provider, FluidSearchHost {
     // `engine-viewer-pdf` non ha accesso a file, DataStore, Room ne' rete.
     if (FluidPdfIsolation.isIsolatedProcess()) return
     super.onCreate()
+    // Un database scoperto rovinato mentre era aperto non si riapre: si riparte, e da li' in poi e' da parte.
+    applicationScope.launch {
+      damagedDatabase.mustRestart.first { it }
+      // Solo se qualcuno la sta guardando: da un lavoro in sottofondo non si apre sopra quello che uno sta facendo.
+      val state = android.app.ActivityManager.RunningAppProcessInfo().also(android.app.ActivityManager::getMyMemoryState)
+      if (state.importance == android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) runCatching {
+        packageManager.getLaunchIntentForPackage(packageName)?.let {
+          startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        }
+      }
+      Runtime.getRuntime().exit(0)
+    }
     // Diagnostica locale (crash, chiusure di sistema, JankStats per pagina): endpoint nullo,
     // quindi i rapporti restano solo su questo dispositivo e non aprono mai la rete.
     FluidDiagnostics.install(

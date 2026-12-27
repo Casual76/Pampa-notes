@@ -6,6 +6,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -181,8 +182,9 @@ abstract class PampaDatabase : RoomDatabase() {
       """.trimIndent(),
     )
 
-    fun build(context: Context, name: String = NAME): PampaDatabase =
+    fun build(context: Context, name: String = NAME, damaged: DamagedDatabase = DamagedDatabase(context.filesDir)): PampaDatabase =
       Room.databaseBuilder(context, PampaDatabase::class.java, name)
+        .openHelperFactory(damaged.openHelperFactory(FrameworkSQLiteOpenHelperFactory()))
         .addCallback(SearchIndexCallback)
         .addMigrations(*Migrations.ALL)
         .build()
@@ -232,7 +234,7 @@ object Migrations {
 object DatabaseModule {
   @Provides
   @Singleton
-  fun database(@ApplicationContext context: Context): PampaDatabase = PampaDatabase.build(context)
+  fun database(@ApplicationContext context: Context, damaged: DamagedDatabase): PampaDatabase = PampaDatabase.build(context, damaged = damaged)
 
   @Provides fun folders(db: PampaDatabase): FolderDao = db.folders()
   @Provides fun notes(db: PampaDatabase): NoteDao = db.notes()

@@ -13,6 +13,7 @@ import dev.pampa.pampanotes.core.settings.PampaSettingsStore
 import dev.pampa.pampanotes.work.ArchiveWorker
 import dev.pampa.pampanotes.work.FetchWorker
 import dev.pampa.pampanotes.work.WorkScheduler
+import java.io.File
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,6 +84,9 @@ fun freeableBytes(usage: StorageUsage): Long =
 
 data class StorageUiState(
   val usage: StorageUsage? = null,
+  /** L'elenco degli appunti rovinato e messo da parte (`DamagedDatabase`): quanto pesa, e la copia pronta da condividere. */
+  val damagedBytes: Long = 0L,
+  val damagedCopy: File? = null,
   val working: Boolean = false,
   val event: StorageEvent? = null,
   val archiveEnabled: Boolean = false,
@@ -239,12 +243,14 @@ class StorageViewModel @Inject constructor(
       val rejections = runCatching { rejections() }.getOrDefault(ArchiveRejections())
       val reviewCopies = runCatching { shareInSaver.listCopiesToReview() }.getOrDefault(emptyList())
       val arrivalsBytes = runCatching { shareInSaver.totalArrivalsBytes() }.getOrDefault(0L)
+      val damaged = runCatching { storage.damagedBytes() }.getOrDefault(0L)
       _uiState.update {
         it.copy(
           usage = usage,
           rejections = rejections,
           reviewCopies = reviewCopies,
           arrivalsBytes = arrivalsBytes,
+          damagedBytes = damaged,
         )
       }
     }
@@ -327,6 +333,26 @@ class StorageViewModel @Inject constructor(
       _uiState.update { it.copy(working = true, event = null) }
       val removed = runCatching { storage.sweepOrphans() }.getOrDefault(0)
       _uiState.update { it.copy(working = false, event = StorageEvent.Swept(removed)) }
+      refresh()
+    }
+  }
+
+  fun shareDamaged() {
+    viewModelScope.launch {
+      _uiState.update { it.copy(working = true) }
+      val copy = runCatching { storage.damagedCopy() }.getOrNull()
+      _uiState.update { it.copy(working = false, damagedCopy = copy) }
+      refresh()
+    }
+  }
+
+  fun damagedShared() { _uiState.update { it.copy(damagedCopy = null) } }
+
+  fun forgetDamaged() {
+    viewModelScope.launch {
+      _uiState.update { it.copy(working = true) }
+      runCatching { storage.forgetDamaged() }
+      _uiState.update { it.copy(working = false) }
       refresh()
     }
   }

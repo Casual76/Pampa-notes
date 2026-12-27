@@ -56,11 +56,12 @@ android {
 
   defaultConfig {
     applicationId 'dev.pampa.pampanotes'
-    minSdk 26
+    // La tabella della ricerca vuole SQLite 3.27, che Android ha dall'11: sotto, il database non si crea e l'app si chiudeva all'avvio.
+    minSdk 30
     targetSdk 36
-    versionCode 25
+    versionCode 26
     // Letterale: il publisher dello store legge questa riga con una regex che capisce solo stringhe.
-    versionName '1.4.2'
+    versionName '1.4.3'
     testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     vectorDrawables.useSupportLibrary = true
 
@@ -115,6 +116,11 @@ android {
     }
   }
 
+  // Il Quaderno (`quaderno`) e le prove restano da Android 8: solo la vecchia app apre il database che vuole Android 11.
+  androidComponents {
+    beforeVariants(selector().all()) { variant -> if (variant.buildType != 'release') variant.minSdk = 26 }
+  }
+
   buildFeatures {
     compose true
     buildConfig true
@@ -136,6 +142,10 @@ android {
   packaging {
     resources {
       excludes += '/META-INF/{AL2.0,LGPL2.1}'
+    }
+    // Dal minimo 28 in su resterebbe non compresso: 5 MB in piu' da scaricare.
+    dex {
+      useLegacyPackaging true
     }
   }
 

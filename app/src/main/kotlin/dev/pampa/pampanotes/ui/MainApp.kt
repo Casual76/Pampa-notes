@@ -36,12 +36,12 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -261,9 +261,21 @@ fun MainApp(
                   }
                 }
               }
+              val databaseWasDamaged by viewModel.databaseWasDamaged.collectAsStateWithLifecycle()
+              // Non sopra il benvenuto. Chiuso senza leggerlo torna alla prossima apertura.
+              var damagedLater by rememberSaveable { mutableStateOf(false) }
+              val sayDamaged = databaseWasDamaged && !damagedLater && onboardingDone == true
+              if (sayDamaged) FluidAlert(
+                onDismissRequest = { damagedLater = true },
+                title = stringResource(R.string.damaged_database_title),
+                message = stringResource(R.string.damaged_database_message),
+                actions = listOf(
+                  FluidAlertAction(label = stringResource(R.string.damaged_database_ok), onClick = viewModel::damagedDatabaseSeen, emphasis = FluidAlertAction.Emphasis.Preferred),
+                ),
+              )
               val pendingLink by viewModel.pendingLink.collectAsStateWithLifecycle()
               PendingLinkAlert(
-                link = pendingLink,
+                link = pendingLink.takeUnless { sayDamaged },
                 onConfirm = viewModel::confirmPendingLink,
                 onDismiss = viewModel::dismissPendingLink,
               )
