@@ -34,6 +34,8 @@ data class NotebookTools(
   val drawWithFinger: Boolean = false,
   /** Two fingers move the sheet and do not change its size, which was chosen to write. */
   @EncodeDefault(EncodeDefault.Mode.NEVER) val keepZoom: Boolean = false,
+  /** The highlighter goes straight from where it touches to where it lifts, as over a printed line. */
+  @EncodeDefault(EncodeDefault.Mode.NEVER) val markerStraight: Boolean = false,
   val writingGuide: Boolean = true,
   val guideStrength: Int = 58,
   val keepGuide: Boolean = false,

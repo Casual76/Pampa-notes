@@ -5,6 +5,7 @@ import java.util.Locale
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -95,6 +96,7 @@ private enum class PdfTab(val label: Int) {
 internal fun PdfPagePanel(
   note: NotebookDocument, page: NotePage, reader: NotebookPdfReader,
   visible: Boolean, close: () -> Unit, visit: (PdfJump) -> Unit,
+  open: (String) -> Unit = {},
   sensitive: Boolean = false,
   /** Its outline is what was asked for, and not its words. */
   outline: Boolean = false,
@@ -129,20 +131,20 @@ internal fun PdfPagePanel(
         FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true)
       }
     } else {
-      PdfPageContent(title, ready, close, visit, placement, note.info.id, sensitive || note.info.locked, outline)
+      PdfPageContent(title, ready, close, visit, open, placement, note.info.id, sensitive || note.info.locked, outline)
     }
   })
 }
 
 @Composable
 private fun PdfPageContent(
-  title: String, ready: PdfTextPage, close: () -> Unit, visit: (PdfJump) -> Unit, modifier: Modifier,
+  title: String, ready: PdfTextPage, close: () -> Unit, visit: (PdfJump) -> Unit, open: (String) -> Unit, modifier: Modifier,
   noteId: String, sensitive: Boolean, outline: Boolean,
 ) {
   val options = buildList {
     add(PdfTab.Text)
     if (ready.outline.isNotEmpty()) add(PdfTab.Outline)
-    if (ready.links.isNotEmpty()) add(PdfTab.Links)
+    if (ready.links.isNotEmpty() || ready.addresses.isNotEmpty()) add(PdfTab.Links)
   }
   val labels = options.map { stringResource(it.label) }
   var selected by rememberSaveable(ready.page.id, outline) { mutableStateOf(if (outline) PdfTab.Outline else PdfTab.Text) }
@@ -166,7 +168,7 @@ private fun PdfPageContent(
           }
         } else {
           val targets = if (tab == PdfTab.Outline) ready.outline else ready.links
-          if (tab == PdfTab.Links) item { Text(stringResource(R.string.qn_pdf_links_hint)) }
+          if (tab == PdfTab.Links && ready.links.isNotEmpty()) item { Text(stringResource(R.string.qn_pdf_links_hint)) }
           itemsIndexed(targets) { _, target ->
             val toPage = stringResource(R.string.qn_pdf_link_target, target.page.index + 1)
             FluidListGroup {
@@ -174,6 +176,9 @@ private fun PdfPageContent(
                 subtitle = if (target.title.isBlank()) "" else toPage,
                 onClick = { visit(PdfJump(target.page, top = target.top)) })
             }
+          }
+          if (tab == PdfTab.Links) items(ready.addresses) { address ->
+            FluidListGroup { FluidListRow(title = address.removePrefix("https://").removePrefix("http://").removePrefix("mailto:"), subtitle = "", onClick = { open(address) }) }
           }
         }
         item { FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true) }

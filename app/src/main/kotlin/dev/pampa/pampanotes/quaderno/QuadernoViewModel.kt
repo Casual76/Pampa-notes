@@ -160,7 +160,7 @@ private val IN_PASSING = setOf(
   R.string.qlottoe_page_bookmarked_notice, R.string.qlottoe_page_bookmark_removed_notice, R.string.qlottoc_bookmark_added,
   R.string.qlottoe_page_apply_paper_all_done, R.string.qlottoe_insert_space_done, R.string.qlottoe_saved_now, R.string.qn_pdf_copied,
   R.string.qlottocr_arrived, R.string.qlottocr_arrived_beside,
-  R.string.qn_ink_copy_done, R.string.qlock_locked_done, R.string.qlock_unlocked_done, R.string.qnav_settings_clear_recents_done,
+  R.string.qlottodo_zoom_kept, R.string.qn_ink_copy_done, R.string.qlock_locked_done, R.string.qlock_unlocked_done, R.string.qnav_settings_clear_recents_done,
 )
 
 internal class QuadernoViewModel @JvmOverloads constructor(

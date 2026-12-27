@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
+import dev.pampa.pampanotes.core.quaderno.ink.TapePlacement
 import dev.pampa.pampanotes.core.quaderno.ink.EraseGesture
 import dev.pampa.pampanotes.core.quaderno.ink.InkEdits
 import dev.pampa.pampanotes.core.quaderno.ink.PageEraser
@@ -55,6 +56,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
   private var last: ScreenPoint? = null
   private var focus: ScreenPoint? = null
   private var distance = 0.0
+  /** How much the two fingers have opened or closed while the zoom is kept as it is. */
+  private var widened = 1.0
   private var first = SheetPoint(0.0, 0.0)
   private var latest = first
   private var downTime = 0L
@@ -333,6 +336,7 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     sheet.removeCallbacks(chooseWord)
     wordPress = null
     sheet.printed.forget()
+    sheet.links.forget()
   }
   /** The finger is on the photo it has chosen: farther than a touch, it moves that and not the sheet. */
   private var held = false
@@ -1087,9 +1091,15 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     val center = ScreenPoint((first.x + second.x) / 2, (first.y + second.y) / 2)
     val span = hypot(first.x - second.x, first.y - second.y)
     val prior = focus
+    // Other fingers, or the first moment of these ones.
+    if (prior == null) widened = 1.0
     if (prior != null && span > 0.1 && distance > 0.1) {
       sheet.transform?.let { view ->
         // Keep the writer's page active while the second contact is provisional.
+        if (sheet.tools.keepZoom) {
+          widened *= span / distance
+          if (widened !in 1 / ZOOM_ASKED..ZOOM_ASKED) sheet.onZoomKept()
+        }
         movePaper(view) { sheet.display(view.zoomBy(if (sheet.tools.keepZoom) 1.0 else span / distance, prior, center), fromScroll = pair == null) }
       }
     }
@@ -1247,11 +1257,10 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     var points = drawing
     val light = pointerLight?.takeIf { it.drawing }
     // Tapes are straight, and a finger may still turn out to be a hand, or to have come to zoom: they stop at the edge as they always did.
-    val edges = stylus && pending == null && light == null && rulerEdgeLock == null &&
-      (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER)
+    val free = current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER && !current.markerStraight
+    val edges = stylus && pending == null && light == null && rulerEdgeLock == null && free
     if (!edges) outside = null
-    val recognize = pending == null && points != null && rulerEdgeLock == null && current.shapes &&
-      (current.selected == EditorTool.PEN || current.selected == EditorTool.HIGHLIGHTER)
+    val recognize = pending == null && points != null && rulerEdgeLock == null && current.shapes && free
     val tolerance = if (recognize) resourcesPx(1.5f) else 0f
     var restart = false
     var writingChanged = false
@@ -1430,6 +1439,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         } else {
           sheet.placer.place(it, current)
         }
+      } else if (current.selected == EditorTool.HIGHLIGHTER && current.markerStraight && rulerEdgeLock == null) {
+        it.copy(points = TapePlacement.straighten(it.points))
       } else it
     }.also { live = it }
   }
@@ -1531,6 +1542,11 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
         return
       }
     }
+    // With the pen near, a finger which touches the handout is the hand which writes. A voice under it comes first, and so does letting go
+    // of what was chosen.
+    val follows = !suppressed && !manipulating && panning && !pinched && !palm && !stoppedFlingDown && travelled <= slop && event.eventTime - downTime <= TAP_MS &&
+      (sheet.readingOnly || current.selected != EditorTool.TEXT && current.selected != EditorTool.LASER && downTime - penSeen > PEN_AWAY_MS) &&
+      sheet.selection.ids.isEmpty() && !sheet.listening.hitsAnchorAt(down)
     if (manipulating) {
       lastTapTime = 0L
       if (sheet.transform != null) sheet.selection.drag(sheet.screenToPage(event.screen(index)), notify = false)
@@ -1570,6 +1586,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       } else {
         lastTapTime = event.eventTime
         lastTapPoint = down
+        // Two touches are to enlarge, also over the bar which some handouts have on every page.
+        if (follows) sheet.links.follow(down, wait = if (sheet.tools.keepZoom) 0L else doubleTapTimeout)
         // The eraser and the pointer do not hold anything, and in the text a touch is for the cursor.
         if (!sheet.readingOnly && current.selected != EditorTool.LASER && current.selected != EditorTool.TEXT &&
           current.selected != EditorTool.ERASER) sheet.transform?.let { view ->
@@ -1582,6 +1600,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
       }
     } else {
       lastTapTime = 0L
+      // The pen while one only reads, and the mouse.
+      if (follows) sheet.links.follow(down)
     }
     var skipSheetInvalidate = false
     if (!suppressed && !panning && !manipulating) {
@@ -1943,14 +1963,6 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     if (stylus) minOf(slop.toDouble(), resourcesPx(STYLUS_SLOP_DP).toDouble()) else slop.toDouble()
 
   private fun resourcesPx(value: Float) = sheet.resources.displayMetrics.density * value
-
-  private fun PageImage.contains(point: SheetPoint): Boolean {
-    val angle = Math.toRadians(-rotation.toDouble())
-    val relativeX = point.x - left - width / 2
-    val relativeY = point.y - top - height / 2
-    return abs(cos(angle) * relativeX - sin(angle) * relativeY) <= width / 2 &&
-      abs(sin(angle) * relativeX + cos(angle) * relativeY) <= height / 2
-  }
 
   private fun holdRuler(event: MotionEvent, first: Int, second: Int, ruler: SheetRuler) {
     val p0 = event.screen(first)
@@ -2582,6 +2594,8 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     const val TAP_MS = 300L
     /** The pen which has just left the paper is still in the hand, and comes back. */
     const val PEN_AWAY_MS = 1_000L
+    /** Two fingers which only move the sheet do not stay at the same distance. */
+    const val ZOOM_ASKED = 1.35
     /** N6b · Tempo massimo per un tocco rapido con 2 o 3 dita (Annulla/Ripeti). */
     const val MULTI_TAP_MS = 320L
     /** N6b · Zoom alternato dal doppio tocco col dito (100% ↔ 175%). */
@@ -2596,4 +2610,12 @@ internal class SheetTouch(private val sheet: NotebookSheet) {
     const val HOVER_MIN_STEP_DP = 0.75f
     val TAP_TOOLS = setOf(EditorTool.PEN, EditorTool.HIGHLIGHTER, EditorTool.ERASER, EditorTool.LASSO)
   }
+}
+
+internal fun PageImage.contains(point: SheetPoint): Boolean {
+  val angle = Math.toRadians(-rotation.toDouble())
+  val relativeX = point.x - left - width / 2
+  val relativeY = point.y - top - height / 2
+  return abs(cos(angle) * relativeX - sin(angle) * relativeY) <= width / 2 &&
+    abs(sin(angle) * relativeX + cos(angle) * relativeY) <= height / 2
 }

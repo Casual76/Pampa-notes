@@ -1,5 +1,8 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import androidx.compose.ui.geometry.Rect
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageLinks
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageLink
 import android.app.Application
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Box
@@ -49,7 +52,10 @@ class NotebookPdfPanelTest {
   private var pageReads = 0
   private var jump: PdfJump? = null
   private val sample = "La luce attraversa il prisma"
-  private val mock = object : NotebookPdf, FluidPageText, FluidPageOutline {
+  private val mock = object : NotebookPdf, FluidPageText, FluidPageOutline, FluidPageLinks {
+    override suspend fun links(index: Int) = if (index != 2) emptyList() else listOf(
+      FluidPageLink(Rect.Zero, uri = "https://www.unipi.it/ottica"), FluidPageLink(Rect.Zero, uri = "javascript:boh()"), FluidPageLink(Rect.Zero, uri = "https://www.unipi.it/ottica"),
+    )
     override val count = 3
     override val locked = false
     override suspend fun size(index: Int) = IntSize(580, 820)
@@ -162,6 +168,20 @@ class NotebookPdfPanelTest {
     try {
       rule.onNodeWithText(app.getString(R.string.qlottocm_handout)).assertIsDisplayed().performClick()
       rule.runOnIdle { assertEquals(listOf(note.pages.first().id), asked) }
+    } finally { runBlocking { reader.dispose() } }
+  }
+
+  /** Who does not touch the page finds here what the page leads to. */
+  @Test fun theAddressesOfAPageOpenFromHereToo() {
+    val opened = mutableListOf<String>()
+    show { PdfPagePanel(note, note.pages.last(), reader, true, {}, { jump = it }, open = { opened += it }) }
+    try {
+      await("Luce nel vuoto")
+      rule.onNodeWithText(app.getString(R.string.qn_pdf_links)).performClick()
+      await("www.unipi.it/ottica")
+      rule.onNodeWithText("javascript", substring = true).assertDoesNotExist()
+      rule.onNodeWithText("www.unipi.it/ottica").performClick()
+      rule.runOnIdle { assertEquals(listOf("https://www.unipi.it/ottica"), opened) }
     } finally { runBlocking { reader.dispose() } }
   }
 
