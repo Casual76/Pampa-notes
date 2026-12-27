@@ -497,7 +497,22 @@ internal class NotebookPlayer internal constructor(
     fun takeBack() = guarded {
       if (!canPlay) return@guarded
       status.value = state.value.copy(waiting = false)
-      if (ended) next() else setPlaying(true)
+      if (ended) next() else goOnFrom(aMomentBefore())
+    }
+
+    /** After a long pause, a little before it: a word begun half an hour ago says nothing. Null: from where it is. */
+    private fun aMomentBefore(): Long? {
+      val pausedAt = pausedAtMs ?: return null
+      if (ended || state.value.preview || state.value.playing) return null
+      val position = state.value.positionMs
+      return ListeningLead.resumeStartMs(position, pausedAt, bounds().first, leadSeconds(), monotonicMs()).takeIf { it < position }
+    }
+
+    private fun goOnFrom(positionMs: Long?) {
+      pausedAtMs = null
+      if (positionMs == null) return setPlaying(true)
+      chosen = positionMs
+      request(positionMs, play = true)
     }
 
     /** «Riprendi», or another word, during the call: the phone is asked again instead of waiting for its answer. */
@@ -508,24 +523,12 @@ internal class NotebookPlayer internal constructor(
 
     /** Asked by the person: the last part, once it is over, is heard again. */
     fun goOn() {
-      val pausedAt = pausedAtMs
-      val wasEnded = ended
-      pausedAtMs = null
+      val before = aMomentBefore()
       if (following == null) {
         ended = false
         again = state.value.loading
       }
-      if (pausedAt != null && !state.value.preview && !state.value.playing && !wasEnded) {
-        val (minStart, _) = bounds()
-        val currentPos = state.value.positionMs
-        val target = ListeningLead.resumeStartMs(currentPos, pausedAt, minStart, leadSeconds(), monotonicMs())
-        if (target < currentPos) {
-          chosen = target
-          request(target, play = true)
-          return
-        }
-      }
-      setPlaying(true)
+      goOnFrom(before)
     }
 
     fun applySpeed(): Float {

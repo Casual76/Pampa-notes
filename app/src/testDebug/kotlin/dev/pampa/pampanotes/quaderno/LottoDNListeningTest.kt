@@ -167,7 +167,6 @@ class LottoDNListeningTest {
     val player = mockPlayer(playback)
     val played = mutableListOf<AudioAnchor>()
     var dismissed = 0
-    var panelRecompositions = 0
 
     rule.setContent {
       val state by session.state.collectAsState()
@@ -179,7 +178,6 @@ class LottoDNListeningTest {
           LocalTranscriptObserver provides transcriptObserver,
         ) {
           Box(Modifier.fillMaxSize()) {
-            SideEffect { panelRecompositions++ }
             VoicePanel(
               note = state.document,
               session = session,
@@ -220,7 +218,8 @@ class LottoDNListeningTest {
     playback.value = Playback(part.id, 1_500, 120_000, playing = true, wanted = true, trimEndMs = 120_000, noteId = note.info.id)
     rule.waitForIdle()
     assertEquals(0 until line0End, activeRangeOf(firstSectionText))
-    val compositionsBeforeTicks = panelRecompositions
+    val compositionsBeforeTicks = transcriptObserver.sectionCompositions
+    assertTrue("the counter is where the words are", compositionsBeforeTicks > 0)
     val layoutBeforeTicks = textLayoutOf(firstSectionText)
 
     // 15 player ticks across the same phrase AND across multiple words in section 1: zero recompositions or remeasures.
@@ -232,7 +231,7 @@ class LottoDNListeningTest {
       playback.value = playback.value.copy(positionMs = 5_100L + wordIdx * 200L)
       rule.waitForIdle()
     }
-    assertEquals("VoicePanel must not recompose on playback ticks", compositionsBeforeTicks, panelRecompositions)
+    assertEquals("the words must not recompose on playback ticks", compositionsBeforeTicks, transcriptObserver.sectionCompositions)
     assertSame("transcript paragraph must not be re-laid-out on playback ticks", layoutBeforeTicks.multiParagraph, textLayoutOf(firstSectionText).multiParagraph)
 
     // Move to the last word of section 1 ("bersaglio" is at link 64, well below the initial viewport) -> auto-scrolls into view!

@@ -50,6 +50,7 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.timeline.TranscriptLinks
 import dev.pampa.pampanotes.core.quaderno.timeline.SpokenMoments
 import dev.pampa.pampanotes.quaderno.noteTextCopy
+import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
 import dev.pampa.pampanotes.quaderno.playback.Playback
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +64,7 @@ import kotlinx.coroutines.withContext
 
 private const val MAX_LINKS = 64
 private const val JUMP_ARRIVAL_WINDOW_MS = 2_000L
+private const val LEAD_AT_MOST_MS = ListeningLead.MAX_SECONDS * 1_000L + 1_000L
 
 /** Test-only hook: null in the real app, so playback ticks never invalidate semantics. */
 internal class TranscriptObserver {
@@ -70,6 +72,7 @@ internal class TranscriptObserver {
   val drawnRanges = mutableMapOf<String, IntRange?>()
   var bringIntoViewCalls = 0
   val pointRowCompositions = mutableMapOf<Int, Int>()
+  var sectionCompositions = 0
 }
 
 internal val LocalTranscriptObserver = staticCompositionLocalOf<TranscriptObserver?> { null }
@@ -92,14 +95,28 @@ private class HighlightPathCache {
   }
 }
 
-private fun hasReachedAnchor(p: Playback, anchor: AudioAnchor): Boolean {
-  if (p.loading || p.failed || p.preview || p.partId != anchor.partId) return false
-  val end = p.trimEndMs.takeIf { it > 0L } ?: p.durationMs
-  val targetStart = if (end > p.trimStartMs) anchor.startMs.coerceIn(p.trimStartMs, end - 1L)
-    else anchor.startMs.coerceAtLeast(p.trimStartMs)
-  val targetEnd = maxOf(anchor.endMs, targetStart) + JUMP_ARRIVAL_WINDOW_MS
-  if (p.followFromMs > 0L && (end <= 0L || p.followFromMs < end) && p.positionMs < p.followFromMs) return false
-  return p.positionMs in targetStart..targetEnd
+/** A word which was asked for, until the voice is there. Before it the player can still be saying where it was. */
+internal class PendingJump(private val anchor: AudioAnchor) {
+  private var begun = false
+
+  /** True when the voice has arrived, or has already gone past it; false when it was stopped before; null while it is on its way. */
+  fun arrival(p: Playback): Boolean? {
+    if (p.loading) begun = true
+    if (p.loading || p.failed || p.preview) return null
+    val end = p.trimEndMs.takeIf { it > 0L } ?: p.durationMs
+    val from = if (end > p.trimStartMs) anchor.startMs.coerceIn(p.trimStartMs, end - 1L) else anchor.startMs.coerceAtLeast(p.trimStartMs)
+    val to = maxOf(anchor.endMs, from) + JUMP_ARRIVAL_WINDOW_MS
+    val here = p.partId == anchor.partId
+    val leading = p.followFromMs > 0L && (end <= 0L || p.followFromMs < end) && p.positionMs < p.followFromMs
+    if (here && !leading && p.positionMs in from..to) return true
+    if (here && p.positionMs in from - LEAD_AT_MOST_MS..to) begun = true
+    return when {
+      !begun -> null
+      !here || p.positionMs > to -> true
+      !p.playing && !p.wanted -> false
+      else -> null
+    }
+  }
 }
 
 @Composable
@@ -390,7 +407,7 @@ internal fun TranscriptText(
   autoFollow: Boolean = true,
   play: (AudioAnchor) -> Unit,
 ) = key(recording.id, version.id) {
-  val contents by produceState<SpokenPassages?>(null, recording, version, note.missingMedia, note.draft != null) {
+  val contents by produceState<SpokenPassages?>(null, recording.parts, recording.currentVersion, version, note.missingMedia, note.draft != null) {
     value = null
     value = withContext(Dispatchers.Default) {
       val source = if (note.draft == null) recording else recording.copy(parts = emptyList())
@@ -411,7 +428,7 @@ internal fun TranscriptText(
     var following by remember { mutableStateOf(allowAutoFollow && target?.pending != true) }
     var followRequest by remember { mutableIntStateOf(0) }
     var plain by remember { mutableStateOf(false) }
-    var pendingJump by remember { mutableStateOf<AudioAnchor?>(null) }
+    var pendingJump by remember { mutableStateOf<PendingJump?>(null) }
     // Keep the active range in a state read only during drawing and scroll effects, never in composition.
     val activeRangeState = remember { mutableStateOf<IntRange?>(null) }
     var listeningHere by remember { mutableStateOf(false) }
@@ -448,10 +465,10 @@ internal fun TranscriptText(
         }
         val next = if (live) sections.activeRange(note.info.id, p) else null
         if (activeRangeState.value != next) activeRangeState.value = next
-        val waiting = pendingJump
-        if (live && waiting != null && hasReachedAnchor(p, waiting)) {
+        val arrival = if (live) pendingJump?.arrival(p) else null
+        if (arrival != null) {
           pendingJump = null
-          if (currentAllowAutoFollow && currentTarget?.pending != true && !plain) following = true
+          if (arrival && currentAllowAutoFollow && currentTarget?.pending != true && !plain) following = true
         }
       }
     }
@@ -515,7 +532,7 @@ internal fun TranscriptText(
         if (target?.current() == true) {
           target.pending = false
           following = false
-          pendingJump = if (allowAutoFollow) from else null
+          pendingJump = if (allowAutoFollow) PendingJump(from) else null
           play(from)
         }
       }, style = FluidButtonStyle.Tinted, fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("qvoice:listen-here"))
@@ -568,7 +585,7 @@ internal fun TranscriptText(
       if (choices.size > 1) hits = choices
       else choices.singleOrNull()?.takeIf(::available)?.let { anchor ->
         following = false
-        pendingJump = if (currentAllowAutoFollow) anchor else null
+        pendingJump = if (currentAllowAutoFollow) PendingJump(anchor) else null
         onPlay(anchor)
       }
     }
@@ -605,7 +622,7 @@ internal fun TranscriptText(
     JumpToAudio(note, hits, { hits = emptyList() }) { anchor ->
       if (available(anchor)) {
         following = false
-        pendingJump = if (allowAutoFollow) anchor else null
+        pendingJump = if (allowAutoFollow) PendingJump(anchor) else null
         onPlay(anchor)
       }
     }
@@ -661,6 +678,7 @@ private fun SpokenSection(
   }
   val host = LocalTranscriptSheetHost.current
   val observer = LocalTranscriptObserver.current
+  if (observer != null) SideEffect { observer.sectionCompositions++ }
   if (list) {
     val requesters = remember(ranges) { List(ranges.size) { BringIntoViewRequester() } }
     val rowCoords = remember(ranges) { arrayOfNulls<LayoutCoordinates>(ranges.size) }

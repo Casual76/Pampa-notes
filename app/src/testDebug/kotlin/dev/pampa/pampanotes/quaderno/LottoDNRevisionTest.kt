@@ -40,6 +40,7 @@ import dev.pampa.pampanotes.core.quaderno.model.*
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import dev.pampa.pampanotes.quaderno.editor.*
+import dev.pampa.pampanotes.quaderno.editor.PendingJump
 import dev.pampa.pampanotes.quaderno.media.NotebookMedia
 import dev.pampa.pampanotes.quaderno.playback.*
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
@@ -50,6 +51,7 @@ import io.mockk.mockk
 import java.io.File
 import java.io.FileDescriptor
 import java.io.FileInputStream
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -66,6 +68,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
 
 /** Lotto DN · Regression tests for all 12 findings from revisione-1.md. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -148,6 +151,7 @@ class LottoDNRevisionTest {
     override fun start() = Unit
     override fun pause() = Unit
     override fun close() = Unit
+    fun end() { positionMs = durationMs; events.completed() }
   }
 
   private val immediateRoute = object : ListeningRoute {
@@ -355,7 +359,7 @@ class LottoDNRevisionTest {
     }
     try {
       // 1) Pen placed BEFORE playback starts (async window between play() and listening == true):
-      // pause is remembered even before listening emits true (and even with no stroke committed), so follow never turns on!
+      // a touch as recent as this is work in progress, even with no stroke committed, so follow never turns on!
       val pageBeforePen = session.state.value.page.id
       val viewBeforePen = findSheet().transform!!.origin
       rule.runOnUiThread {
@@ -1289,5 +1293,170 @@ class LottoDNRevisionTest {
     // At t=135_000 (35s since pause), resumeStartMs still sees >= 30s elapsed and backs up!
     val lead = ListeningLead(app).apply { seconds = 5 }
     assertEquals(57_000L, lead.resumeStartMs(saved, part, nowMs = 135_000L))
+  }
+
+  // ---- Second review: the sheet follows whoever listens, and stays under whoever works ----
+
+  private class Following(val session: NotebookSession, val hear: (Long) -> Unit, val tick: (Long) -> Unit, val end: () -> Unit)
+
+  private fun following(locked: Boolean = false, steps: Following.() -> Unit) {
+    val (note, player, schedTracks) = multiPageEditorFixture(locked = locked, paginated = true, pageHeight = 1600f)
+    val (clock, tracks) = schedTracks
+    val session = mountEditor(note, player)
+    fun run(change: () -> Unit) {
+      rule.runOnUiThread { change(); clock.advanceTimeBy(300); clock.runCurrent() }
+      rule.waitForIdle()
+    }
+    try {
+      val tick = { ms: Long -> run { tracks.last().positionMs = ms } }
+      Following(session, { ms -> run { player.play(note, "a", ms) }; tick(ms) }, tick, { run { tracks.last().end() } }).steps()
+    } finally {
+      player.close()
+      clock.runCurrent()
+    }
+  }
+
+  private fun Following.page() = session.state.value.page.id
+  private fun follows() = rule.onAllNodesWithContentDescription(app.getString(R.string.qn_listen_free)).fetchSemanticsNodes().isNotEmpty()
+  private fun later(ms: Long) { rule.runOnUiThread { ShadowLooper.idleMainLooper(ms, TimeUnit.MILLISECONDS) }; rule.waitForIdle() }
+  private fun hover(x: Float = 240f, y: Float = 240f) = rule.runOnUiThread {
+    val t = SystemClock.uptimeMillis()
+    val event = stylusEvent(t, t, MotionEvent.ACTION_HOVER_ENTER, x, y)
+    try { findSheet().dispatchGenericMotionEvent(event) } finally { event.recycle() }
+  }
+  private fun away(x: Float = 240f, y: Float = 240f) = rule.runOnUiThread {
+    val t = SystemClock.uptimeMillis()
+    val event = stylusEvent(t, t, MotionEvent.ACTION_HOVER_EXIT, x, y)
+    try { findSheet().dispatchGenericMotionEvent(event) } finally { event.recycle() }
+  }
+
+  @Test @Config(qualifiers = "it-w1220dp-h780dp-land-mdpi")
+  fun whatWasWrittenBeforeTheVoiceDoesNotStopTheSheet() {
+    ListeningLead(app).followSheet = true
+    following {
+      rule.runOnUiThread {
+        val page = session.state.value.page
+        session.edit(page.copy(strokes = page.strokes + PenStroke(id = "riga", points = InkPoints.Builder().apply { add(300f, 400f, 0); add(420f, 400f, 50) }.build())))
+      }
+      // It is seen as soon as it is written, and five seconds go by.
+      rule.waitForIdle()
+      later(5_000)
+      hear(5_000)
+      assertTrue("the sheet follows, as it was chosen", follows())
+      tick(20_500)
+      assertEquals("p1", page())
+    }
+  }
+
+  @Test @Config(qualifiers = "it-w1220dp-h780dp-land-mdpi")
+  fun aPenWhichIsOnlyNearHoldsThePaperAndDoesNotRefuseTheVoice() {
+    ListeningLead(app).followSheet = true
+    following {
+      hover()
+      hear(5_000)
+      assertTrue(follows())
+      tick(20_500)
+      assertEquals("not under the pen", "p0", page())
+      away(); later(1_500)
+      tick(20_600)
+      assertEquals("the pen has gone", "p1", page())
+    }
+  }
+
+  @Test @Config(qualifiers = "it-w1220dp-h780dp-land-mdpi")
+  fun inReadingThePenIsAFingerAsAnyOther() {
+    ListeningLead(app).followSheet = true
+    following {
+      rule.onNodeWithContentDescription(app.getString(R.string.qn_reading)).performClick()
+      rule.waitForIdle()
+      assertTrue(rule.runOnUiThread<Boolean> { findSheet().readingOnly })
+      hover()
+      hear(5_000)
+      tick(20_500)
+      assertEquals("nothing can be written: the page turns", "p1", page())
+    }
+  }
+
+  @Test @Config(qualifiers = "it-w1220dp-h780dp-land-mdpi")
+  fun aHandOnThePaperStopsItAndAnOpenWheelIsNotTakenAway() {
+    ListeningLead(app).followSheet = true
+    following {
+      hear(5_000)
+      assertTrue(follows())
+      // The wheel is opened with the button of the pen, without touching the paper.
+      rule.runOnUiThread { findSheet().showWheel() }
+      rule.waitForIdle()
+      later(1_500)
+      tick(20_500)
+      assertEquals("p0", page())
+      assertTrue("the wheel is still there", rule.runOnUiThread<Boolean> { findSheet().wheelOpen() })
+      rule.runOnUiThread { findSheet().onWheel(null) }
+      rule.waitForIdle()
+      tick(20_600)
+      assertEquals("closed, the sheet goes on", "p1", page())
+
+      // The side of a hand: refused as a contact, and the pen is about to come.
+      rule.runOnUiThread {
+        val t = SystemClock.uptimeMillis()
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply { x = 400f; y = 500f; touchMajor = 160f; touchMinor = 120f; pressure = .5f })
+        val palm = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        try { findSheet().dispatchTouchEvent(palm) } finally { palm.recycle() }
+      }
+      rule.waitForIdle()
+      later(3_000)
+      assertFalse(follows())
+      tick(5_500)
+      assertEquals("p1", page())
+    }
+  }
+
+  @Test @Config(qualifiers = "it-w1220dp-h780dp-land-mdpi")
+  fun afterTheEndAnotherListeningBeginsFromTheChoice() {
+    ListeningLead(app).followSheet = true
+    following {
+      hear(5_000)
+      rule.runOnUiThread { findSheet().listening.onPan() }
+      rule.waitForIdle()
+      assertFalse(follows())
+      end()
+      later(1_500)
+      hear(5_000)
+      assertTrue("looked elsewhere once, not for ever", follows())
+    }
+  }
+
+  /** A protected note writes nothing outside of itself: the choice is remembered as long as it is open. */
+  @Test @Config(qualifiers = "it-w1220dp-h780dp-land-mdpi")
+  fun aProtectedNoteRemembersTheChoiceOnlyWhileItIsOpen() {
+    following(locked = true) {
+      hear(5_000)
+      assertFalse(follows())
+      rule.onNodeWithContentDescription(app.getString(R.string.qn_listen_follow)).performClick()
+      rule.waitForIdle()
+      assertTrue(follows())
+      assertFalse(ListeningLead(app).followSheet)
+      end()
+      later(1_500)
+      hear(5_000)
+      assertTrue(follows())
+      assertFalse(ListeningLead(app).followSheet)
+    }
+  }
+
+  @Test fun aJumpIsOverAlsoWhenTheVoiceDoesNotStopOnTheWord() {
+    fun p(part: String, ms: Long, playing: Boolean = true, loading: Boolean = false, from: Long = 0L) =
+      Playback(part, ms, 10_000, playing = playing, wanted = playing || loading, loading = loading, trimEndMs = 10_000, followFromMs = from)
+    val word = AudioAnchor("a", 9_900, 10_000)
+    fun jump(vararg steps: Playback) = PendingJump(word).let { jump -> steps.map(jump::arrival) }
+    assertEquals("the ordinary one", listOf(null, null, true), jump(p("a", 7_900, loading = true), p("a", 8_000, from = 9_900), p("a", 9_950, from = 9_900)))
+    assertEquals("at twice the speed the part ends before anybody looks", listOf(null, null, true),
+      jump(p("a", 7_900, loading = true), p("a", 9_750, from = 9_900), p("b", 100)))
+    assertEquals("stopped on the way: the person decides", listOf(null, null, false),
+      jump(p("a", 7_900, loading = true), p("a", 8_000, from = 9_900), p("a", 8_100, playing = false, from = 9_900)))
+    val early = AudioAnchor("a", 1_000, 1_500)
+    assertEquals("what it was saying before does not count", listOf(null, null, null, true),
+      PendingJump(early).let { jump -> listOf(p("a", 9_000), p("a", 9_150), p("a", 1_000, loading = true), p("a", 1_100)).map(jump::arrival) })
+    assertEquals("ten seconds further", listOf(null, true), PendingJump(early).let { jump -> listOf(p("a", 1_000, loading = true), p("a", 11_000)).map(jump::arrival) })
   }
 }

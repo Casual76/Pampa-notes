@@ -1013,6 +1013,35 @@ class NotebookPlayerTest {
     assertTrue(track.seeks.isEmpty())
   }
 
+  /** The sentence was cut by the call, and two minutes later nobody remembers how it began. */
+  @Test fun afterALongCallTheVoiceBeginsAMomentBefore() {
+    var mono = 10_000L
+    val custom = NotebookPlayer(store, { cache }, { worker }, StandardTestDispatcher(copies),
+      { FakeTrack().also(tracks::add) }, {}, route, leadSeconds = { 2 }, monotonicMs = { mono })
+    try {
+      custom.play(trimmed(), "prima", 60_000L)
+      drain()
+      val track = tracks.last()
+      track.ready(3_600_000L)
+      track.sought()
+      for ((call, from) in listOf(20_000L to 60_000L, 120_000L to 58_000L)) {
+        phone.lent()
+        drain()
+        assertTrue(custom.state.value.waiting)
+        mono += call
+        phone.returned()
+        drain()
+        if (from != 60_000L) track.sought()
+        drain()
+        assertTrue(custom.state.value.playing)
+        assertEquals("after ${call / 1000} seconds", from, custom.state.value.positionMs)
+      }
+    } finally {
+      custom.close()
+      drain()
+    }
+  }
+
   @Test fun whoPausesDuringTheCallIsNotAnsweredByTheVoice() {
     val track = playing()
     val call = phone

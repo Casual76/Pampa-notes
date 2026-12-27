@@ -2017,6 +2017,8 @@ internal open class NotebookSheet(
       touch.cancel()
     }
     if (contactRefused) return true
+    // Whoever puts something on the paper to write, also only a hand, does not want it to go away with the voice.
+    if (!readingOnly && (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN)) listening.onPan()
     if (scroll.dragging) scroll.checkHand(event)
     // CANCEL belongs to the whole gesture, even if a child or the thumb owns the finger.
     if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -2543,20 +2545,23 @@ internal open class NotebookSheet(
     touch.drawHoverOverlay(canvas)
   }
 
-  internal fun isBusyWriting(): Boolean =
+  internal fun isBusyWriting(): Boolean = isBusyTouching() || !readingOnly && touch.penRecentlySeen()
+
+  /** A pen which is only near can have come to press «play»: it stops the paper, and does not refuse the voice. */
+  internal fun isBusyTouching(): Boolean =
     touch.contact ||
       touch.isInteracting ||
-      touch.isManipulatingRuler() ||
-      touch.activeRulerEdgeSide() != 0 ||
-      touch.wheelEraser ||
-      touch.penRecentlySeen() ||
-      textTouch ||
       scroll.dragging ||
       scroll.moving ||
       selection.active ||
       study.pending ||
-      editor.hasFocus() ||
-      !editor.settled
+      printed.chosen != null ||
+      !readingOnly && (touch.isManipulatingRuler() ||
+        touch.activeRulerEdgeSide() != 0 ||
+        touch.wheelEraser ||
+        textTouch ||
+        editor.hasFocus() ||
+        !editor.settled)
 
   internal fun clearRecentPenForFollow() {
     touch.clearRecentPen()

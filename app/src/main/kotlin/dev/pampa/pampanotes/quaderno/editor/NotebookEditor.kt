@@ -1,5 +1,6 @@
 package dev.pampa.pampanotes.quaderno.editor
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -81,6 +82,7 @@ import dev.pampa.pampanotes.quaderno.playback.KeepListening
 import dev.pampa.pampanotes.quaderno.playback.ListeningLead
 import dev.pampa.pampanotes.quaderno.playback.NotebookListeningService
 import dev.pampa.pampanotes.quaderno.playback.NotebookPlayer
+import dev.pampa.pampanotes.quaderno.playback.Playback
 import dev.pampa.pampanotes.quaderno.recordedSince
 import dev.pampa.pampanotes.quaderno.recordingTime
 import dev.pampa.pampanotes.quaderno.text.CutShelf
@@ -113,6 +115,9 @@ private class DockHeight {
     return kept
   }
 }
+
+/** A touch as recent as this is still work on the paper. */
+private const val JUST_TOUCHED_MS = 1_000L
 
 @Composable
 internal fun NotebookEditor(
@@ -247,17 +252,24 @@ internal fun NotebookEditor(
   LaunchedEffect(wayBack, page.id) { wayBack.reached(page.id) }
   // M7 · Osserva alla radice solo l'attivazione/chiusura della riproduzione (`Boolean` distinto): i tick da 150 ms
   // aggiornano la sola `EditorPlaybackBarHost` e `canvas.listening.follow(...)` senza ricomporre l'intero editor.
-  val listening by remember(player) {
-    player.state.map { it.partId != null && !it.failed && !it.preview }.distinctUntilChanged()
-  }.collectAsStateWithLifecycle(initialValue = false)
+  // Over, or of the note which has just been left, it is not heard here.
+  fun heard(p: Playback) = p.partId != null && !p.failed && !p.preview && (p.noteId == null || p.noteId == info.id) &&
+    (p.playing || p.wanted || p.loading || (p.trimEndMs.takeIf { it > 0L } ?: p.durationMs).let { end -> end <= 0L || p.positionMs < end })
+  val listening by remember(player, info.id) {
+    player.state.map(::heard).distinctUntilChanged()
+  }.collectAsStateWithLifecycle(initialValue = heard(player.state.value))
   var voices by voiceEdits::visible
   var follow by rememberSaveable(info.id) { mutableStateOf(false) }
   var followPaused by rememberSaveable(info.id) { mutableStateOf(false) }
+  /** What was chosen in this note: a protected one writes nothing outside of itself, and still remembers it while it is open. */
+  var followChoice by rememberSaveable(info.id) { mutableStateOf<Boolean?>(null) }
   val wasListening = remember(info.id) { booleanArrayOf(false) }
   val followPages = remember(session) { arrayOf(session.state.value.document.pages) }
+  val touchedAt = remember(session) { longArrayOf(-JUST_TOUCHED_MS) }
   fun pauseFollow() {
-    // What was written before the voice was asked for refuses nothing: the sheet still follows it.
-    if (follow || listening || player.state.value.wanted) followPaused = true
+    // Before the voice only what is being done now counts: who wrote a line a minute ago still wants the sheet to follow.
+    touchedAt[0] = SystemClock.uptimeMillis()
+    if (follow || listening) followPaused = true
     follow = false
   }
   LaunchedEffect(session) {
@@ -776,6 +788,13 @@ internal fun NotebookEditor(
       return
     }
     if (!readingOnly && tools.selected == EditorTool.TEXT) setTools(tools.copy(selected = EditorTool.PEN))
+    // Whoever chooses what to hear has done writing, also if the choice was made on the sheet.
+    touchedAt[0] = -JUST_TOUCHED_MS
+    followPaused = false
+    if (listening && hasAudioAnchors && (followChoice ?: listeningLead.followSheet)) {
+      followPages[0] = session.state.value.document.pages
+      follow = true
+    }
     if (linked) player.playLinked(latest, anchor, listeningLead.seconds)
     else player.play(latest, anchor.partId, anchor.startMs)
   }
@@ -786,6 +805,8 @@ internal fun NotebookEditor(
   // M7 / HIGH-3 · Aggiornamento imperativo dell'evidenziazione «Segui sul foglio» senza ricomporre `NotebookEditor` ogni 150 ms,
   // sospeso automaticamente quando la UI va in background (`repeatOnLifecycle(STARTED)`).
   val lifecycleOwner = LocalLifecycleOwner.current
+  // Something of this page is open over it, or is being chosen on it: another page would take it away.
+  val inHand by rememberUpdatedState(wheel != null || eyedropperActive || renaming || image != null || pictures || editingTable != null || insertSpaceOpen)
   LaunchedEffect(player, session, timeline, follow, accent, canvas, lifecycleOwner) {
     val activeTimeline = timeline
     if (!follow || activeTimeline == null) {
@@ -800,11 +821,10 @@ internal fun NotebookEditor(
           pauseFollow()
           return@collect
         }
-        if (canvas?.isBusyWriting() == true) return@collect
+        if (inHand || canvas?.isBusyWriting() == true) return@collect
         val currentMoment = p.moment(activeTimeline)
         val target = currentMoment?.pageId
         if (target != null && target != latest.page.id) {
-          if (canvas?.isBusyWriting() == true) return@collect
           finish()
           val idx = latest.document.pages.indexOfFirst { it.id == target }
           if (idx >= 0) {
@@ -823,8 +843,9 @@ internal fun NotebookEditor(
       wasListening[0] = false
     } else {
       wasListening[0] = true
-      if (!followPaused && hasAudioAnchors && listeningLead.followSheet) {
-        if (canvas?.isBusyWriting() == true || (!readingOnly && tools.selected == EditorTool.TEXT)) {
+      if (!follow && !followPaused && hasAudioAnchors && (followChoice ?: listeningLead.followSheet)) {
+        val justTouched = SystemClock.uptimeMillis() - touchedAt[0] < JUST_TOUCHED_MS
+        if (canvas?.isBusyTouching() == true || !readingOnly && (justTouched || tools.selected == EditorTool.TEXT)) {
           followPaused = true
         } else {
           followPages[0] = session.state.value.document.pages
@@ -1166,6 +1187,7 @@ internal fun NotebookEditor(
         }
         follow = next
         followPaused = false
+        followChoice = next
         if (!info.locked) listeningLead.followSheet = next
       },
       onAddBookmark = if (readingOnly || note.draft != null) null else ({ partId, timeMs ->
