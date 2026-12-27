@@ -95,7 +95,7 @@ class LottoBULibraryTest {
       { it.copy(tags = (1..40).mapTo(linkedSetOf()) { n -> "corso di fisica numero $n" }) },
     ).withIndex()) {
       val old = store.load("a")
-      assertTrue(store.updateInfo("a", change))
+      assertTrue(store.updateInfo("a", change = change))
       val now = store.load("a")
       assertEquals(old.copy(info = change(old.info), revision = lesson.revision + step + 1), now)
       assertEquals(before, blobs("a"))

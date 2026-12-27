@@ -18,19 +18,23 @@ import dev.pampa.pampanotes.core.quaderno.model.NoteInfo
 import dev.pampa.pampanotes.core.quaderno.model.Paper
 import dev.pampa.pampanotes.core.quaderno.storage.NotebookStore
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Context.libraryFile by dataStore("quaderno_library.json", LibrarySerializer)
 
 // A collector can miss an entire revoke-and-restore cycle while the UI is busy. Invalidate
 // before each folder change in the serialized transaction, even if the new value is short-lived.
 private data class FolderStore(private val file: DataStore<LibraryPreferences>) : DataStore<LibraryPreferences> by file {
-  override suspend fun updateData(transform: suspend (LibraryPreferences) -> LibraryPreferences) =
+  // DataStore runs a change where it was asked, and all the others wait for it: on a thread which is still there when the screen has gone.
+  override suspend fun updateData(transform: suspend (LibraryPreferences) -> LibraryPreferences) = withContext(Dispatchers.IO) {
     file.updateData { old ->
       val next = transform(old)
       if (next.folders != old.folders) NotebookStore.revokeInkMemory()
       next
     }
+  }
 }
 
 internal val Context.libraryPreferences: DataStore<LibraryPreferences>
