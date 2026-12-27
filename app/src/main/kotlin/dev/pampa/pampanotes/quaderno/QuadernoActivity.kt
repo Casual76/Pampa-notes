@@ -386,7 +386,7 @@ internal fun QuadernoApp(
         FluidNotificationHost(state = notices, backdrop = backdrop)
         UndoNotice(model, notices)
         PassingNotice(model, notices)
-        SentPagesNotice(model, notices) { if (model.session != null) model.switchTo(it, authenticator) else model.open(it, authenticator) }
+        SentPagesNotice(model, notices) { if (model.session != null) model.switchTo(it, authenticator, carry = false) else model.open(it, authenticator) }
         if (fingerNotice) FingerNotice(notices, { model.device.chooseDrawWithFinger(true) }) { fingerNotice = false }
       }
     }
@@ -975,6 +975,8 @@ private fun NotebookPages(
                   onNotice = model::say,
                   onOpenLink = onOpenLink,
                   onPickAnother = { pickingReference = true },
+                  revealedTapes = model.referenceTapes,
+                  onRevealedTapes = { model.keepReferenceTapes(refDoc.info.id, it) },
                 )
               }
             }

@@ -75,6 +75,8 @@ internal fun ReferenceNotePane(
   modifier: Modifier = Modifier,
   clipboardAllowed: () -> Boolean = { true },
   words: BesideWords = remember { BesideWords() },
+  revealedTapes: Map<String, Set<String>> = emptyMap(),
+  onRevealedTapes: (Map<String, Set<String>>) -> Unit = {},
 ) {
   val info = document.info
   val context = LocalContext.current
@@ -122,8 +124,12 @@ internal fun ReferenceNotePane(
   }
   SideEffect { words.copy = ::copyWords }
 
+  val retryLoadOnStart by rememberUpdatedState {
+    if (loadError && cache.retryOnce() && !cache.hasFailures) loadError = false
+  }
   LifecycleStartEffect(cache) {
     cache.resume()
+    retryLoadOnStart()
     canvas?.invalidate()
     onStopOrDispose { cache.pause() }
   }
@@ -340,11 +346,20 @@ internal fun ReferenceNotePane(
               document.paginated,
               horizontalPaging = pageScrollMode == PageScrollMode.HORIZONTAL,
             )
+            if (!sheet.study.synced && sheet.page === page) {
+              sheet.study.synced = true
+              if (revealedTapes.isNotEmpty()) {
+                sheet.study.restore(revealedTapes, document.pages, page.id, sheet.strip.continuous)
+              }
+              onRevealedTapes(sheet.study.snapshot())
+            }
+            sheet.study.onRevealed = onRevealedTapes
             cache.bindVisible(sheet.visiblePages(), sheet.prefetchPages(), document.missingMedia, sheet, allowPrefetch = true)
             sheet.invalidate()
           },
           onReset = null,
           onRelease = {
+            it.study.onRevealed = null
             it.editor.finishEditing()
             if (words.printed === it.printed) {
               words.printed = null
