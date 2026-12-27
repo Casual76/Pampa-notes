@@ -8,7 +8,8 @@ import org.json.JSONArray
 
 /** Owned by the editor's main thread. A frame only updates three numbers in memory. */
 internal class ReadingPositions(
-  private val preferences: SharedPreferences,
+  /** Null for places which last as long as whoever holds them. */
+  private val preferences: SharedPreferences?,
   private val capacity: Int = 48,
 ) {
   private val positions = linkedMapOf<Pair<String, String>, DoubleArray>()
@@ -19,7 +20,7 @@ internal class ReadingPositions(
     require(capacity in 1..128)
     // An interrupted or obsolete preference must never block access to the actual notes.
     val entries = runCatching {
-      preferences.getString(KEY, null)?.takeIf { it.length <= 64 * 1024 }?.let(::JSONArray)
+      preferences?.getString(KEY, null)?.takeIf { it.length <= 64 * 1024 }?.let(::JSONArray)
     }.getOrNull()
     if (entries != null) for (i in maxOf(0, entries.length() - capacity) until entries.length()) {
       val row = entries.optJSONArray(i) ?: continue
@@ -81,6 +82,7 @@ internal class ReadingPositions(
   }
 
   private fun write() {
+    if (preferences == null) return
     val entries = JSONArray()
     for ((key, position) in positions) {
       if (key.first in hidden || !position.isValid()) continue
@@ -93,7 +95,7 @@ internal class ReadingPositions(
   /** N4b · Dimentica tutte le posizioni di lettura salvate su questo dispositivo. */
   fun clear() {
     positions.clear()
-    preferences.edit { remove(KEY) }
+    preferences?.edit { remove(KEY) }
   }
 
   private fun DoubleArray.isValid() = this[0] in 0.0..8.0 && (this[0] == 0.0 || this[0] >= SheetTransform.MIN_ZOOM) &&

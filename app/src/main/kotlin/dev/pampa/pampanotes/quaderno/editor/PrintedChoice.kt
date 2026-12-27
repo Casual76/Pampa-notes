@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.core.graphics.withMatrix
 import androidx.core.graphics.withTranslation
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageTextLayout
+import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.ink.PrintedLine
 import dev.pampa.pampanotes.core.quaderno.input.ScreenPoint
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
@@ -370,6 +371,26 @@ internal class BesideWords {
   var copy: () -> Unit = {}
   val active get() = printed?.chosen != null
   fun clear() { printed?.clear() }
+
+  /** The two sheets, when both show the same note. */
+  var writing: NotebookSheet? = null
+  var reading: NotebookSheet? = null
+  /** Ends what is being done in the editor, as before any other jump. */
+  var leave: () -> Unit = {}
+
+  /** Whoever writes goes where they were looking, and has at the side the place which they leave. */
+  fun swapPlaces() {
+    val one = writing ?: return
+    val other = reading ?: return
+    val here = one.placeNow() ?: return
+    val there = other.placeNow() ?: return
+    // Both or neither: a pen can still be on the glass, and a page which was just added is not at the side yet.
+    if (!one.canLookAt(there.first) || !other.canLookAt(here.first)) return
+    leave()
+    one.lookAt(there)
+    other.lookAt(here)
+    if (one.pages.size > 1) one.announceForAccessibility(one.context.getString(R.string.qn_page, one.activeIndex + 1, one.pages.size))
+  }
 }
 
 /** The two ends of a choice, to make it longer or shorter. */

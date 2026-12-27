@@ -42,6 +42,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.MenuBook
 import dev.antigravity.fluidengine.ui.fluid.icons.Nightlight
 import dev.antigravity.fluidengine.ui.fluid.icons.SwapHoriz
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.quaderno.NoteTextClipboard
 import dev.pampa.pampanotes.quaderno.PageScrollMode
@@ -56,6 +57,7 @@ import kotlinx.coroutines.awaitCancellation
 /**
  * NUCLEO §1.7 · Pannello affiancato in sola lettura per consultare una seconda nota (es. formulario,
  * PDF di riferimento o lezione precedente) accanto all'editor attivo sul tablet, senza conflitti di scrittura.
+ * With [itself] it is another place of the note which is being written, and what is written shows here too.
  */
 @Composable
 internal fun ReferenceNotePane(
@@ -77,6 +79,10 @@ internal fun ReferenceNotePane(
   words: BesideWords = remember { BesideWords() },
   revealedTapes: Map<String, Set<String>> = emptyMap(),
   onRevealedTapes: (Map<String, Set<String>>) -> Unit = {},
+  itself: Boolean = false,
+  /** The file already has it. What has just been put into the note itself gets there with the next save. */
+  canRead: (Asset) -> Boolean = { true },
+  settled: Boolean = true,
 ) {
   val info = document.info
   val context = LocalContext.current
@@ -93,12 +99,18 @@ internal fun ReferenceNotePane(
   var pageIndex by remember(info.id) {
     mutableIntStateOf(reading.lastPage(document)?.let { id -> document.pages.indexOfFirst { it.id == id } } ?: 0)
   }
-  val safeIndex = pageIndex.coerceIn(0, document.pages.lastIndex.coerceAtLeast(0))
+  // Pages can be added or moved while it is open: the page stays, not its number.
+  var pageId by remember(info.id) { mutableStateOf(document.pages[pageIndex].id) }
+  val found = document.pages.indexOfFirst { it.id == pageId }
+  val safeIndex = if (found >= 0) found else pageIndex.coerceIn(0, document.pages.lastIndex)
+  // If it is thrown away, what comes after it is where it was the last time.
+  SideEffect { if (found >= 0) pageIndex = found }
   val page = document.pages[safeIndex]
   // Remembered before the next event: a swap right after a page change opens the editor there.
   fun showPage(index: Int) {
     pageIndex = index.coerceIn(0, document.pages.lastIndex.coerceAtLeast(0))
-    reading.visit(info.id, document.pages[pageIndex].id)
+    pageId = document.pages[pageIndex].id
+    reading.visit(info.id, pageId)
   }
   // One holder per note: choosing another one must not write its page under the note which leaves.
   val place = remember(info.id) { mutableStateOf(page.id to info.locked) }
@@ -125,7 +137,7 @@ internal fun ReferenceNotePane(
   SideEffect { words.copy = ::copyWords }
 
   val retryLoadOnStart by rememberUpdatedState {
-    if (loadError && cache.retryOnce() && !cache.hasFailures) loadError = false
+    if (loadError && cache.retryOnce(canRead) && !cache.hasFailures) loadError = false
   }
   LifecycleStartEffect(cache) {
     cache.resume()
@@ -184,7 +196,7 @@ internal fun ReferenceNotePane(
           modifier = Modifier.semantics { heading() },
         )
         Text(
-          text = stringResource(R.string.qlotto6_split_readonly_badge),
+          text = stringResource(if (itself) R.string.qlottodr_badge else R.string.qlotto6_split_readonly_badge),
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
@@ -206,7 +218,7 @@ internal fun ReferenceNotePane(
       }
       FluidBarAction(
         icon = FluidIcons.SwapHoriz,
-        contentDescription = stringResource(R.string.qlotto6_split_swap),
+        contentDescription = stringResource(if (itself) R.string.qlottodr_swap else R.string.qlotto6_split_swap),
         onClick = onSwap,
       )
       FluidBarAction(
@@ -295,6 +307,7 @@ internal fun ReferenceNotePane(
             NotebookSheet(ctx).also { sheet ->
               canvas = sheet
               words.printed = sheet.printed
+              words.reading = sheet
               sheet.focusForReading = false
               sheet.readingOnly = true
               sheet.wet.enabled = false
@@ -303,7 +316,7 @@ internal fun ReferenceNotePane(
           update = { sheet ->
             sheet.contentDescription = paneDesc
             cache.onFailure = { loadError = true }
-            sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, allowLoad = true) }
+            sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, canRead(asset)) }
             sheet.readPrinted = readPrinted
             sheet.onCopyPrinted = ::copyWords
             sheet.onActivePage = ::showPage
@@ -317,7 +330,7 @@ internal fun ReferenceNotePane(
             sheet.lastViewPageId = page.id
             sheet.lastView = reading.view(info.id, page.id)
             sheet.onVisiblePages = { visible, prefetch ->
-              cache.bindVisible(visible, prefetch, document.missingMedia, sheet, allowPrefetch = true)
+              cache.bindVisible(visible, prefetch, document.missingMedia, sheet, allowPrefetch = settled)
             }
             sheet.onOpenLink = { url ->
               if (onOpenLink != null) onOpenLink(url)
@@ -354,13 +367,15 @@ internal fun ReferenceNotePane(
               onRevealedTapes(sheet.study.snapshot())
             }
             sheet.study.onRevealed = onRevealedTapes
-            cache.bindVisible(sheet.visiblePages(), sheet.prefetchPages(), document.missingMedia, sheet, allowPrefetch = true)
+            cache.bindVisible(sheet.visiblePages(), sheet.prefetchPages(), document.missingMedia, sheet, allowPrefetch = settled)
+            if (settled) cache.takePutOff()
             sheet.invalidate()
           },
           onReset = null,
           onRelease = {
             it.study.onRevealed = null
             it.editor.finishEditing()
+            if (words.reading === it) words.reading = null
             if (words.printed === it.printed) {
               words.printed = null
               words.copy = {}

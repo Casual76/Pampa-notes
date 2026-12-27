@@ -597,6 +597,15 @@ internal fun NotebookEditor(
     letGo()
   }
 
+  if (beside != null) SideEffect {
+    beside.leave = {
+      finish()
+      follow = false
+      pasteOffer = null
+      if (canvas?.editor?.hasFocus() == true) focus.clearFocus()
+    }
+  }
+
   /** Null takes the colour away. The words are let go, so that what has been done can be seen. */
   fun highlightPrinted(color: Int?) {
     val sheet = canvas ?: return
@@ -1343,6 +1352,7 @@ internal fun NotebookEditor(
                 .semantics { contentDescription = content },
               factory = { context -> NotebookSheet(context).also { sheet ->
                 canvas = sheet
+                beside?.writing = sheet
                 editorDrafts?.attach(session, sheet.editor)
                 sheet.setWetHost(wetHostRef[0])
                 sheet.onHoverInvalidate = { hoverTick++ }
@@ -1573,6 +1583,10 @@ internal fun NotebookEditor(
                 sheetInteracting = false
                 it.editor.finishEditing()
                 editorDrafts?.detach(session, it.editor)
+                if (beside?.writing === canvas) {
+                  beside?.writing = null
+                  beside?.leave = {}
+                }
                 canvas = null
               },
             )

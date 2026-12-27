@@ -1265,6 +1265,28 @@ internal open class NotebookSheet(
     }
   }
 
+  /** The page, how large it is and which of its points is being read. */
+  internal fun placeNow(): Pair<String, DoubleArray>? = transform?.let { view ->
+    val point = activeSlot().toPage(view.readingPoint)
+    page.id to doubleArrayOf(view.zoom, point.x, point.y)
+  }
+
+  internal fun canLookAt(page: String): Boolean =
+    width > 0 && height > 0 && !touch.contact && !touch.isInteracting && pages.any { it.id == page }
+
+  /** Shows a place which another sheet of the same note was showing. */
+  internal fun lookAt(place: Pair<String, DoubleArray>) {
+    val (id, at) = place
+    val index = pages.indexOfFirst { it.id == id }
+    if (index < 0) return
+    readingMark.clear()
+    scroll.reset()
+    wet.handoff()
+    if (index != activeIndex && !activatePage(index)) return
+    display(SheetTransform(strip.width, if (strip.continuous) strip.height else shownHeight(), viewport(), zoom = at[0],
+      readingPoint = activeSlot().toStrip(SheetPoint(at[1], at[2]))))
+  }
+
   /** D49 · Cambia pagina avanti/indietro nello sfoglio orizzontale a libro. */
   internal fun flipPage(delta: Int): Boolean {
     if (!paginated || pages.size <= 1) return false
