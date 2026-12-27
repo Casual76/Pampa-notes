@@ -280,6 +280,12 @@ private fun InkOptions(
     if (tools.selected == EditorTool.HIGHLIGHTER) {
       FluidListDivider()
       MarkerOpacity(tools, onTools)
+      FluidListDivider()
+      FluidToggleRow(
+        title = stringResource(R.string.qtools_tape_straight),
+        checked = tools.markerStraight,
+        onCheckedChange = { onTools(tools.copy(markerStraight = it)) },
+      )
     }
   }
 }

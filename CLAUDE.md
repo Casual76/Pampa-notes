@@ -191,7 +191,7 @@ leggerlo non costa aprire i gigabyte che seguono: e' cosi' che la schermata puo'
 registrazione, di oggi» **prima** di chiedere conferma, che e' l'unico momento in cui accorgersi di
 aver scelto il backup di marzo costa un tocco invece di un mese di appunti.
 
-Cinque cose non ovvie, tutte in `core/backup/`:
+Sette cose non ovvie, tutte in `core/backup/` (la settima in `core/db/`):
 
 - **Il database si ricostruisce dai contenuti.** `BackupDatabaseSnapshot` legge dentro la vera
   transazione Room e crea uno SQLite separato: conserva grafo, cronologie e provenienza pubblica,
@@ -207,6 +207,13 @@ Cinque cose non ovvie, tutte in `core/backup/`:
   lascia l'archivio dell'utente esattamente com'era. `BackupArchive.accepts` scarta ogni nome fuori
   dai tre posti previsti: `../../databases/altro.db` dentro uno zip e' il modo classico di far
   scrivere a un'app un file che non e' suo.
+- **«Fatto» si dice di un file riletto.** Su Android 11 `ZipOutputStream.setLevel` dopo la prima voce scrive dati che
+  nessuno rilegge, senza un errore: ogni backup fatto lì era perso (`LevelZip` cambia compressore invece di livello).
+  `BackupWriter` rilegge per intero il file prima di dargli il suo nome, non tocca mai un backup che c'era già, e uno che non
+  si rilegge lo lascia con «.partial» nel nome invece di buttarlo: una cartella lenta può farlo sembrare rotto.
+- **Un database rovinato va da parte, non via.** Android di suo lo cancella, e la pulizia dei file orfani toglieva poi ogni
+  registrazione. `DamagedDatabase` lo sposta in `filesDir/damaged-database`, l'app lo dice, e finché è lì nessuna pulizia
+  toglie niente (Archiviazione → «Elenco degli appunti rovinato»: condividerne una copia, eliminarlo).
 - **Dopo, l'app si riavvia.** Il database e' un altro file e ogni ViewModel vivo tiene in mano le
   righe di prima; ripartire da zero e' l'unico stato di cui fidarsi, e farlo subito evita che la
   coda di trascrizione riscriva sopra quello appena ripristinato (per questo `WorkScheduler.stopAll`

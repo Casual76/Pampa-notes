@@ -296,12 +296,14 @@ internal fun PageGrid(
   // For everybody else it stays where the finger left it: over the pages it would cover the one about to be touched.
   val context = LocalContext.current
   val spoken = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+  val carrying by rememberUpdatedState(dragged != null)
   if (over != null) LaunchedEffect(grid, over) {
     var away = false
     snapshotFlow { grid.canScrollBackward to grid.isScrollInProgress }.collect { (below, moving) ->
       if (below) away = true else if (away && !moving) {
         away = false
-        if (spoken?.isTouchExplorationEnabled == true && dragged == null) over.showIfThereIsRoom()
+        // Pages that are all in sight came back because the buttons went away, not because somebody went up.
+        if (spoken?.isTouchExplorationEnabled == true && !carrying && grid.canScrollForward) over.back(arriving = true)
       }
     }
   }
@@ -314,9 +316,13 @@ internal fun PageGrid(
     if (event.type != KeyEventType.KeyDown || ids.isEmpty()) return@onKeyEvent false
     val height = grid.layoutInfo.viewportSize.height.toFloat()
     when (event.key) {
-      Key.MoveHome -> scope.launch { over?.show(); grid.scrollToItem(0) }
+      Key.MoveHome -> scope.launch { over?.back(arriving = grid.canScrollBackward); grid.scrollToItem(0) }
       Key.MoveEnd -> scope.launch { over?.hide(); grid.scrollToItem(ids.lastIndex) }
-      Key.PageUp -> scope.launch { grid.scrollBy(-height); if (!grid.canScrollBackward) over?.show() }
+      Key.PageUp -> scope.launch {
+        val below = grid.canScrollBackward
+        grid.scrollBy(-height)
+        if (!grid.canScrollBackward) over?.back(arriving = below)
+      }
       Key.PageDown -> scope.launch { grid.scrollBy(height); over?.hide() }
       else -> return@onKeyEvent false
     }

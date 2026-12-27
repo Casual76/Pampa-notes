@@ -5,6 +5,7 @@ import java.util.Locale
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,40 +28,99 @@ import dev.pampa.pampanotes.core.quaderno.model.NotePage
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.quaderno.noteTextCopy
 import dev.pampa.pampanotes.quaderno.media.NotebookPdfReader
+import dev.pampa.pampanotes.quaderno.media.PdfFindProgress
 import dev.pampa.pampanotes.quaderno.media.PdfMatches
 import dev.pampa.pampanotes.quaderno.media.PdfTextPage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private const val PDF_DEBOUNCE_MS = 250L
+
+private class PdfSearch(
+  val noteId: String,
+  val pages: List<NotePage>,
+  val missing: Set<String>,
+  val query: String,
+  val progress: PdfFindProgress,
+)
 
 @Composable
 internal fun PdfResults(note: NotebookDocument, query: String, reader: NotebookPdfReader, visit: (PdfJump) -> Unit) {
+  var state by remember(note.info.id) { mutableStateOf<PdfSearch?>(null) }
+  var failed by remember(note.info.id) { mutableStateOf(false) }
+  LaunchedEffect(note.info.id, query, note.pages, note.missingMedia) {
+    failed = false
+    if (query.isBlank()) {
+      state = null
+      return@LaunchedEffect
+    }
+    val current = state
+    if (current != null && current.progress.finished && current.noteId == note.info.id &&
+      current.query == query && current.pages == note.pages && current.missing == note.missingMedia
+    ) return@LaunchedEffect
+    if (current == null || current.noteId != note.info.id || current.query != query) {
+      delay(PDF_DEBOUNCE_MS)
+    }
+    val updates = Channel<PdfFindProgress>(Channel.CONFLATED)
+    val collector = launch {
+      for (progress in updates) {
+        state = PdfSearch(note.info.id, note.pages, note.missingMedia, query, progress)
+      }
+    }
+    try {
+      val final = reader.find(note, query) { update -> updates.trySend(update) }
+      updates.close()
+      collector.join()
+      val kept = state?.takeIf { it.noteId == note.info.id && it.query == query }?.progress
+      if (kept == null || !kept.finished || kept.result != final) {
+        state = PdfSearch(
+          note.info.id, note.pages, note.missingMedia, query,
+          PdfFindProgress(kept?.scanned ?: 0, kept?.total ?: 0, final, finished = true),
+        )
+      }
+    } catch (cancelled: CancellationException) {
+      collector.cancel()
+      updates.close()
+      throw cancelled
+    } catch (_: Exception) {
+      collector.cancel()
+      updates.close()
+      failed = true
+    }
+  }
   if (query.isBlank()) {
     Text(stringResource(R.string.qn_pdf_find_hint), style = MaterialTheme.typography.bodyMedium)
     return
   }
-  var selected by rememberSaveable(query) { mutableIntStateOf(0) }
-  var result by remember(query, note.pages, note.missingMedia) { mutableStateOf<PdfMatches?>(null) }
-  var failed by remember(query, note.pages, note.missingMedia) { mutableStateOf(false) }
-  LaunchedEffect(query, note.pages, note.missingMedia) {
-    delay(250)
-    try {
-      result = reader.find(note, query)
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (_: Exception) {
-      failed = true
-    }
+  val shown = state?.takeIf { it.noteId == note.info.id }
+  val sameBook = remember(shown, note.pages, note.missingMedia) {
+    shown != null && shown.pages == note.pages && shown.missing == note.missingMedia
   }
-  val ready = result
+  val fresh = shown != null && shown.query == query && sameBook
+  val slow = rememberSlowSearch(fresh || failed, query, PDF_DEBOUNCE_MS)
+  var selected by remember(note.info.id, shown?.query) { mutableIntStateOf(0) }
   when {
     failed -> Text(stringResource(R.string.qn_pdf_find_fail), color = MaterialTheme.colorScheme.error)
-    ready == null -> Text(stringResource(R.string.qn_working))
+    shown == null -> Text(stringResource(R.string.qn_working))
     else -> {
+      val progress = shown.progress
+      val ready = progress.result
       val hits = ready.matches
+      // Of what is asked for now: the page at which the one of before had arrived says nothing.
+      if (slow) Text(stringResource(R.string.qn_working), style = MaterialTheme.typography.bodySmall)
+      if (fresh && !progress.finished) {
+        Text(
+          if (progress.total > 0) stringResource(R.string.qlottodl_pdf_progress, progress.scanned.coerceIn(1, progress.total), progress.total)
+          else stringResource(R.string.qn_working),
+          style = MaterialTheme.typography.bodySmall,
+        )
+      }
       if (ready.unavailable > 0) Text(stringResource(R.string.qn_pdf_find_unavailable, ready.unavailable))
       if (ready.truncated) Text(stringResource(R.string.qn_pdf_find_more))
       if (hits.isEmpty()) {
-        if (!ready.truncated && ready.unavailable == 0) {
+        if (!slow && progress.finished && !ready.truncated && ready.unavailable == 0) {
           Text(stringResource(if (ready.hasText) R.string.qn_pdf_find_empty else R.string.qn_pdf_find_image))
         }
         return
@@ -70,19 +130,20 @@ internal fun PdfResults(note: NotebookDocument, query: String, reader: NotebookP
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.qn_find_count, index + 1, hits.size, current.page.index + 1),
           style = MaterialTheme.typography.labelLarge,
-          modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+          // At every page it would be read again: it is said when it is over.
+          modifier = Modifier.weight(1f).then(if (progress.finished) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier))
         FluidBarAction(FluidIcons.ChevronLeft, stringResource(R.string.qn_find_prev),
-          { selected = (index + hits.size - 1) % hits.size }, enabled = hits.size > 1)
+          { if (fresh) selected = (index + hits.size - 1) % hits.size }, enabled = fresh && hits.size > 1)
         FluidBarAction(FluidIcons.ChevronRight, stringResource(R.string.qn_find_next),
-          { selected = (index + 1) % hits.size }, enabled = hits.size > 1)
+          { if (fresh) selected = (index + 1) % hits.size }, enabled = fresh && hits.size > 1)
       }
       SensitiveSelectionContainer(note.info.locked, note.info.id) { Text(current.snippet, style = MaterialTheme.typography.bodyMedium) }
       if (current.bounds.isEmpty()) {
         Text(stringResource(R.string.qn_pdf_find_no_position), style = MaterialTheme.typography.bodySmall)
       }
       FluidButton(stringResource(R.string.qn_find_show), {
-        visit(PdfJump(current.page, current.bounds))
-      }, fillWidth = true)
+        if (fresh) visit(PdfJump(current.page, current.bounds))
+      }, enabled = fresh, fillWidth = true)
     }
   }
 }
@@ -95,6 +156,7 @@ private enum class PdfTab(val label: Int) {
 internal fun PdfPagePanel(
   note: NotebookDocument, page: NotePage, reader: NotebookPdfReader,
   visible: Boolean, close: () -> Unit, visit: (PdfJump) -> Unit,
+  open: (String) -> Unit = {},
   sensitive: Boolean = false,
   /** Its outline is what was asked for, and not its words. */
   outline: Boolean = false,
@@ -129,20 +191,20 @@ internal fun PdfPagePanel(
         FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true)
       }
     } else {
-      PdfPageContent(title, ready, close, visit, placement, note.info.id, sensitive || note.info.locked, outline)
+      PdfPageContent(title, ready, close, visit, open, placement, note.info.id, sensitive || note.info.locked, outline)
     }
   })
 }
 
 @Composable
 private fun PdfPageContent(
-  title: String, ready: PdfTextPage, close: () -> Unit, visit: (PdfJump) -> Unit, modifier: Modifier,
+  title: String, ready: PdfTextPage, close: () -> Unit, visit: (PdfJump) -> Unit, open: (String) -> Unit, modifier: Modifier,
   noteId: String, sensitive: Boolean, outline: Boolean,
 ) {
   val options = buildList {
     add(PdfTab.Text)
     if (ready.outline.isNotEmpty()) add(PdfTab.Outline)
-    if (ready.links.isNotEmpty()) add(PdfTab.Links)
+    if (ready.links.isNotEmpty() || ready.addresses.isNotEmpty()) add(PdfTab.Links)
   }
   val labels = options.map { stringResource(it.label) }
   var selected by rememberSaveable(ready.page.id, outline) { mutableStateOf(if (outline) PdfTab.Outline else PdfTab.Text) }
@@ -166,7 +228,7 @@ private fun PdfPageContent(
           }
         } else {
           val targets = if (tab == PdfTab.Outline) ready.outline else ready.links
-          if (tab == PdfTab.Links) item { Text(stringResource(R.string.qn_pdf_links_hint)) }
+          if (tab == PdfTab.Links && ready.links.isNotEmpty()) item { Text(stringResource(R.string.qn_pdf_links_hint)) }
           itemsIndexed(targets) { _, target ->
             val toPage = stringResource(R.string.qn_pdf_link_target, target.page.index + 1)
             FluidListGroup {
@@ -174,6 +236,9 @@ private fun PdfPageContent(
                 subtitle = if (target.title.isBlank()) "" else toPage,
                 onClick = { visit(PdfJump(target.page, top = target.top)) })
             }
+          }
+          if (tab == PdfTab.Links) items(ready.addresses) { address ->
+            FluidListGroup { FluidListRow(title = address.removePrefix("https://").removePrefix("http://").removePrefix("mailto:"), subtitle = "", onClick = { open(address) }) }
           }
         }
         item { FluidButton(stringResource(R.string.qn_close), close, style = FluidButtonStyle.Plain, fillWidth = true) }

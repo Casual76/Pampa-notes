@@ -80,7 +80,7 @@ esegui `:core:testDebugUnitTest --tests "*RelayWorkerInteropTest"`.
 
 ## Requisiti
 
-Android 8.0 o più recente. Per la trascrizione cloud servono internet e una chiave
+Android 11 o più recente. Per la trascrizione cloud servono internet e una chiave
 [Groq](https://console.groq.com), [Mistral](https://console.mistral.ai) o
 [OpenRouter](https://openrouter.ai), con accesso al modello scelto.
 In alternativa puoi usare un computer raggiungibile con il server di `companion/`.

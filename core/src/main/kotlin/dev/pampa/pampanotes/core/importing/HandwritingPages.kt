@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.core.importing
 
 import dev.pampa.pampanotes.core.archive.ArchiveFetcher
 import dev.pampa.pampanotes.core.archive.ArchiveRepository
+import dev.pampa.pampanotes.core.db.DamagedDatabase
 import dev.pampa.pampanotes.core.db.SourceDao
 import dev.pampa.pampanotes.core.db.SourceEntity
 import dev.pampa.pampanotes.core.db.SourceKind
@@ -43,6 +44,7 @@ class HandwritingPages @Inject constructor(
   private val files: AppFiles,
   private val fetcher: ArchiveFetcher,
   private val archive: ArchiveRepository,
+  private val damaged: DamagedDatabase = DamagedDatabase(files.root),
 ) {
   /** Due giri sullo stesso `.sdocx` insieme farebbero le pagine due volte. */
   private val oneAtATime = Mutex()
@@ -131,6 +133,8 @@ class HandwritingPages @Inject constructor(
 
   /** Toglie dal computer di casa i blob che nessuna riga cita piu'. Un errore non ferma niente. */
   suspend fun forgetRemotely(shas: Collection<String>) {
+    // Dopo un database rovinato «nessuna riga lo cita» non vuol dire niente: puo' citarlo una nota che non c'e' ancora.
+    if (damaged.isKept) return
     shas.distinct().forEach { sha ->
       if (sources.findBySha(sha) != null) return@forEach
       try {

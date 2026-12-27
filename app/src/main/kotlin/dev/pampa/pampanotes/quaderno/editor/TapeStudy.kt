@@ -29,6 +29,9 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
     private set
   /** N2b · Nastrini scoperti sulle altre pagine della stessa nota durante lo scorrimento continuo. */
   private val otherRevealed = HashMap<String, Set<String>>()
+  private var activePageId = ""
+  internal var synced = false
+  var onRevealed: ((Map<String, Set<String>>) -> Unit)? = null
   private val curve = FluidCurve(FluidMotion.snappy())
   private val motions = HashMap<String, Motion>()
 
@@ -75,6 +78,16 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
     motions.clear()
   }
 
+  fun snapshot(): Map<String, Set<String>> = buildMap {
+    // The page one is looking at comes first: when there are too many, it is not the one which gives something up.
+    if (activePageId.isNotEmpty() && revealed.isNotEmpty()) put(activePageId, revealed.toSet())
+    for ((pageId, ids) in otherRevealed) if (ids.isNotEmpty() && pageId !in this) put(pageId, ids.toSet())
+  }
+
+  private fun notifyRevealed() {
+    onRevealed?.invoke(snapshot())
+  }
+
   private fun show(next: Set<String>) {
     if (sheet.reducedMotion) {
       motions.clear()
@@ -83,10 +96,12 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
       for (id in (revealed - next) + (next - revealed)) motions[id] = Motion(now, reveal(id))
     }
     revealed = next
+    notifyRevealed()
     sheet.invalidate()
   }
 
   fun bind(before: NotePage, after: NotePage, sameNote: Boolean = false) {
+    activePageId = after.id
     val strokes = after.strokes
     if (before.id == after.id && before.strokes === strokes) return
     cancel()
@@ -96,13 +111,17 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
       return
     }
     val next = strokes.filter { it.brush == Brush.TAPE }
+    var changed = false
     if (before.id != after.id) {
       if (sameNote) {
         if (revealed.isNotEmpty()) otherRevealed[before.id] = revealed else otherRevealed.remove(before.id)
         val restored = otherRevealed.remove(after.id).orEmpty()
         val present = next.mapTo(hashSetOf()) { it.id }
-        revealed = restored.filterTo(mutableSetOf()) { it in present }
+        val filtered = restored.filterTo(mutableSetOf()) { it in present }
+        if (filtered.size != restored.size || revealed.isNotEmpty() || otherRevealed.isNotEmpty()) changed = true
+        revealed = filtered
       } else {
+        if (revealed.isNotEmpty() || otherRevealed.isNotEmpty()) changed = true
         revealed = emptySet()
         otherRevealed.clear()
         motions.clear()
@@ -110,10 +129,49 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
     } else if (revealed.isNotEmpty()) {
       // Moving, replacing or erasing a strip covers the affected answer again.
       val prior = strips.filter { it.id in revealed }.associateBy { it.id }
-      revealed = next.mapNotNullTo(mutableSetOf()) { if (prior[it.id] === it) it.id else null }
+      val kept = next.mapNotNullTo(mutableSetOf()) { if (prior[it.id] === it) it.id else null }
+      if (kept != revealed) changed = true
+      revealed = kept
       motions.keys.retainAll(revealed)
     }
     strips = next
+    if (changed) notifyRevealed()
+  }
+
+  /** Restores uncovered strips immediately without animation, dropping any no longer on the note. */
+  fun restore(saved: Map<String, Set<String>>, pages: List<NotePage>, activeId: String, continuous: Boolean) {
+    activePageId = activeId
+    motions.clear()
+    otherRevealed.clear()
+    if (saved.isEmpty()) {
+      if (revealed.isNotEmpty()) {
+        revealed = emptySet()
+        sheet.invalidate()
+      }
+      return
+    }
+    val activeTapes = strips.mapTo(hashSetOf()) { it.id }
+    revealed = saved[activeId].orEmpty().filterTo(mutableSetOf()) { it in activeTapes }
+    if (continuous) {
+      for (p in pages) {
+        if (p.id == activeId) continue
+        val wanted = saved[p.id] ?: continue
+        if (wanted.isEmpty()) continue
+        val present = p.strokes.asSequence().filter { it.brush == Brush.TAPE }.mapTo(hashSetOf()) { it.id }
+        val kept = wanted.filterTo(mutableSetOf()) { it in present }
+        if (kept.isNotEmpty()) otherRevealed[p.id] = kept
+      }
+    }
+    sheet.invalidate()
+  }
+
+  /** Clears view-local state on detach without erasing the owner's memory across rotations or resizes. */
+  fun detach() {
+    synced = false
+    cancel()
+    motions.clear()
+    otherRevealed.clear()
+    revealed = emptySet()
   }
 
   fun revealAll() = show(strips.mapTo(mutableSetOf()) { it.id })
@@ -132,9 +190,31 @@ internal class TapeStudy(private val sheet: NotebookSheet) {
     show(emptySet())
   }
 
-  /** N2b · Rimuove le pagine eliminate dalla nota così `otherRevealed` non trattiene id obsoleti. */
-  fun prunePages(validIds: Set<String>) {
-    otherRevealed.keys.retainAll(validIds)
+  /** N2b · Drops removed pages and erased tapes from other pages so stale ids never linger. */
+  fun prunePages(pages: List<NotePage>, activeId: String) {
+    if (otherRevealed.isEmpty()) return
+    val byId = pages.associateBy { it.id }
+    var changed = false
+    val iterator = otherRevealed.entries.iterator()
+    while (iterator.hasNext()) {
+      val entry = iterator.next()
+      val target = byId[entry.key]
+      if (target == null || entry.key == activeId) {
+        iterator.remove()
+        changed = true
+      } else {
+        val present = target.strokes.asSequence().filter { it.brush == Brush.TAPE }.mapTo(hashSetOf()) { it.id }
+        val kept = entry.value.filterTo(mutableSetOf()) { it in present }
+        if (kept.isEmpty()) {
+          iterator.remove()
+          changed = true
+        } else if (kept.size != entry.value.size) {
+          entry.setValue(kept)
+          changed = true
+        }
+      }
+    }
+    if (changed) notifyRevealed()
   }
 
   fun next() {

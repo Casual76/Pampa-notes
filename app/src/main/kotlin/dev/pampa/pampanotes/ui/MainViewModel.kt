@@ -8,6 +8,7 @@ import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.security.FluidAppLock
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
 import dev.antigravity.fluidengine.vault.VaultException
+import dev.pampa.pampanotes.core.db.DamagedDatabase
 import dev.pampa.pampanotes.core.settings.EndpointLink
 import dev.pampa.pampanotes.core.settings.PampaSettings
 import dev.pampa.pampanotes.core.settings.PampaSettingsStore
@@ -47,7 +48,12 @@ class MainViewModel @Inject constructor(
   val appLock: FluidAppLock,
   val recordingsLock: RecordingsLockState,
   val voiceRecorder: VoiceRecorderController,
+  private val damagedDatabase: DamagedDatabase,
 ) : ViewModel() {
+
+  /** Il database era rovinato ed e' stato messo da parte: si dice una volta, finche' non lo si e' letto. */
+  val databaseWasDamaged: StateFlow<Boolean> = damagedDatabase.untold
+  fun damagedDatabaseSeen() = damagedDatabase.told()
 
   /** Il tema: parte dall'ultimo valore noto su disco (F8.72) per evitare lampi al primo fotogramma. */
   val engineSettings: StateFlow<EngineSettings> = engineSettingsStore.settings

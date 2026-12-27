@@ -208,6 +208,8 @@ class N6bPenAndSheetAppTest {
     val tools = NotebookTools(selected = EditorTool.PEN, writingGuide = false)
     mount(listOf(NotePage(height = 6_000f)), tools = tools.copy(keepZoom = true))
     sheet.zoomStep(1.75)
+    var said = 0
+    sheet.onZoomKept = { said++ }
     val second = MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
     val lifted = MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
     fun spread(at: Long) = listOf(
@@ -221,14 +223,27 @@ class N6bPenAndSheetAppTest {
     val before = sheet.visibleArea()!!
     spread(time)
     assertEquals(1.75, sheet.transform!!.zoom, .001)
+    assertTrue("who asks for another size is told", said > 0)
     assertTrue("the sheet follows the fingers", sheet.visibleArea()!!.top > before.top + 20f)
     for (at in listOf(time + 1_000, time + 1_120)) for ((action, delay) in listOf(MotionEvent.ACTION_DOWN to 0L, MotionEvent.ACTION_UP to 40L)) {
       fingerEvent(action, at, at + delay, listOf(400f to 300f)).let { sheet.dispatchTouchEvent(it); it.recycle() }
     }
     assertEquals(1.75, sheet.transform!!.zoom, .001)
+    // Two fingers which only carry the sheet, a little nearer to each other at the end.
+    said = 0
+    listOf(
+      fingerEvent(MotionEvent.ACTION_DOWN, time + 1_500, time + 1_500, listOf(300f to 400f)),
+      fingerEvent(second, time + 1_500, time + 1_510, listOf(300f to 400f, 500f to 400f)),
+      fingerEvent(MotionEvent.ACTION_MOVE, time + 1_500, time + 1_540, listOf(310f to 300f, 500f to 300f)),
+      fingerEvent(MotionEvent.ACTION_MOVE, time + 1_500, time + 1_700, listOf(320f to 200f, 495f to 200f)),
+      fingerEvent(lifted, time + 1_500, time + 1_740, listOf(320f to 200f, 495f to 200f)),
+      fingerEvent(MotionEvent.ACTION_UP, time + 1_500, time + 1_760, listOf(320f to 200f)),
+    ).forEach { sheet.dispatchTouchEvent(it); it.recycle() }
+    assertEquals(0, said)
     sheet.bind(sheet.pages, 0, tools, false, false)
     spread(time + 2_000)
     assertTrue(sheet.transform!!.zoom > 2.5)
+    assertEquals("the zoom is free", 0, said)
   }
 
   // --- Straighten shape callback for "Ripristina tratto" ---

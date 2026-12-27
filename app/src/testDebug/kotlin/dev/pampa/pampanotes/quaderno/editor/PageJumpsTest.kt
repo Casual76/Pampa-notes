@@ -308,6 +308,19 @@ class PageJumpsTest {
       if (seen(page(1)) > 40f) break
     }
     assertTrue("${seen(pages)}", open() && seen(pages) > 60f)
+    // Thrown there, or by the keys: the same.
+    fun press(key: Key) { rule.onRoot().performKeyInput { pressKey(key) }; rule.waitForIdle() }
+    val ways = listOf<() -> Unit>({ grid.performTouchInput { swipe(topCenter, topCenter + Offset(0f, 600f), 60) } }, { press(Key.MoveHome) }, { repeat(9) { if (seen(page(1)) < 60f) press(Key.PageUp) } })
+    for ((i, way) in ways.withIndex()) {
+      grid.performScrollToIndex(10)
+      rule.waitForIdle()
+      way()
+      rule.waitForIdle()
+      assertTrue("$i ${seen(page(1))}", open() && seen(page(1)) > 60f)
+    }
+    // The last rest of the way, and then once more.
+    press(Key.PageUp); press(Key.PageUp)
+    assertTrue("asked again, they come", tools > 40f)
   }
 
   private fun away(by: Float = 400f) {
@@ -405,11 +418,14 @@ class PageJumpsTest {
     fun press(key: Key) { rule.onRoot().performKeyInput { pressKey(key) }; rule.waitForIdle() }
     // They are all in sight once the buttons are away: no key brings the buttons back over them, but the ones that go up.
     val last = hasContentDescription(app.getString(R.string.qn_page, 11, 11), substring = true) and hasClickAction()
-    for (key in listOf(Key.PageUp, Key.PageDown, Key.MoveHome, Key.MoveEnd, Key.PageUp)) {
-      press(key)
-      val up = key == Key.PageUp || key == Key.MoveHome
-      assertEquals("$key", up, tools > 40f)
-      if (!up) assertTrue("$key ${seen(last)}", seen(last) > 40f)
+    for (listening in listOf(false, true)) {
+      shadowOf(app.getSystemService(AccessibilityManager::class.java)).setTouchExplorationEnabled(listening)
+      for (key in listOf(Key.PageUp, Key.PageDown, Key.MoveHome, Key.MoveEnd, Key.PageUp)) {
+        press(key)
+        val up = key == Key.PageUp || key == Key.MoveHome
+        assertEquals("$key $listening", up, tools > 40f)
+        if (!up) assertTrue("$key $listening ${seen(last)}", seen(last) > 40f)
+      }
     }
   }
 

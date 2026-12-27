@@ -161,7 +161,7 @@ private val IN_PASSING = setOf(
   R.string.qlottoe_page_bookmarked_notice, R.string.qlottoe_page_bookmark_removed_notice, R.string.qlottoc_bookmark_added,
   R.string.qlottoe_page_apply_paper_all_done, R.string.qlottoe_insert_space_done, R.string.qlottoe_saved_now, R.string.qn_pdf_copied,
   R.string.qlottocr_arrived, R.string.qlottocr_arrived_beside,
-  R.string.qn_ink_copy_done, R.string.qlock_locked_done, R.string.qlock_unlocked_done, R.string.qnav_settings_clear_recents_done,
+  R.string.qlottodo_zoom_kept, R.string.qn_ink_copy_done, R.string.qlock_locked_done, R.string.qlock_unlocked_done, R.string.qnav_settings_clear_recents_done,
 )
 
 internal class QuadernoViewModel @JvmOverloads constructor(
@@ -311,6 +311,14 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   var editorPlace = EditorPlace()
     private set
   private var waitingPlace: Bundle? = saved["place"]
+  var referenceTapes: Map<String, Set<String>> = emptyMap()
+    private set
+  private var waitingReferenceTapes: Bundle? = saved["referenceTapes"]
+
+  fun keepReferenceTapes(noteId: String, tapes: Map<String, Set<String>>) {
+    if (referenceDoc?.info?.id != noteId) return
+    referenceTapes = EditorPlace.capTapes(tapes)
+  }
 
   init {
     // Si decide mentre Android salva: una nota protetta, anche altrove o da un istante, non lascia niente (D54).
@@ -322,6 +330,16 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         state == null -> waiting?.takeUnless { locked(EditorPlace.noteOf(it)) } ?: Bundle.EMPTY
         activeLocked || state.document.info.locked || locked(state.document.info.id) -> Bundle.EMPTY
         else -> editorPlace.save(state.document, state.index)
+      }
+    }
+    saved.setSavedStateProvider("referenceTapes") {
+      val ref = referenceDoc
+      val waiting = waitingReferenceTapes
+      fun locked(id: String?) = catalog.notes.any { it.id == id && it.locked }
+      when {
+        ref == null -> waiting?.takeUnless { locked(EditorPlace.noteOf(it)) } ?: Bundle.EMPTY
+        ref.info.locked || locked(ref.info.id) -> Bundle.EMPTY
+        else -> EditorPlace.saveReferenceTapes(ref, referenceTapes)
       }
     }
   }
@@ -402,8 +420,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     saved["referenceDark"] = dark
   }
   /** D54 · Nello stato salvato va solo l'id, e mai quello di una nota protetta: dopo la morte del processo resta chiusa. */
-  private fun showReference(doc: NotebookDocument?) {
+  private fun showReference(doc: NotebookDocument?, tapes: Map<String, Set<String>> = emptyMap()) {
+    val previous = referenceDoc
     referenceDoc = doc
+    if (doc == null || doc.info.id != previous?.info?.id || tapes.isNotEmpty()) {
+      referenceTapes = if (doc == null) emptyMap() else EditorPlace.capTapes(tapes)
+    }
     if (doc == null || doc.info.locked) saved.remove<String>("reference") else saved["reference"] = doc.info.id
   }
   /** Schermo intero della nota aperta: appartiene alla finestra, quindi ⇄ lo lascia com'è. */
@@ -1023,6 +1045,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       } catch (gone: Exception) {
         for (key in listOf("note", "page", "unsupported", "reference")) saved.remove<Any>(key)
         waitingPlace = null
+        waitingReferenceTapes = null
         throw gone
       }
       waitingPlace = null
@@ -1031,11 +1054,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         session?.let { showFullScreen(it, previousFullScreen) }
         if (previousReference != null) restoreReference(previousReference)
       }
+      waitingReferenceTapes = null
       if (referenceDoc == null) saved.remove<String>("reference")
     } else {
       saved.remove<String>("page")
       saved.remove<String>("reference")
       waitingPlace = null
+      waitingReferenceTapes = null
       if (previousUnsupported == null) return
       val inspection = runCatching { withContext(Dispatchers.IO) { store.inspect(previousUnsupported) } }.getOrNull()
       if (inspection != null && !inspection.supported && inspection.info.trashedAt == null &&
@@ -1059,7 +1084,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       return
     }
     if (doc.info.locked || session !== active || active.noteId == id || referenceDoc != null) return
-    showReference(doc)
+    showReference(doc, EditorPlace.restoreReferenceTapes(waitingReferenceTapes, doc))
   }
 
   /** D52 · All'avvio, dopo tutto il resto: una prova la sostituisce per simulare un guasto. */
@@ -1113,6 +1138,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val fresh = NotebookDocument(info = NoteInfo(folderId = createFolder), pages = listOf(first), paginated = false)
         val created = withContext(Dispatchers.IO) { store.save(fresh) }
         activate(created)
+        bornBlank = session?.state?.value?.document
         refresh()
         val current = session ?: return@operation
         player.stop()
@@ -1377,6 +1403,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     }
     editorDrafts.clear()
     editorPlace.clearObjects()
+    editorPlace = EditorPlace()
     voiceEdits.clearSensitiveDrafts()
     activeBackupTreeUri = null
     exportPreflightJob?.cancel()
@@ -1388,6 +1415,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     scanTarget = null
     pendingScanChoice = null
     referenceDoc = null
+    referenceTapes = emptyMap()
     if (pendingFile != null) CoroutineScope(Dispatchers.IO).launch { pendingFile.delete() }
     val group = batch?.pending
     val single = preview?.directory
@@ -1704,7 +1732,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
    */
   private fun activate(
     opening: NotebookStore.EditorOpening, restorePage: String? = null, returnTo: List<String> = emptyList(),
-  ) = activate(opening.document, restorePage, returnTo, opening)
+    place: EditorPlace? = null,
+  ) = activate(opening.document, restorePage, returnTo, opening, place)
 
   private fun activate(
     document: NotebookDocument, restorePage: String? = null, returnTo: List<String> = emptyList(),
@@ -1877,6 +1906,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         .withPaperTemplate(folders.template(folder))
       val note = NotebookDocument(info = NoteInfo(folderId = folder).info(), pages = listOf(first), paginated = paginated)
       activate(withContext(Dispatchers.IO) { store.save(note) })
+      bornBlank = session?.state?.value?.document
     }
 
   suspend fun search(query: String): Set<String> = withContext(Dispatchers.IO) {
@@ -2829,10 +2859,12 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // per una nota bloccata su disco richiede `leftId in unlockedNoteIds` oltre a `!relocked`.
       val leftWasUnlocked = !relocked && leftId in unlockedNoteIds
       val immersive = fullScreen
+      val kept = if (!relocked) editorPlace.carried() else null
       leaveEditor(active)
       QuadernoMetrics.beginOpen(freshRef.info.id)
       try {
-        activate(opening, returnTo = path)
+        val targetPlace = kept?.takeUnless { opening.info.locked && opening.info.id !in unlockedNoteIds }
+        activate(opening, returnTo = path, place = targetPlace)
         session?.let { showFullScreen(it, immersive) }
       } catch (error: Throwable) {
         QuadernoMetrics.cancelOpen(freshRef.info.id)
@@ -3202,7 +3234,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun recordingBlock(draft: CaptureDraft? = session?.state?.value?.document?.draft) = context.getString(
     if (draft == null || NotebookCapture.state.value.partId == draft.partId) R.string.qn_record_block else R.string.qn_record_incomplete)
 
-  private fun isActiveRecording(): Boolean {
+  internal fun isActiveRecording(): Boolean {
     val active = session ?: return false
     val draft = active.state.value.document.draft ?: return false
     return NotebookCapture.state.value.partId == draft.partId
@@ -3225,8 +3257,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     if (!keepIncomingShare) dismissIncomingShare()
   }
 
-  /** The note born from the shortcut and still open, as it was: until it changes there is no need for another. */
-  private var bornFromShortcut: NotebookDocument? = null
+  /**
+   * The blank note which has just been born and is open, as it was: until it changes the shortcut has no need for another, and
+   * who goes back does not leave it among the others.
+   */
+  private var bornBlank: NotebookDocument? = null
 
   /** N4b · Scorciatoia «Nuova nota» sull'icona dell'app: crea e apre una nota nell'ultima cartella visibile. */
   fun createFromShortcut() = whenReady {
@@ -3241,7 +3276,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       // What is still under the pen or in the keyboard counts: the note is no longer empty.
       session?.let { editorDrafts.finishInk(it); editorDrafts.finishInput(it) }
       val open = session?.state?.value?.document
-      if (open != null && open == bornFromShortcut) return@operation
+      if (open != null && open == bornBlank) return@operation
       if (session != null && !flushAndCloseActive()) return@operation
       val folders = context.notebookFolders().forDisplay()
       val folder = folders.currentId
@@ -3254,7 +3289,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         .withPaperTemplate(folders.template(folder))
       val note = NotebookDocument(info = NoteInfo(folderId = folder), pages = listOf(first), paginated = false)
       activate(withContext(Dispatchers.IO) { store.save(note) })
-      bornFromShortcut = session?.state?.value?.document
+      bornBlank = session?.state?.value?.document
       refresh()
     }
   }
@@ -3900,7 +3935,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     val draft = active.state.value.document.draft
     if (!saveAndFinish(active, leaveDraft = draft != null)) return false
     clearReference()
+    val unused = unused(active)
     leaveEditor(active)
+    if (unused != null) putAwayUnused(unused)
     return true
   }
 
@@ -3964,9 +4001,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   }
 
   /** ⇄ / H10 · Passa a un'altra nota con verifica D54 su disco dentro `operation` (mai autorizzazioni appese su abort). */
-  fun switchTo(id: String, authenticator: NoteAuthenticator? = null) {
+  fun switchTo(id: String, authenticator: NoteAuthenticator? = null, carry: Boolean = true) {
     if (busy || session?.noteId == id) return
-    closeNote(next = id, authenticator = authenticator)
+    // [carry]: from one note to the other while studying. What a notice opens begins as any other note.
+    closeNote(next = id, authenticator = authenticator, carry = carry)
   }
 
   fun close(): Unit = closeNote(next = null)
@@ -3978,6 +4016,7 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   private fun closeNote(
     next: String?,
     authenticator: NoteAuthenticator? = null,
+    carry: Boolean = false,
     accept: suspend (NotebookDocument) -> Boolean = { true },
   ): Unit = operation(R.string.qn_write_failed) {
     val active = session ?: return@operation
@@ -4004,9 +4043,13 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       if (!saveAndFinish(active, leaveDraft = draft != null)) return@operation
       val left = active.noteId
       val path = previousNotes
+      val kept = if (carry && !relocked) editorPlace.carried() else null
+      val backPlace = if (next != null && !relocked) editorPlace else null
       // D54 · It can be seen again without asking only if it was protected and open, and nobody has gone away in the meantime.
       val seen = backgroundGeneration.takeIf { activeLocked && !relocked }
+      val unused = if (next == null) unused(active) else null
       leaveEditor(active)
+      if (unused != null) putAwayUnused(unused)
       val (target, returnTo) = if (next != null) {
         next to path.filter { it != left && it != next } + left
       } else {
@@ -4023,7 +4066,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val opening = prepareEditor(target)
         check(accept(opening.document))
         // Se la destinazione è diventata bloccata nel frattempo e non è stata sbloccata, partirà coperta da `activate`.
-        activate(opening, returnTo = returnTo)
+        val targetPlace = kept?.takeUnless { opening.document.info.locked && target !in unlockedNoteIds }
+        activate(opening, returnTo = returnTo, place = targetPlace)
         unlockedNext = false
       } catch (cancelled: CancellationException) {
         QuadernoMetrics.cancelOpen(target)
@@ -4034,7 +4078,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         val back = if (next == null) null else try { prepareEditor(left) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
         if (back != null) {
           if (seen == backgroundGeneration && foregroundGeneration.value != null && back.document.info.locked) access = access.grant(left)
-          activate(back, returnTo = path)
+          val restoredBack = backPlace?.takeUnless { back.document.info.locked && left !in unlockedNoteIds }?.reopen(back.document)
+          activate(back, returnTo = path, place = restoredBack)
           if (message == null) message = context.getString(R.string.qlottocf_not_opened)
         } else {
           clearReference()
@@ -4046,6 +4091,33 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     } finally {
       if (unlockedNext && next != null) access = access.revoke(next)
     }
+  }
+
+  /** The note in [active], if nobody has ever put anything in it. A sheet which goes on grows also under a finger which only pulls it. */
+  private fun unused(active: NotebookSession): NotebookDocument? {
+    val born = bornBlank ?: return null
+    val state = active.state.value
+    val now = state.document
+    if (state.canUndo || state.canRedo || now.pages.size != born.pages.size) return null
+    val same = now.copy(revision = born.revision, info = now.info.copy(updatedAt = born.info.updatedAt), pages = if (now.paginated) now.pages
+      else now.pages.mapIndexed { i, page -> page.copy(height = born.pages[i].height) })
+    return now.takeIf { same == born }
+  }
+
+  /** Lotto DK · Nothing was ever put in it. In the trash and not thrown away: a blank note can also be one which somebody wanted. */
+  private suspend fun putAwayUnused(note: NotebookDocument) {
+    val id = note.info.id
+    val gone = try {
+      withContext(Dispatchers.IO) { store.updateInfo(id, note.revision) { info -> if (info == note.info) info.copy(trashedAt = now()) else null } }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // It stays where it is, as before.
+      return
+    }
+    if (!gone) return
+    refresh()
+    offerUndo(context.getString(R.string.qlottodk_unused)) { manage(listOf(id), LibraryAction.Restore) }
   }
 
   fun keepLocalCopy() = operation(R.string.qn_write_failed) {
@@ -4553,7 +4625,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     voiceEdits = VoiceEditing(::editorInput)
     editorDrafts.clear()
     editorPlace.clearObjects()
-    bornFromShortcut = null
+    editorPlace = EditorPlace()
+    bornBlank = null
     flushSearchIndexNowAsync()
     reading.save(active.noteId, active.state.value.page.id, active.state.value.document.info.locked)
     if (written) listeningPlaces.settle(active.state.value.document)

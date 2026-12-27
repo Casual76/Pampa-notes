@@ -1,6 +1,7 @@
 package dev.pampa.pampanotes.core.quaderno.editing
 
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.timeline.SpokenMoments
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -63,5 +64,18 @@ class NotebookFindTest {
     assertThrows(java.util.concurrent.CancellationException::class.java) {
       note.findTyped("testo") { throw java.util.concurrent.CancellationException() }
     }
+  }
+
+  @Test fun findHeardSkipsMomentsOnMissAndReusesProvidedLookup() {
+    var built = 0
+    val cache = HashMap<String, SpokenMoments>()
+    val lookup: (RecordingVersion) -> SpokenMoments = { v ->
+      cache.getOrPut(v.id) { built++; SpokenMoments(v) }
+    }
+    assertTrue(note.findHeard("inesistente", momentsOf = lookup).matches.isEmpty())
+    assertEquals("No SpokenMoments should be built when a recording has no match", 0, built)
+    assertEquals(1, note.findHeard("luce", momentsOf = lookup).matches.size)
+    assertEquals(1, note.findHeard("registrato", momentsOf = lookup).matches.size)
+    assertEquals("SpokenMoments must be built once per version across queries", 1, built)
   }
 }

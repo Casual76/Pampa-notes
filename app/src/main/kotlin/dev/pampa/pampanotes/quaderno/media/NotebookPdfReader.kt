@@ -2,6 +2,7 @@ package dev.pampa.pampanotes.quaderno.media
 
 import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Rect
+import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageLink
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageLinks
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageOutline
 import dev.antigravity.fluidengine.ui.fluid.viewer.FluidPageOutlineItem
@@ -11,6 +12,8 @@ import dev.pampa.pampanotes.core.quaderno.editing.notTouching
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.core.quaderno.model.PdfBackground
 import dev.pampa.pampanotes.core.quaderno.model.pdfTurns
+import dev.pampa.pampanotes.core.quaderno.text.TextLinks
+import dev.pampa.pampanotes.quaderno.editor.turned
 import dev.pampa.pampanotes.core.quaderno.search.SearchText
 import dev.pampa.pampanotes.core.quaderno.search.SearchPosition
 import dev.pampa.pampanotes.core.quaderno.text.PrintedText
@@ -44,7 +47,17 @@ internal data class PdfMatches(
   val hasText: Boolean = false,
 )
 
+internal data class PdfFindProgress(
+  val scanned: Int,
+  val total: Int,
+  val result: PdfMatches,
+  val finished: Boolean,
+)
+
 internal data class PdfTarget(val page: PdfNotePage, val top: Float? = null, val title: String = "")
+
+/** Somewhere on a page which leads elsewhere: [area] is in fractions of the page, as it is seen. */
+internal class PrintedLink(val area: Rect, val target: PdfTarget?, val address: String?)
 
 internal data class PdfTextPage(
   val page: PdfNotePage,
@@ -52,6 +65,8 @@ internal data class PdfTextPage(
   val outline: List<PdfTarget>,
   val links: List<PdfTarget>,
   val partial: Boolean,
+  /** Where the page leads to outside of the note. */
+  val addresses: List<String> = emptyList(),
   val textFailed: Boolean = false,
 )
 
@@ -216,7 +231,12 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
     PdfMatches(matches, truncated = matches.size >= limit, unavailable = 0, hasText = hasText)
   }
 
-  suspend fun find(note: NotebookDocument, query: String, limit: Int = MAX_RESULTS): PdfMatches =
+  suspend fun find(
+    note: NotebookDocument,
+    query: String,
+    limit: Int = MAX_RESULTS,
+    onProgress: (PdfFindProgress) -> Unit = {},
+  ): PdfMatches =
     reading { ticket ->
       require(limit in 1..MAX_RESULTS && query.length <= MAX_TERM)
       val pages = references(note)
@@ -229,13 +249,29 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
       var hasText = false
       var characters = 0L
       var copied = 0L
-      fun result(truncated: Boolean) = PdfMatches(hits, truncated, unavailable, hasText)
-      for (page in pages) {
+      var published: List<PdfMatch> = emptyList()
+      var publishedSize = 0
+      fun result(truncated: Boolean): PdfMatches {
+        if (hits.size != publishedSize) {
+          published = hits.toList()
+          publishedSize = hits.size
+        }
+        return PdfMatches(published, truncated, unavailable, hasText)
+      }
+      fun finish(scanned: Int, truncated: Boolean): PdfMatches =
+        result(truncated).also { onProgress(PdfFindProgress(scanned, pages.size, it, finished = true)) }
+      if (pages.isNotEmpty()) {
+        onProgress(PdfFindProgress(0, pages.size, result(false), finished = false))
+      }
+      for ((index, page) in pages.withIndex()) {
         currentCoroutineContext().ensureActive()
         checkCurrent(ticket)
         val source = page.source
         if (!page.matches(note) || source in failed) {
           unavailable++
+          if (index + 1 < pages.size) {
+            onProgress(PdfFindProgress(index + 1, pages.size, result(false), finished = false))
+          }
           continue
         }
         val occurrences = seen[source] ?: try {
@@ -249,24 +285,30 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
             }
           }
           characters += layout.text.length
-          if (characters > MAX_SEARCH_CHARS) return@reading result(true)
+          if (characters > MAX_SEARCH_CHARS) return@reading finish(index + 1, true)
           if (!layout.isBlank) hasText = true
           layout.findOnPage(page, term, limit - hits.size + 1).also { seen[source] = it }
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: PdfScanLimit) {
-          return@reading result(true)
+          return@reading finish(index + 1, true)
         } catch (_: Exception) {
           failed.add(source)
           unavailable++
+          if (index + 1 < pages.size) {
+            onProgress(PdfFindProgress(index + 1, pages.size, result(false), finished = false))
+          }
           continue
         }
         for (match in occurrences) {
-          if (hits.size == limit) return@reading result(true)
+          if (hits.size == limit) return@reading finish(index + 1, true)
           hits.add(if (match.page === page) match else match.copy(page = page))
         }
+        if (index + 1 < pages.size) {
+          onProgress(PdfFindProgress(index + 1, pages.size, result(false), finished = false))
+        }
       }
-      result(false)
+      finish(pages.size, false)
     }
 
   /** The last pages whose words were asked for: a second choice on the same page is immediate. */
@@ -294,16 +336,46 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
     words.takeIf { it.everything != null }
   }
 
+  /** The page of the note which shows the page of the same PDF at an index, for who comes from [page]. */
+  private fun targets(pages: List<PdfNotePage>, page: PdfNotePage): (Int?) -> PdfNotePage? {
+    val visible = pages.filter { it.source.asset == page.source.asset }.groupBy { it.source.index }
+    // A duplicated source page links to itself. For all other duplicates prefer the first retained copy.
+    return { index -> if (index == page.source.index) page else visible[index]?.firstOrNull() }
+  }
+
+  private val lateLinks = ArrayDeque<Pair<PdfBackground, List<FluidPageLink>>>()
+
+  /** Where the page leads to. What leads to a page which has been taken out of the note is not there, nor an address which is not one of the web. */
+  suspend fun links(note: NotebookDocument, pageId: String): List<PrintedLink> = reading { ticket ->
+    val pages = references(note)
+    val page = pages.firstOrNull { it.id == pageId }?.takeIf { it.matches(note) } ?: return@reading emptyList()
+    val source = page.source
+    val found = synchronized(lateLinks) { lateLinks.firstOrNull { it.first == source }?.second } ?: read(ticket) { reader ->
+      reader.read(id, source.asset, source.index) { pdf ->
+        checkCurrent(ticket)
+        (pdf as? FluidPageLinks)?.links(source.index).orEmpty().take(MAX_RESULTS)
+      }.also {
+        synchronized(lateLinks) {
+          lateLinks.addFirst(source to it)
+          while (lateLinks.size > 3) lateLinks.removeLast()
+        }
+      }
+    }
+    val target = targets(pages, page)
+    val turns = note.pages[page.index].pdfTurns
+    found.mapNotNull { link ->
+      val address = link.uri?.let(TextLinks::normalizeSafeUrl)
+      val to = if (link.uri == null) link.page?.let(target)?.let { PdfTarget(it, link.top?.takeIf(Float::isFinite)?.coerceIn(0f, 1f)) } else null
+      if (address == null && to == null) null else PrintedLink(link.bounds.turned(turns), to, address)
+    }
+  }
+
   suspend fun inspect(note: NotebookDocument, pageId: String): PdfTextPage = reading { ticket ->
     val pages = references(note)
     val page = pages.single { it.id == pageId }
     require(page.matches(note))
     val source = page.source
-    val visible = pages.filter { it.source.asset == source.asset }
-      .groupBy { it.source.index }
-    // A duplicated source page links to itself. For all other duplicates prefer the first retained copy.
-    fun target(index: Int?): PdfNotePage? =
-      if (index == source.index) page else visible[index]?.firstOrNull()
+    val target = targets(pages, page)
     read(ticket) { reader ->
       reader.read(id, source.asset, source.index) { pdf ->
         checkCurrent(ticket)
@@ -331,9 +403,11 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
         catch (_: Exception) { partial = true }
         checkCurrent(ticket)
         val links = linkedSetOf<PdfTarget>()
+        val addresses = linkedSetOf<String>()
         try {
           if (pdf is FluidPageLinks) for (link in pdf.links(source.index)) {
-            if (links.size == MAX_RESULTS) { partial = true; break }
+            if (links.size + addresses.size >= MAX_RESULTS) { partial = true; break }
+            link.uri?.let(TextLinks::normalizeSafeUrl)?.let(addresses::add)
             val destination = target(link.page) ?: continue
             if (link.uri != null) continue
             links.add(PdfTarget(destination, link.top?.takeIf(Float::isFinite)?.coerceIn(0f, 1f)))
@@ -342,7 +416,7 @@ internal class NotebookPdfReader(private val id: String, private val media: Note
         catch (_: Exception) { partial = true }
         checkCurrent(ticket)
         PdfTextPage(page, layout?.textOf(layout.text.indices).orEmpty(), outline, links.toList(),
-          partial = partial || layout == null, textFailed = layout == null)
+          partial = partial || layout == null, addresses = addresses.toList(), textFailed = layout == null)
       }
     }
   }

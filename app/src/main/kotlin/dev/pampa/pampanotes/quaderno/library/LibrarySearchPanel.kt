@@ -192,8 +192,9 @@ internal fun LibrarySearchHitRow(
   location: String,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  durationMs: Long? = null,
 ) {
-  val title = note.title.ifBlank { stringResource(R.string.qlibrary_untitled) }
+  val title = note.shownTitle(durationMs)
   val locale = fluidFormatLocale()
   val date = remember(locale, note.updatedAt) {
     DateFormat.getDateInstance(DateFormat.MEDIUM, locale).format(Date(note.updatedAt))

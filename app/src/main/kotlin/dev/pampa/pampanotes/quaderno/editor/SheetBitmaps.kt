@@ -77,6 +77,10 @@ internal class SheetBitmaps(
   private val queuedPhotos = mutableStateMapOf<Asset, AtomicBoolean>()
   private val activePrefetch = mutableSetOf<BitmapKey>()
   private val failed = mutableSetOf<BitmapKey>()
+  private val autoRetried = mutableSetOf<Pair<Asset, Int?>>()
+  /** Of what is on the sheet now: a broken page further up does not keep the notice over a good one. */
+  val hasFailures: Boolean get() = failed.any { it.inSight() }
+  private fun BitmapKey.inSight() = if (index != null) isVisiblePdf() else asset in loadableImages
   private var photoPageId: String? = null
   private var visiblePdfs: Set<PdfBackground> = emptySet()
   private var wantedPdfs: Set<PdfBackground> = emptySet()
@@ -123,6 +127,7 @@ internal class SheetBitmaps(
     if (photoPageId != pageId) {
       photoPageId = pageId
       failed.removeAll { it.index == null }
+      autoRetried.removeAll { it.second == null }
     }
     val nextVisible = visible.mapNotNullTo(linkedSetOf()) { it.pdf?.takeUnless { p -> p.asset.sha256 in missingMedia } }
     val nextWanted = LinkedHashSet(nextVisible)
@@ -170,6 +175,7 @@ internal class SheetBitmaps(
         (key.index != null && key.asset in removedAssets)
       cache.snapshot().keys.filter(::obsolete).forEach { cache.remove(it) }
       failed.removeAll(::obsolete)
+      autoRetried.removeAll { (asset, index) -> asset.sha256 in missingMedia || (index != null && asset in removedAssets) }
     }
     if (oldAssets.isNotEmpty() && nextAssets.isEmpty()) scope.launch { pdf.release() }
     if (nextVisible.any { bg -> failed.any { it.asset == bg.asset && it.index == bg.index } }) onFailure()
@@ -298,6 +304,9 @@ internal class SheetBitmaps(
         }
         cachedEdges.getOrPut(key.asset to key.index) { HashSet() }.add(key.edge)
         cache.put(key, image)
+        autoRetried.remove(key.asset to key.index)
+        // Also when it had not come in another size.
+        failed.removeAll { it.asset == key.asset && it.index == key.index }
         if (!isPrefetch || key.isVisiblePdf()) sheet.invalidate()
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -325,7 +334,22 @@ internal class SheetBitmaps(
     job.start()
   }
 
-  fun retry() = failed.clear()
+  fun retry() {
+    failed.clear()
+    autoRetried.clear()
+  }
+
+  /** Retries each failed attachment at most once automatically on returning to the foreground: only what is in sight and can be read
+   * now, or the attempt would be spent, and the notice taken away, for nothing. */
+  fun retryOnce(canRead: (Asset) -> Boolean = { true }): Boolean {
+    val candidates = failed.filter { it.inSight() && canRead(it.asset) && (it.asset to it.index) !in autoRetried }
+    if (candidates.isEmpty()) return false
+    for (key in candidates) {
+      autoRetried.add(key.asset to key.index)
+      failed.remove(key)
+    }
+    return true
+  }
 
   fun dispose() {
     paused = true
@@ -334,6 +358,8 @@ internal class SheetBitmaps(
     active.clear()
     queuedPhotos.clear()
     activePrefetch.clear()
+    failed.clear()
+    autoRetried.clear()
     pendingPrefetch = emptyList()
     loadableImages = emptySet()
     wantedImages = emptySet()
@@ -366,8 +392,8 @@ private val previewSlots = Semaphore(1)
 internal object ThumbnailCache {
   private const val BYTES = 24 shl 20
 
-  /** [content] says of which pages it is: a copy of the note put in its place can have the same revision. */
-  class Drawn(val content: String, val image: Bitmap)
+  /** [content] says of which pages it is: a copy of the note put in its place can have the same revision. [stamp] is the file it was drawn from. */
+  class Drawn(val content: String, val image: Bitmap, val stamp: Any?)
   private val images = object : LruCache<Pair<String, Long>, Drawn>(BYTES) {
     override fun sizeOf(key: Pair<String, Long>, value: Drawn) = value.image.allocationByteCount
   }
@@ -376,8 +402,8 @@ internal object ThumbnailCache {
     if (info.locked || info.trashedAt != null) null else images[info.id to revision]
 
   /** Under the check of the revision, as the picture on the screen. */
-  fun put(info: NoteInfo, revision: Long, content: String, image: Bitmap) {
-    if (!info.locked && info.trashedAt == null) images.put(info.id to revision, Drawn(content, image))
+  fun put(info: NoteInfo, revision: Long, content: String, image: Bitmap, stamp: Any? = null) {
+    if (!info.locked && info.trashedAt == null) images.put(info.id to revision, Drawn(content, image, stamp))
   }
 
   fun forget(id: String) {
@@ -419,7 +445,8 @@ internal fun NoteThumbnail(
     info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId)
   }
   val thumbnail by key(info, revision) {
-    produceState<Bitmap?>(null) {
+    // Nobody has written in that file: the picture is there from the first frame, instead of an icon at every return to the library.
+    produceState(remember { ThumbnailCache[info, revision]?.takeIf { it.stamp != null && it.stamp == store.stamp(info.id) }?.image }) {
       try {
         // Drawn before, it only has to be asked whether the note is still that one: not protected, not in the trash (D54),
         // and with the same pages.
@@ -436,9 +463,10 @@ internal fun NoteThumbnail(
           }
           if (same) return@produceState
           ThumbnailCache.forget(info.id)
+          value = null
         }
         renderThumbnail(context, info, revision, store, media, allowed) { image, content ->
-          ThumbnailCache.put(info, revision, content, image)
+          ThumbnailCache.put(info, revision, content, image, store.stamp(info.id))
           value = image
         }
       } catch (cancelled: CancellationException) {

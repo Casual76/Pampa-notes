@@ -1016,6 +1016,7 @@ internal fun LibraryBrowser(
               hit = hit,
               note = note,
               location = names[note.folderId] ?: rootTitle,
+              durationMs = catalog.durations[note.id],
               onClick = {
                 val jump = SearchJump.fromHit(hit, displayedTerm, searchFromReading)
                 if (extras.onOpenSearchHit != null) extras.onOpenSearchHit.invoke(jump) else onOpen(note.id)
@@ -1034,6 +1035,7 @@ internal fun LibraryBrowser(
               hit = hit,
               note = note,
               location = names[note.folderId] ?: rootTitle,
+              durationMs = catalog.durations[note.id],
               onClick = {
                 val jump = SearchJump.fromHit(hit, displayedTerm, searchFromReading)
                 if (extras.onOpenSearchHit != null) extras.onOpenSearchHit.invoke(jump) else onOpen(note.id)

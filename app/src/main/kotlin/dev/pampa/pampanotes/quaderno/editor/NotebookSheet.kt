@@ -43,6 +43,7 @@ import dev.pampa.pampanotes.quaderno.ink.InkIndex
 import dev.pampa.pampanotes.quaderno.ink.InkViewport
 import dev.pampa.pampanotes.quaderno.ink.NotebookInkRenderer
 import dev.pampa.pampanotes.quaderno.media.IncomingPhoto
+import dev.pampa.pampanotes.quaderno.media.PrintedLink
 import dev.pampa.pampanotes.quaderno.output.PrintText
 import dev.pampa.pampanotes.quaderno.output.isTallerThanAnImage
 import dev.pampa.pampanotes.quaderno.text.NotebookTextView
@@ -311,6 +312,12 @@ internal open class NotebookSheet(
   val printed = PrintedChoice(this)
   /** The words printed on a page of a PDF, read by who knows the note. Null: here they cannot be chosen. */
   var readPrinted: ((NotePage, (PrintedWords?) -> Unit) -> Job)? = null
+  /** Where a page of a PDF leads to. Without it a touch there is only a touch. */
+  var readLinks: ((NotePage, (List<PrintedLink>) -> Unit) -> Job)? = null
+  var onPrintedLink: (PrintedLink) -> Unit = {}
+  internal val links = PrintedLinks(this)
+  /** Two fingers have asked for another size, and the zoom has been locked. */
+  var onZoomKept: () -> Unit = {}
   /** The title is being written, or a panel lies over the page. */
   var writesElsewhere: () -> Boolean = { false }
   /** Ctrl+C with some of them chosen. */
@@ -1072,7 +1079,7 @@ internal open class NotebookSheet(
       if (bound) {
         if (geometryChanged && !replaced) scroll.reset()
         study.bind(oldPage, page, sameNote = sameNote && nextStrip.continuous)
-        if (geometryChanged && sameNote) study.prunePages(pages.mapTo(hashSetOf()) { it.id })
+        if (sameNote && !pagesIdentical) study.prunePages(pages, page.id)
         this.pages = pages
         this.activeIndex = safeIndex
         this.strip = nextStrip
@@ -2299,8 +2306,7 @@ internal open class NotebookSheet(
     touch.reset(keepSelection = true)
     touch.release()
     releaseEyedropperSnapshot()
-    study.cancel()
-    study.coverAll()
+    study.detach()
     dragTarget = null
     cancelTextContact()
     removeCallbacks(grow)

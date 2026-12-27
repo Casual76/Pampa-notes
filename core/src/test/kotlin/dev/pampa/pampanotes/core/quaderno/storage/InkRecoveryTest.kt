@@ -194,6 +194,26 @@ class InkRecoveryTest {
     assertArrayEquals(bytes, file.readBytes())
   }
 
+  /** D54 · Also what is only set apart to be offered: at every step the note can have been protected a moment before. */
+  @Test fun strokesAreSetApartOnlyOfANoteWhichMayStillBeRead() {
+    NotebookStore(library).save(seed)
+    start()
+    NotebookStore(library).run { save(load("note").let { it.copy(info = it.info.copy(title = "Altrove")) }) }
+    var grants = 0
+    while (true) {
+      var checks = 0
+      val report = recover { ++checks <= grants }
+      if (checks <= grants) {
+        assertEquals("nobody said no", 1, report.aside)
+        break
+      }
+      assertEquals("after $grants yes", 0, report.aside)
+      grants++
+      assertTrue(grants < 50)
+    }
+    assertTrue("$grants", grants > 1)
+  }
+
   @Test fun failedRecoveryCanBeRetriedWithoutLosingTheFirstIntent() {
     val store = NotebookStore(library)
     store.save(seed)

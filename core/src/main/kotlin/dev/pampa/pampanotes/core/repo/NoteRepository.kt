@@ -282,7 +282,8 @@ class NoteRepository @Inject constructor(
    * cui una cartella di audio diventa il doppio dello spazio che l'app dice di occupare.
    */
   suspend fun delete(id: String) {
+    val cited = storage.citedFiles()
     notes.delete(id)
-    storage.sweepOrphans()
+    storage.sweepOrphans(cited)
   }
 }

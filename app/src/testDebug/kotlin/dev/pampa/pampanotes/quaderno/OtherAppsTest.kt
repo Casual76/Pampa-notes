@@ -31,6 +31,13 @@ import androidx.core.graphics.createBitmap
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.backup.BackupArchive
+import dev.pampa.pampanotes.core.backup.BackupCounts
+import dev.pampa.pampanotes.core.backup.BackupManifest
+import dev.pampa.pampanotes.core.db.FolderEntity
+import dev.pampa.pampanotes.core.db.NoteEntity
+import dev.pampa.pampanotes.core.db.PAMPA_DATABASE_VERSION
+import dev.pampa.pampanotes.core.db.PampaDatabase
 import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.input.SheetPoint
 import dev.pampa.pampanotes.core.quaderno.library.LibraryFolder
@@ -131,6 +138,25 @@ class OtherAppsTest {
       source.export(listOf(note.info.id), file)
       file.readBytes()
     } finally { file.delete(); directory.deleteRecursively() }
+  }
+
+  /** The backup made by the Pampa Notes of before. */
+  private fun oldBackup(): ByteArray {
+    val name = "pampa-di-prima.db"
+    val file = File(app.cacheDir, "di-prima.zip")
+    return try {
+      runBlocking {
+        val db = PampaDatabase.build(app, name)
+        db.folders().upsertAll(listOf(FolderEntity("f", "Fisica", createdAt = 1, updatedAt = 1)))
+        db.notes().upsertAll(listOf(NoteEntity("n", "f", "Lezione 7", "La luce", createdAt = 1, updatedAt = 2)))
+        db.close()
+        val database = app.getDatabasePath(name)
+        val manifest = BackupManifest(createdAt = 9, app = "Pampa Notes 1.4.3", databaseVersion = PAMPA_DATABASE_VERSION, includesAudio = true,
+          includesSources = true, databaseBytes = database.length(), counts = BackupCounts(folders = 1, notes = 1))
+        file.outputStream().use { BackupArchive.write(it, manifest, database, emptyList(), emptyList()) }
+      }
+      file.readBytes()
+    } finally { file.delete(); app.deleteDatabase(name) }
   }
 
   private fun voice(ms: Int = 1_000) = ByteBuffer.allocate(44 + ms * 32).order(ByteOrder.LITTLE_ENDIAN)
@@ -676,6 +702,28 @@ class OtherAppsTest {
     assertNotNull(model.message)
     assertEquals("aperta", model.session?.noteId)
     assertNull(model.preview)
+  }
+
+  /** The app of before did not know its own backup when it was opened from the files of the device. */
+  @Test fun theBackupOfTheAppOfBeforeSaysWhatIsInsideAndComesOnlyWhenAsked() {
+    val backup = oldBackup()
+    start()
+    fun offered(type: String) = other.offer("Pampa Notes 2026-12-27.zip", type, backup)
+    for (intent in listOf(view(offered("application/zip"), "application/zip"), view(offered("application/octet-stream"), "application/octet-stream"),
+      send(null, offered("application/zip"), type = "application/zip"))) {
+      arrive(intent)
+      assertEquals(1, model.oldLibrary!!.second.counts(true).fresh)
+      assertTrue("nothing comes by looking", store.catalog().notes.isEmpty())
+      rule.onNodeWithText(app.getString(R.string.qlottocu_title)).assertIsDisplayed()
+      rule.runOnIdle { model.closeOldLibrary() }
+      ready()
+    }
+    arrive(view(offered("application/zip"), "application/zip"))
+    rule.runOnIdle { model.bringOldLibrary(audio = true) }
+    ready()
+    assertEquals("Lezione 7", store.catalog().notes.single().title)
+    rule.runOnIdle { model.closeOldLibraryResult() }
+    nothingLeftBehind()
   }
 
   @Test fun openWithAlsoTakesPhotosAndTextAndDoesNotBelieveTheDeclaredType() {

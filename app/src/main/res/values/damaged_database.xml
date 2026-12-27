@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Il database degli appunti messo da parte (vedi DamagedDatabase). -->
+<resources>
+  <string name="damaged_database_title">L’elenco dei tuoi appunti era rovinato</string>
+  <string name="damaged_database_message">Android lo avrebbe cancellato: invece è da parte, e registrazioni e originali sono ancora tutti su questo dispositivo. Niente li toglie da qui.\n\nSe usi la sincronizzazione, gli appunti tornano da soli fra poco. Altrimenti puoi riprenderli da un backup, in Altro.</string>
+  <string name="damaged_database_ok">Ho capito</string>
+  <string name="damaged_database_header">Elenco degli appunti rovinato</string>
+  <string name="damaged_database_detail">%1$s messi da parte. Finché è qui, nessuna pulizia toglie registrazioni o originali.</string>
+  <string name="damaged_database_share">Condividi una copia</string>
+  <string name="damaged_database_forget">Elimina</string>
+  <string name="damaged_database_forget_title">Eliminare l’elenco rovinato?</string>
+  <string name="damaged_database_forget_message">Fallo solo se i tuoi appunti sono tornati tutti. Da quel momento le pulizie tornano a togliere le registrazioni e gli originali che nessuna nota usa: anche quelli delle note che non sono ancora tornate.</string>
+</resources>
