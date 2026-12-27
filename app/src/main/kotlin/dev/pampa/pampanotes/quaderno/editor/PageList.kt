@@ -608,6 +608,7 @@ internal class OverPages {
 
   /** Its height can change while it is away: a reason that appears, a window that turns. */
   fun measured(now: Int, scarce: Boolean, beside: Boolean) {
+    this.beside = beside
     val away = height > 0 && (if (goal >= 0f) goal > 0f else hidden >= height)
     if (goal >= 0f && (now != height || !scarce)) {
       // It was going there: with another height it is there at once.
@@ -616,15 +617,14 @@ internal class OverPages {
       goal = -1f
     } else if (goal >= 0f) return
     height = now
-    this.beside = beside
     val place = if (!scarce) 0f else if (away) now.toFloat() else minOf(hidden, now.toFloat())
     if (place != hidden) hidden = place
   }
   fun needed(now: Boolean) { if (now != low) low = now }
 
   fun show() { stop(); hidden = 0f }
-  /** Not where it would take everything, and the first page with it. */
-  fun showIfThereIsRoom() { if (beside) show() }
+  /** Whoever is [arriving] at the first page came for that one: where it would cover it, it waits to be asked again. */
+  fun back(arriving: Boolean) { if (beside || !arriving) show() }
   fun hide() { stop(); if (low) hidden = height.toFloat() }
   private fun stop() { turn++; goal = -1f }
   fun written(now: Boolean) {
@@ -643,8 +643,9 @@ internal class OverPages {
 
   val scrolling = object : NestedScrollConnection {
     override fun onPreScroll(available: Offset, source: NestedScrollSource) = if (available.y < 0f) move(available.y) else Offset.Zero
+    /** A fling that ends at the first page does not cover it: where there is no room beside, only a finger brings it back. */
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
-      if (available.y > 0f) move(available.y) else Offset.Zero
+      if (available.y > 0f && (beside || source == NestedScrollSource.UserInput)) move(available.y) else Offset.Zero
 
     /** Never left cut in half. */
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
