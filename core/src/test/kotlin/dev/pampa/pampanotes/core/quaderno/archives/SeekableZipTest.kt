@@ -87,6 +87,18 @@ class SeekableZipTest {
     assertThrows(IOException::class.java) { reading(File(folder.root, "no").apply { writeText("not a zip") }) {} }
   }
 
+  /** Two files with the same name: nobody knows which one is meant. */
+  @Test fun aNameWhichIsThereTwiceIsRefused() {
+    val bytes = zip { put("voce1", ByteArray(100)); put("voce2", ByteArray(100) { 1 }) }.readBytes()
+    val text = String(bytes, Charsets.ISO_8859_1)
+    var at = text.indexOf("voce2")
+    var changed = 0
+    while (at >= 0) { bytes[at + 4] = '1'.code.toByte(); changed++; at = text.indexOf("voce2", at + 1) }
+    assertEquals("before its bytes and in the list", 2, changed)
+    val twice = File(folder.root, "twice.zip").apply { writeBytes(bytes) }
+    assertEquals("Repeated ZIP entry", assertThrows(IOException::class.java) { reading(twice) {} }.message)
+  }
+
   /** Sizes which go around the end of the numbers are not inside of the file. */
   @Test fun aSizeWithoutAnEndIsRefused() {
     val whole = zip { put("voce", ByteArray(100)) }.readBytes()

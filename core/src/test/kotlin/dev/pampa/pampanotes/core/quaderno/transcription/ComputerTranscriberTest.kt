@@ -338,6 +338,20 @@ class ComputerTranscriberTest {
     assertTrue(device.store.versions(note).isEmpty() && device.queue.waiting().isEmpty())
   }
 
+  /** D54 · Not only its words are not taken: nobody goes on listening to it. */
+  @Test fun protectingTheNoteAlsoStopsTheComputer() = runBlocking {
+    answering()
+    val device = device()
+    val note = device.lesson("uno")
+    answer = { Thread.sleep(9_000); words("Troppo tardi.") }
+    val work = launch(Dispatchers.Default) { transcriber(device).run() }
+    withTimeout(5_000) { while (sent.get() == 0) delay(10) }
+    device.store.save(device.store.load(note.info.id).let { it.copy(info = it.info.copy(locked = true)) })
+    withTimeout(6_000) { work.join() }
+    assertTrue(server.requests.any { it.method == "DELETE" })
+    assertTrue(device.store.versions(note).isEmpty() && kept.list()!!.isEmpty())
+  }
+
   @Test fun aNoteWhichHasBeenProtectedIsNotHeard() = runBlocking {
     answering()
     val device = device()

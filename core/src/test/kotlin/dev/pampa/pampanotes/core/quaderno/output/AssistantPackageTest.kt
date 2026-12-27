@@ -92,6 +92,9 @@ class AssistantPackageTest {
     assertTrue("or the whole lesson goes out without its minutes", passages.all { it.partEndMs > it.partStartMs })
     assertEquals(passages.map { it.sessionStartMs }, passages.map { it.sessionStartMs }.sorted())
     assertTrue(version(Said("senza tempi")).passages(voice).isEmpty())
+    // A paragraph written by hand between two which were heard stays on its own, and in its place.
+    val between = RecordingVersion("v", "Prima.\n\nAggiunto a mano.\n\nDopo.", "m", listOf(TextAnchor(0, 6, AudioAnchor("a", 3_000, 4_000)), TextAnchor(26, 31, AudioAnchor("a", 9_000, 10_000))))
+    assertEquals(listOf("Prima.", "Aggiunto a mano.", "Dopo."), between.passages(voice).map { it.text.trim() })
     // A word inside of a sentence which has a time too is not said twice.
     val nested = version(Said("Una frase intera.", "a", 5, 9)).let { it.copy(anchors = it.anchors + TextAnchor(0, 3, AudioAnchor("a", 5_000, 5_400))) }
     assertEquals(listOf("Una frase intera."), nested.passages(voice).map { it.text })
