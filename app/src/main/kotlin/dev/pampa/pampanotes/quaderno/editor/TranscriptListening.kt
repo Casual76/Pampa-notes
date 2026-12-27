@@ -95,25 +95,21 @@ private class HighlightPathCache {
   }
 }
 
-/** A word which was asked for, until the voice is there. Before it the player can still be saying where it was. */
-internal class PendingJump(private val anchor: AudioAnchor) {
+/** A word which was asked for, until the voice is there. For a moment the player can still be saying where it was, which is [before]. */
+internal class PendingJump(private val anchor: AudioAnchor, private val before: Playback) {
   private var begun = false
 
-  /** True when the voice has arrived, or has already gone past it; false when it was stopped before; null while it is on its way. */
+  /** True when the voice has arrived, or has already gone past it; false when it was sent elsewhere or stopped before; null while it is on its way. */
   fun arrival(p: Playback): Boolean? {
-    if (p.loading) begun = true
-    if (p.loading || p.failed || p.preview) return null
+    if (p.loading || p.partId != before.partId || p.positionMs !in before.positionMs..before.positionMs + JUMP_ARRIVAL_WINDOW_MS) begun = true
+    if (!begun || p.loading || p.failed || p.preview) return null
+    if (p.partId != anchor.partId) return true
     val end = p.trimEndMs.takeIf { it > 0L } ?: p.durationMs
     val from = if (end > p.trimStartMs) anchor.startMs.coerceIn(p.trimStartMs, end - 1L) else anchor.startMs.coerceAtLeast(p.trimStartMs)
-    val to = maxOf(anchor.endMs, from) + JUMP_ARRIVAL_WINDOW_MS
-    val here = p.partId == anchor.partId
     val leading = p.followFromMs > 0L && (end <= 0L || p.followFromMs < end) && p.positionMs < p.followFromMs
-    if (here && !leading && p.positionMs in from..to) return true
-    if (here && p.positionMs in from - LEAD_AT_MOST_MS..to) begun = true
     return when {
-      !begun -> null
-      !here || p.positionMs > to -> true
-      !p.playing && !p.wanted -> false
+      p.positionMs >= from && !leading -> true
+      p.positionMs < from - LEAD_AT_MOST_MS || !p.playing && !p.wanted -> false
       else -> null
     }
   }
@@ -532,7 +528,7 @@ internal fun TranscriptText(
         if (target?.current() == true) {
           target.pending = false
           following = false
-          pendingJump = if (allowAutoFollow) PendingJump(from) else null
+          pendingJump = if (allowAutoFollow) PendingJump(from, playback?.value ?: Playback()) else null
           play(from)
         }
       }, style = FluidButtonStyle.Tinted, fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("qvoice:listen-here"))
@@ -585,7 +581,7 @@ internal fun TranscriptText(
       if (choices.size > 1) hits = choices
       else choices.singleOrNull()?.takeIf(::available)?.let { anchor ->
         following = false
-        pendingJump = if (currentAllowAutoFollow) PendingJump(anchor) else null
+        pendingJump = if (currentAllowAutoFollow) PendingJump(anchor, playback?.value ?: Playback()) else null
         onPlay(anchor)
       }
     }
@@ -622,7 +618,7 @@ internal fun TranscriptText(
     JumpToAudio(note, hits, { hits = emptyList() }) { anchor ->
       if (available(anchor)) {
         following = false
-        pendingJump = if (allowAutoFollow) PendingJump(anchor) else null
+        pendingJump = if (allowAutoFollow) PendingJump(anchor, playback?.value ?: Playback()) else null
         onPlay(anchor)
       }
     }

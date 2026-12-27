@@ -96,9 +96,11 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.pampa.pampanotes.quaderno.tools.*
 import kotlinx.coroutines.flow.StateFlow
 
@@ -791,9 +793,14 @@ internal fun NotebookEditor(
     // Whoever chooses what to hear has done writing, also if the choice was made on the sheet.
     touchedAt[0] = -JUST_TOUCHED_MS
     followPaused = false
-    if (listening && hasAudioAnchors && (followChoice ?: listeningLead.followSheet)) {
-      followPages[0] = session.state.value.document.pages
-      follow = true
+    if (!follow && listening && hasAudioAnchors && (followChoice ?: listeningLead.followSheet)) scope.launch {
+      // For a moment the player still says where it was: the sheet would go there and come back.
+      val near = anchor.startMs - (listeningLead.seconds + 1) * 1_000L..maxOf(anchor.startMs, anchor.endMs) + 2_000L
+      withTimeoutOrNull(5_000L) { player.state.first { it.loading || it.partId == anchor.partId && it.positionMs in near } } ?: return@launch
+      if (!followPaused && !follow && listening) {
+        followPages[0] = session.state.value.document.pages
+        follow = true
+      }
     }
     if (linked) player.playLinked(latest, anchor, listeningLead.seconds)
     else player.play(latest, anchor.partId, anchor.startMs)
@@ -806,7 +813,9 @@ internal fun NotebookEditor(
   // sospeso automaticamente quando la UI va in background (`repeatOnLifecycle(STARTED)`).
   val lifecycleOwner = LocalLifecycleOwner.current
   // Something of this page is open over it, or is being chosen on it: another page would take it away.
-  val inHand by rememberUpdatedState(wheel != null || eyedropperActive || renaming || image != null || pictures || editingTable != null || insertSpaceOpen)
+  val inHand by rememberUpdatedState(wheel != null || eyedropperActive || rulerVisible && !readingOnly || renaming || image != null || pictures ||
+    editingTable != null || createTable || insertSpaceOpen || menu != null || papers || paperTemplates || paperTints || spacings || placingPdf ||
+    clearInk != null || choosingHighlight != null)
   LaunchedEffect(player, session, timeline, follow, accent, canvas, lifecycleOwner) {
     val activeTimeline = timeline
     if (!follow || activeTimeline == null) {

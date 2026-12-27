@@ -401,6 +401,8 @@ internal open class NotebookSheet(
   /** A closed note keeps nothing more: a contact on it while its page leaves must not draw, tap or scroll. */
   internal var noteClosed: () -> Boolean = { false }
   private var contactRefused = false
+  /** Something is on the paper, also a palm which is not listened to. */
+  private var handDown = false
   private var dragTarget: String? = null
   private var originalTouch: MotionEvent? = null
   private var selectionStart = 0
@@ -2016,6 +2018,8 @@ internal open class NotebookSheet(
       if (scroll.dragging) scroll.reset()
       touch.cancel()
     }
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) handDown = true
+    else if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) handDown = false
     if (contactRefused) return true
     // Whoever puts something on the paper to write, also only a hand, does not want it to go away with the voice.
     if (!readingOnly && (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN)) listening.onPan()
@@ -2549,7 +2553,8 @@ internal open class NotebookSheet(
 
   /** A pen which is only near can have come to press «play»: it stops the paper, and does not refuse the voice. */
   internal fun isBusyTouching(): Boolean =
-    touch.contact ||
+    handDown ||
+      touch.contact ||
       touch.isInteracting ||
       scroll.dragging ||
       scroll.moving ||

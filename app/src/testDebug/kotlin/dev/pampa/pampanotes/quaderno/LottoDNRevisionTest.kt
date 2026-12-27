@@ -1446,17 +1446,65 @@ class LottoDNRevisionTest {
 
   @Test fun aJumpIsOverAlsoWhenTheVoiceDoesNotStopOnTheWord() {
     fun p(part: String, ms: Long, playing: Boolean = true, loading: Boolean = false, from: Long = 0L) =
-      Playback(part, ms, 10_000, playing = playing, wanted = playing || loading, loading = loading, trimEndMs = 10_000, followFromMs = from)
-    val word = AudioAnchor("a", 9_900, 10_000)
-    fun jump(vararg steps: Playback) = PendingJump(word).let { jump -> steps.map(jump::arrival) }
-    assertEquals("the ordinary one", listOf(null, null, true), jump(p("a", 7_900, loading = true), p("a", 8_000, from = 9_900), p("a", 9_950, from = 9_900)))
+      Playback(part, ms, 100_000, playing = playing, wanted = playing || loading, loading = loading, trimEndMs = 100_000, followFromMs = from)
+    fun jump(word: AudioAnchor, before: Playback, vararg steps: Playback) = PendingJump(word, before).let { jump -> steps.map(jump::arrival) }
+    val last = AudioAnchor("a", 99_900, 100_000)
+    assertEquals("the ordinary one", listOf(null, null, true),
+      jump(last, p("a", 5_000), p("a", 97_900, loading = true), p("a", 98_000, from = 99_900), p("a", 99_950, from = 99_900)))
     assertEquals("at twice the speed the part ends before anybody looks", listOf(null, null, true),
-      jump(p("a", 7_900, loading = true), p("a", 9_750, from = 9_900), p("b", 100)))
+      jump(last, p("a", 5_000), p("a", 97_900, loading = true), p("a", 99_750, from = 99_900), p("b", 100)))
     assertEquals("stopped on the way: the person decides", listOf(null, null, false),
-      jump(p("a", 7_900, loading = true), p("a", 8_000, from = 9_900), p("a", 8_100, playing = false, from = 9_900)))
+      jump(last, p("a", 5_000), p("a", 97_900, loading = true), p("a", 98_000, from = 99_900), p("a", 98_100, playing = false, from = 99_900)))
+    assertEquals("sent back on the way", listOf(null, false),
+      jump(last, p("a", 5_000), p("a", 98_000, from = 99_900), p("a", 88_000, from = 99_900)))
     val early = AudioAnchor("a", 1_000, 1_500)
     assertEquals("what it was saying before does not count", listOf(null, null, null, true),
-      PendingJump(early).let { jump -> listOf(p("a", 9_000), p("a", 9_150), p("a", 1_000, loading = true), p("a", 1_100)).map(jump::arrival) })
-    assertEquals("ten seconds further", listOf(null, true), PendingJump(early).let { jump -> listOf(p("a", 1_000, loading = true), p("a", 11_000)).map(jump::arrival) })
+      jump(early, p("a", 9_000), p("a", 9_000), p("a", 9_150), p("a", 1_000, loading = true), p("a", 1_100)))
+    assertEquals("ten seconds further", listOf(null, true), jump(early, p("a", 0), p("a", 1_000, loading = true), p("a", 11_000)))
+    assertEquals("a word which has just been heard is heard again before anything moves", listOf(null, null, null, true),
+      jump(AudioAnchor("a", 9_000, 9_500), p("a", 9_800), p("a", 9_800), p("a", 9_950), p("a", 7_100, from = 9_000), p("a", 9_050, from = 9_000)))
+  }
+
+  /** The player takes a moment to go where it is asked: until then the sheet does not go where the voice was. */
+  @Test @Config(qualifiers = "it-w1220dp-h780dp-land-mdpi")
+  fun aPointChosenWhileWritingDoesNotBringBackTheOldPage() {
+    ListeningLead(app).followSheet = true
+    following {
+      hear(20_500)
+      assertEquals("p1", page())
+      rule.runOnUiThread { findSheet().listening.onPan(); session.showPage(0) }
+      rule.waitForIdle()
+      later(1_500)
+      assertFalse(follows())
+      assertEquals("p0", page())
+      // On the page which is open, a word of the first minutes. The player has not heard it yet.
+      rule.runOnUiThread { findSheet().listening.onJump(listOf(AudioAnchor("a", 5_000, 6_000))) }
+      rule.waitForIdle()
+      assertEquals("it would go to the end and come back", "p0", page())
+      tick(5_200)
+      assertTrue("then it follows again", follows())
+      assertEquals("p0", page())
+      tick(20_500)
+      assertEquals("p1", page())
+    }
+  }
+
+  /** The hand was there before the voice, and has not moved since. */
+  @Test @Config(qualifiers = "it-w1220dp-h780dp-land-mdpi")
+  fun aHandWhichWasThereBeforeTheVoiceHoldsThePaper() {
+    ListeningLead(app).followSheet = true
+    following {
+      rule.runOnUiThread {
+        val t = SystemClock.uptimeMillis()
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply { x = 400f; y = 500f; touchMajor = 160f; touchMinor = 120f; pressure = .5f })
+        val palm = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        try { findSheet().dispatchTouchEvent(palm) } finally { palm.recycle() }
+      }
+      later(3_000)
+      hear(5_000)
+      tick(20_500)
+      assertEquals("p0", page())
+    }
   }
 }

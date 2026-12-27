@@ -522,7 +522,7 @@ internal class NotebookPlayer internal constructor(
     }
 
     /** Asked by the person: the last part, once it is over, is heard again. */
-    fun goOn() {
+    fun goOn() = guarded {
       val before = aMomentBefore()
       if (following == null) {
         ended = false
