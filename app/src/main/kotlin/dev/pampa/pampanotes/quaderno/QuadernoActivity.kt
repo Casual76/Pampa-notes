@@ -30,7 +30,6 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -38,7 +37,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import dev.pampa.pampanotes.core.quaderno.editing.EditingState
 import dev.pampa.pampanotes.core.quaderno.editing.NotebookSession
+import dev.pampa.pampanotes.core.quaderno.editing.SaveState
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1000,19 +1001,21 @@ private fun NotebookPages(
                 VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
               }
               Box(Modifier.weight((1f - dragRatio).coerceIn(0.35f, 0.65f)).fillMaxHeight()) {
-                val focus = LocalFocusManager.current
-                val pane: @Composable (NotebookDocument) -> Unit = { shown ->
+                val pane: @Composable (NotebookDocument, Boolean) -> Unit = { shown, settled ->
                   ReferenceNotePane(
                     document = shown,
                     reading = ownPlaces ?: model.reading,
-                    clipboardAllowed = { !model.relocked && if (ownPlaces != null) model.ownPlaces === ownPlaces else model.visibleReferenceDoc === refDoc },
+                    clipboardAllowed = {
+                      if (ownPlaces != null) model.ownPlaces === ownPlaces && model.acceptsClipboard(session, shown.info.locked)
+                      else model.visibleReferenceDoc === refDoc && !model.relocked
+                    },
                     words = beside,
                     media = model.media,
                     dark = model.referenceDark ?: initialDark ?: isSystemInDarkTheme(),
                     onDark = model::chooseReferenceDark,
                     pageScrollMode = model.device.pageScrollMode,
                     leftHanded = model.device.leftHanded,
-                    onSwap = { if (ownPlaces == null) model.swapWithReference(authenticator) else { focus.clearFocus(); beside.swapPlaces() } },
+                    onSwap = { if (ownPlaces == null) model.swapWithReference(authenticator) else beside.swapPlaces() },
                     onClose = model::closeReference,
                     onNotice = model::say,
                     onOpenLink = onOpenLink,
@@ -1020,9 +1023,11 @@ private fun NotebookPages(
                     revealedTapes = model.referenceTapes,
                     onRevealedTapes = { model.keepReferenceTapes(shown.info.id, it) },
                     itself = ownPlaces != null,
+                    canRead = if (ownPlaces != null) session::canRead else ({ true }),
+                    settled = settled,
                   )
                 }
-                if (refDoc != null) pane(refDoc) else key(session, ownPlaces) { AsItIsWritten(session, pane) }
+                if (refDoc != null) pane(refDoc, true) else key(session, ownPlaces) { AsItIsWritten(session, pane) }
               }
             }
           }
@@ -1058,16 +1063,24 @@ internal fun conversionMessage(notice: ConversionNotice, hasSource: Boolean): St
   return lines.joinToString("\n\n")
 }
 
-/** The open note, for whoever only looks at it: every word which is typed changes it, and a few times a second are enough. */
+/**
+ * The open note, for whoever only looks at it, and whether its file has all of it. Every word which is typed changes it: a few times a
+ * second are enough, and a save which changes nothing is not one of them.
+ */
 @Composable
-private fun AsItIsWritten(session: NotebookSession, content: @Composable (NotebookDocument) -> Unit) {
-  val shown by produceState(session.state.value.document, session) {
-    session.state.collect {
-      value = it.document
+private fun AsItIsWritten(session: NotebookSession, content: @Composable (NotebookDocument, Boolean) -> Unit) {
+  fun EditingState.settled() = save == SaveState.SAVED || save == SaveState.FAILED
+  var shown by remember(session) { mutableStateOf(session.state.value.let { it.document to it.settled() }) }
+  LaunchedEffect(session) {
+    session.state.collect { latest ->
+      val (before, settled) = shown
+      val now = latest.document
+      if (now.pages === before.pages && now.info == before.info && now.missingMedia == before.missingMedia && latest.settled() == settled) return@collect
+      shown = now to latest.settled()
       delay(150)
     }
   }
-  content(shown)
+  content(shown.first, shown.second)
 }
 
 private val PagesToSend = Saver<Pair<Set<String>, Boolean>?, ArrayList<String>>(

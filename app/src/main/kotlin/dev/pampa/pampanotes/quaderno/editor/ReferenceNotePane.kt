@@ -42,6 +42,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.MenuBook
 import dev.antigravity.fluidengine.ui.fluid.icons.Nightlight
 import dev.antigravity.fluidengine.ui.fluid.icons.SwapHoriz
 import dev.pampa.pampanotes.R
+import dev.pampa.pampanotes.core.quaderno.model.Asset
 import dev.pampa.pampanotes.core.quaderno.model.NotebookDocument
 import dev.pampa.pampanotes.quaderno.NoteTextClipboard
 import dev.pampa.pampanotes.quaderno.PageScrollMode
@@ -79,6 +80,9 @@ internal fun ReferenceNotePane(
   revealedTapes: Map<String, Set<String>> = emptyMap(),
   onRevealedTapes: (Map<String, Set<String>>) -> Unit = {},
   itself: Boolean = false,
+  /** The file already has it. What has just been put into the note itself gets there with the next save. */
+  canRead: (Asset) -> Boolean = { true },
+  settled: Boolean = true,
 ) {
   val info = document.info
   val context = LocalContext.current
@@ -97,7 +101,10 @@ internal fun ReferenceNotePane(
   }
   // Pages can be added or moved while it is open: the page stays, not its number.
   var pageId by remember(info.id) { mutableStateOf(document.pages[pageIndex].id) }
-  val safeIndex = document.pages.indexOfFirst { it.id == pageId }.takeIf { it >= 0 } ?: pageIndex.coerceIn(0, document.pages.lastIndex)
+  val found = document.pages.indexOfFirst { it.id == pageId }
+  val safeIndex = if (found >= 0) found else pageIndex.coerceIn(0, document.pages.lastIndex)
+  // If it is thrown away, what comes after it is where it was the last time.
+  SideEffect { if (found >= 0) pageIndex = found }
   val page = document.pages[safeIndex]
   // Remembered before the next event: a swap right after a page change opens the editor there.
   fun showPage(index: Int) {
@@ -130,7 +137,7 @@ internal fun ReferenceNotePane(
   SideEffect { words.copy = ::copyWords }
 
   val retryLoadOnStart by rememberUpdatedState {
-    if (loadError && cache.retryOnce() && !cache.hasFailures) loadError = false
+    if (loadError && cache.retryOnce(canRead) && !cache.hasFailures) loadError = false
   }
   LifecycleStartEffect(cache) {
     cache.resume()
@@ -309,7 +316,7 @@ internal fun ReferenceNotePane(
           update = { sheet ->
             sheet.contentDescription = paneDesc
             cache.onFailure = { loadError = true }
-            sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, allowLoad = true) }
+            sheet.bitmap = { asset, index -> cache.get(sheet, asset, index, canRead(asset)) }
             sheet.readPrinted = readPrinted
             sheet.onCopyPrinted = ::copyWords
             sheet.onActivePage = ::showPage
@@ -323,7 +330,7 @@ internal fun ReferenceNotePane(
             sheet.lastViewPageId = page.id
             sheet.lastView = reading.view(info.id, page.id)
             sheet.onVisiblePages = { visible, prefetch ->
-              cache.bindVisible(visible, prefetch, document.missingMedia, sheet, allowPrefetch = true)
+              cache.bindVisible(visible, prefetch, document.missingMedia, sheet, allowPrefetch = settled)
             }
             sheet.onOpenLink = { url ->
               if (onOpenLink != null) onOpenLink(url)
@@ -360,7 +367,8 @@ internal fun ReferenceNotePane(
               onRevealedTapes(sheet.study.snapshot())
             }
             sheet.study.onRevealed = onRevealedTapes
-            cache.bindVisible(sheet.visiblePages(), sheet.prefetchPages(), document.missingMedia, sheet, allowPrefetch = true)
+            cache.bindVisible(sheet.visiblePages(), sheet.prefetchPages(), document.missingMedia, sheet, allowPrefetch = settled)
+            if (settled) cache.takePutOff()
             sheet.invalidate()
           },
           onReset = null,

@@ -1058,7 +1058,11 @@ internal class QuadernoViewModel @JvmOverloads constructor(
         if (previousReference != null) restoreReference(previousReference)
       }
       waitingReferenceTapes = null
-      if (referenceDoc == null && ownPlaces == null) saved.remove<String>("reference")
+      if (referenceDoc == null && ownPlaces == null) {
+        saved.remove<String>("reference")
+        saved.remove<Boolean>("referenceDark")
+        referenceDark = null
+      }
     } else {
       saved.remove<String>("page")
       saved.remove<String>("reference")
@@ -1510,7 +1514,10 @@ internal class QuadernoViewModel @JvmOverloads constructor(
     // D54 · The pane still holds the copy read before the note was protected.
     referenceDoc?.info?.let { shown -> if (!shown.locked && locked.any { it.id == shown.id }) clearReference() }
     // And the saved state still holds the first line of the open one.
-    if (session != null && locked.any { it.id == session?.noteId }) forgetOpenedTitle()
+    if (session != null && locked.any { it.id == session?.noteId }) {
+      forgetOpenedTitle()
+      if (ownPlaces != null) saved.remove<String>("reference")
+    }
     catalogVersion++
     scanRecordings()
     trackTrash()
@@ -2762,7 +2769,9 @@ internal class QuadernoViewModel @JvmOverloads constructor(
   fun openBesideItself() {
     val active = session ?: return
     if (busy || relocked) return
+    val dark = referenceDark
     clearReference()
+    dark?.let(::chooseReferenceDark)
     showBesideItself(active)
   }
 
@@ -2961,6 +2970,8 @@ internal class QuadernoViewModel @JvmOverloads constructor(
       dropInkWindow()
       access = access.beginChange(id)
       pdfSearch.revoke(id)
+      // At the side it would still be shown for a moment as a note which anybody may see.
+      if (target && ownPlaces != null) clearReference()
       if (target) {
         NotebookListeningService.letGo(player)
         letGoOf(id)

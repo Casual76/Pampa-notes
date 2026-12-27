@@ -1,21 +1,37 @@
 package dev.pampa.pampanotes.quaderno
 
 import android.app.Application
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.IntSize
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.pampanotes.R
 import dev.pampa.pampanotes.core.quaderno.model.*
+import dev.pampa.pampanotes.core.quaderno.storage.NotebookArchive
 import dev.pampa.pampanotes.quaderno.editor.NotebookSheet
 import dev.pampa.pampanotes.quaderno.editor.SideBySide
+import dev.pampa.pampanotes.quaderno.media.NotebookMedia
+import dev.pampa.pampanotes.quaderno.media.NotebookPdf
 import dev.pampa.pampanotes.quaderno.tools.EditorTool
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -237,5 +253,118 @@ class LottoDRSameNoteTest {
     check("after a turn")
     resize(700); resize(1280)
     check("after a narrow window")
+  }
+
+  /** ⇄ as a screen reader presses it: no other finger on the glass. */
+  private fun SideBySide.pressSwap() {
+    rule.onNode(hasContentDescription(app.getString(swap)) and hasAnyAncestor(hasTestTag("qsplit:pane")) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+  }
+
+  /** With the pen on the glass ⇄ waits: the stroke is not lost, and neither half moves by itself. */
+  @Test fun aStrokeInProgressIsNotLostByTheExchange() = desk.run {
+    lessonTwice()
+    repeat(2) { tapPane(R.string.qn_prev) }
+    val left = half(editor()); val right = half(pane())
+    val before = strokes().size
+    Contacts().run {
+      val pen = down(at(editor(), .3f, .4f), MotionEvent.TOOL_TYPE_STYLUS)
+      write(pen, 1..6)
+      pressSwap()
+      write(pen, 7..12)
+      up(pen)
+    }
+    settle(); catchUp()
+    assertEquals(before + 1, strokes().size)
+    assertEquals("the whole stroke", 13, strokes().last { one -> one.points.size > 11 && one.points.x(0) != 120f }.points.size)
+    assertPlace("the editor stays", left, editor())
+    assertPlace("the side stays", right, pane())
+    pressSwap(); settle()
+    assertPlace("then it goes", right, editor())
+  }
+
+  /** A page which was just added is not at the side yet: neither half goes away without the other. */
+  @Test fun theExchangeIsBothOrNeither() = desk.run {
+    lessonTwice()
+    repeat(2) { tapPane(R.string.qn_prev) }
+    val session = model.session!!
+    val side = half(pane())
+    rule.mainClock.autoAdvance = false
+    repeat(2) { rule.runOnUiThread { session.insertPage() }; moving(48) }
+    val added = session.state.value.page.id
+    assertTrue("the side is a moment late", rule.runOnUiThread<Boolean> { editor().page.id == added && pane()!!.pages.none { it.id == added } })
+    pressSwap(); moving(48)
+    assertEquals(added, rule.runOnUiThread<String> { editor().page.id })
+    rule.mainClock.autoAdvance = true
+    settle(); catchUp()
+    assertEquals(side.page, half(pane()).page)
+    pressSwap(); settle()
+    assertPlace("the editor", side, editor())
+    assertEquals(added, rule.runOnIdle { pane()!!.page.id })
+  }
+
+  /** A handout which is put into the note is on both sides at once, and in the file a moment later. */
+  @Test fun aNewHandoutWaitsForItsFileAtTheSideToo() = desk.run {
+    val disk = SlowDisk()
+    val drawn = AtomicInteger()
+    val opens: suspend (Context, File) -> NotebookPdf = { _, _ ->
+      object : NotebookPdf {
+        override val count = 1
+        override val locked = false
+        override suspend fun size(index: Int) = IntSize(620, 800)
+        override suspend fun render(index: Int, target: IntSize) = ImageBitmap(target.width, target.height).also { drawn.incrementAndGet() }
+        override fun close() = Unit
+      }
+    }
+    start {
+      disk.slow(this)
+      NotebookMedia::class.java.getDeclaredField("openPdf").apply { isAccessible = true }.set(media, opens)
+    }
+    val note = model.store.save(NotebookDocument(info = NoteInfo(title = "Lavagna", folderId = NoteInfo.ROOT), pages = List(2) { NotePage() }, paginated = true))
+    open(note); choose()
+    val file = File(app.cacheDir, "dispensa.pdf").apply { writeText("%PDF-1.6\n%%EOF") }
+    val page = NotePage(pdf = PdfBackground(Asset(NotebookArchive.sha256(file), file.length(), "application/pdf"), 0))
+    disk.held = note.info.id
+    rule.runOnUiThread { assertTrue(model.session!!.insertPdf(model.session!!.state.value.page.id, listOf(page), file) {}) }
+    fun broken() = rule.onAllNodesWithText(app.getString(R.string.qn_media_error)).fetchSemanticsNodes().size
+    fun look() { disk.letGo(20); rule.mainClock.advanceTimeBy(100); draw() }
+    repeat(10) { look() }
+    rule.runOnUiThread { pane()!!.scrollToPage(1) }
+    repeat(10) { look() }
+    assertEquals(page.id, rule.runOnIdle { pane()!!.page.id })
+    assertEquals("nothing is broken: it is being saved", 0, broken())
+    assertEquals(0, drawn.get())
+    disk.release()
+    fun there() = rule.runOnUiThread<Boolean> { pane()!!.bitmap(page.pdf!!.asset, 0) != null }
+    val end = System.nanoTime() + 20_000_000_000L
+    while (!there() && System.nanoTime() < end) look()
+    assertTrue("it comes by itself", there())
+    assertEquals(0, broken())
+  }
+
+  /** What is on the paper asks for its pictures only when it is drawn. */
+  private fun SideBySide.draw() = rule.runOnUiThread {
+    val sheet = pane()!!
+    val paper = Bitmap.createBitmap(sheet.width, sheet.height, Bitmap.Config.ARGB_8888)
+    try { sheet.draw(Canvas(paper)) } finally { paper.recycle() }
+  }
+
+  @Test fun protectingTheNoteClosesTheSide() = desk.run {
+    lessonTwice()
+    assertEquals(lesson.info.id, handle.get<String>("reference"))
+    rule.runOnUiThread { model.toggleActiveNoteLock(auth) }; settle()
+    assertTrue(model.session!!.state.value.document.info.locked)
+    assertNull(model.ownPlaces); assertNull(pane())
+    assertNull(handle.get<String>("reference"))
+  }
+
+  @Test fun theLightChosenForTheSideStaysWhenItsNoteChanges() = desk.run {
+    openBoth()
+    tapPane(R.string.qn_dark)
+    assertEquals(true, model.referenceDark)
+    choose()
+    assertEquals(lesson.info.id, pane()?.noteId)
+    assertEquals(true, model.referenceDark)
+    tapPane(close)
+    assertNull(model.referenceDark)
   }
 }
