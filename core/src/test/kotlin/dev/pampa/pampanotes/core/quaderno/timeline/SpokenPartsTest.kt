@@ -34,6 +34,8 @@ class SpokenPartsTest {
     // A corrected passage has lost its times: it was said all the same.
     val corrected = version("v2", Said("a", 20, 30, "prima"))
     assertEquals(2, recording(listOf(one), full, corrected).silences().getValue(one.id).size)
+    val now = recording(listOf(one), full, corrected).copy(currentVersion = corrected.id)
+    assertEquals("also when it is the one which is read", listOf(0L to 20_000L, 60_000L to 100_000L), now.silences().getValue(one.id).map { it.startMs to it.endMs })
     val cut = part("a", 100, from = 10, to = 65)
     assertTrue("what was cut away is not a silence", recording(listOf(cut), full).silences().getValue(cut.id).isEmpty())
   }

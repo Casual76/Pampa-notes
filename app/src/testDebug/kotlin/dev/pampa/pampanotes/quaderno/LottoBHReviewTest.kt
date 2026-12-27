@@ -191,7 +191,27 @@ class LottoBHReviewTest {
     provider.broken = emptySet()
     val newest = NotebookStore(temp.newFolder("ultimo"))
     assertEquals("without a choice it is the last one", 3, bring(null, newest).restoredNotes)
+    // The list of an old copy is ruined: the last one, which needs nothing of it, comes back all the same.
+    File(provider.root, "${november.id}.snapshot/${november.id}.obj").run { assertTrue(isFile); writeBytes(ByteArray(length().toInt()) { 7 }) }
+    val again = NotebookStore(temp.newFolder("ancora"))
+    assertEquals(3, bring(null, again).restoredNotes)
     assertThrows(IOException::class.java) { runBlocking { LocalBackupManager.restoreFromTree(app, tree, newest, "un'altra frase".toCharArray()) { true } } }
+  }
+
+  /** Before anything is brought here: a device which fills up halfway is worse than one which says so. */
+  @Test fun aCopyWhichDoesNotFitIsNotEvenBegun() {
+    val provider = Robolectric.buildContentProvider(BackupStick::class.java).create(BackupStick.AUTHORITY).get()
+    provider.root = temp.newFolder("chiavetta")
+    val source = NotebookStore(temp.newFolder("origine"))
+    source.save(note("lezione", "Lunedì"))
+    capture(source, provider.root)
+    val tree = androidx.documentfile.provider.DocumentFile.fromTreeUri(app, DocumentsContract.buildTreeDocumentUri(BackupStick.AUTHORITY, provider.root.name))!!
+    fun bring(room: Long) = object : File(temp.newFolder().path) {
+      override fun getTotalSpace() = 1L shl 40
+      override fun getUsableSpace() = room
+    }.let { here -> LocalBackupManager.pullGenerationFromTree(app, tree, here, pass.toCharArray(), restoring = true) }
+    assertThrows(BackupNeedsSpace::class.java) { bring(1_000) }
+    assertNotNull(bring(1L shl 40))
   }
 
   @Test fun strangeThingsInTheFolderDoNotHideACopy() {
