@@ -29,6 +29,7 @@ internal class PrivateZip(
   private val staging = File(file.path + ".next")
   private val rollback = File(file.path + ".rollback")
   private val pending = File(file.path + ".pending")
+  val interrupted get() = pending.exists() || rollback.exists()
 
   fun recover(verify: (File) -> Unit = { ZipFile(it).close() }) {
     if (pending.exists()) {

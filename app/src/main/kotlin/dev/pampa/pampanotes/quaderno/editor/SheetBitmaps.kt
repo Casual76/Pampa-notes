@@ -366,8 +366,8 @@ private val previewSlots = Semaphore(1)
 internal object ThumbnailCache {
   private const val BYTES = 24 shl 20
 
-  /** [content] says of which pages it is: a copy of the note put in its place can have the same revision. */
-  class Drawn(val content: String, val image: Bitmap)
+  /** [content] says of which pages it is: a copy of the note put in its place can have the same revision. [stamp] is the file it was drawn from. */
+  class Drawn(val content: String, val image: Bitmap, val stamp: Any?)
   private val images = object : LruCache<Pair<String, Long>, Drawn>(BYTES) {
     override fun sizeOf(key: Pair<String, Long>, value: Drawn) = value.image.allocationByteCount
   }
@@ -376,8 +376,8 @@ internal object ThumbnailCache {
     if (info.locked || info.trashedAt != null) null else images[info.id to revision]
 
   /** Under the check of the revision, as the picture on the screen. */
-  fun put(info: NoteInfo, revision: Long, content: String, image: Bitmap) {
-    if (!info.locked && info.trashedAt == null) images.put(info.id to revision, Drawn(content, image))
+  fun put(info: NoteInfo, revision: Long, content: String, image: Bitmap, stamp: Any? = null) {
+    if (!info.locked && info.trashedAt == null) images.put(info.id to revision, Drawn(content, image, stamp))
   }
 
   fun forget(id: String) {
@@ -419,7 +419,8 @@ internal fun NoteThumbnail(
     info.folderId == NoteInfo.ROOT || context.libraryPreferences.data.first().classified(info.folderId)
   }
   val thumbnail by key(info, revision) {
-    produceState<Bitmap?>(null) {
+    // Nobody has written in that file: the picture is there from the first frame, instead of an icon at every return to the library.
+    produceState(remember { ThumbnailCache[info, revision]?.takeIf { it.stamp != null && it.stamp == store.stamp(info.id) }?.image }) {
       try {
         // Drawn before, it only has to be asked whether the note is still that one: not protected, not in the trash (D54),
         // and with the same pages.
@@ -436,9 +437,10 @@ internal fun NoteThumbnail(
           }
           if (same) return@produceState
           ThumbnailCache.forget(info.id)
+          value = null
         }
         renderThumbnail(context, info, revision, store, media, allowed) { image, content ->
-          ThumbnailCache.put(info, revision, content, image)
+          ThumbnailCache.put(info, revision, content, image, store.stamp(info.id))
           value = image
         }
       } catch (cancelled: CancellationException) {

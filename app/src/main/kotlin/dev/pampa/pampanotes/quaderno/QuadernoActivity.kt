@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -65,9 +66,11 @@ import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.FluidLanguage
 import dev.antigravity.fluidengine.scan.FluidScanCamera
 import dev.antigravity.fluidengine.security.FluidLockedContent
+import dev.antigravity.fluidengine.ui.fluid.fluidFormatLocale
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
 import dev.antigravity.fluidengine.ui.page.FluidPageHost
+import dev.pampa.pampanotes.quaderno.capture.NotebookCapture
 import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibraryResultSheet
 import dev.pampa.pampanotes.quaderno.oldlibrary.OldLibrarySheet
 import dev.pampa.pampanotes.quaderno.output.NotebookPrint
@@ -89,6 +92,7 @@ import dev.pampa.pampanotes.quaderno.editor.NotebookEditor
 import dev.pampa.pampanotes.quaderno.editor.PageFormatDialog
 import dev.pampa.pampanotes.quaderno.editor.folderPaths
 import dev.pampa.pampanotes.quaderno.editor.ReferenceNotePane
+import dev.pampa.pampanotes.quaderno.library.shownTitle
 import dev.pampa.pampanotes.quaderno.library.ResumeListening
 import dev.pampa.pampanotes.quaderno.library.DocumentTypes
 import dev.pampa.pampanotes.quaderno.library.LibraryExtras
@@ -352,18 +356,6 @@ internal fun QuadernoApp(
             }
           }
         }
-        model.addedPdf?.let { id ->
-          LaunchedEffect(id) {
-            kotlinx.coroutines.delay(5000L)
-            model.clearPdfNotice(id)
-          }
-          Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(FluidScreenDefaults.HorizontalPadding),
-            shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.inverseSurface) {
-            Text(stringResource(R.string.qn_pdf_in_folder), style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.padding(FluidMetrics.GlassSpacing)
-                .semantics { liveRegion = LiveRegionMode.Polite })
-          }
-        }
         NotebookDialogs(model, authenticator)
         review?.let {
           NotebookAriaPanel(
@@ -387,6 +379,7 @@ internal fun QuadernoApp(
         UndoNotice(model, notices)
         PassingNotice(model, notices)
         SentPagesNotice(model, notices) { if (model.session != null) model.switchTo(it, authenticator) else model.open(it, authenticator) }
+        AddedPdfNotice(model, notices, authenticator)
         if (fingerNotice) FingerNotice(notices, { model.device.chooseDrawWithFinger(true) }) { fingerNotice = false }
       }
     }
@@ -434,6 +427,36 @@ private fun SentPagesNotice(model: QuadernoViewModel, notices: FluidNotification
   }
 }
 
+/**
+ * The PDF which arrived while writing or recording is in the folder, and the note stays. While the lesson is recorded it can only be
+ * put beside it, where there is room: to open it would end the recording. It says what can be done now, also when that changes.
+ */
+@Composable
+private fun AddedPdfNotice(model: QuadernoViewModel, notices: FluidNotificationHostState, authenticator: NoteAuthenticator) {
+  val id = model.addedPdf ?: return
+  // Before the cover of a note, or with something else to answer, it waits.
+  if (model.relocked || model.incomingShare != null) return
+  val message = stringResource(R.string.qn_pdf_in_folder)
+  val mic by NotebookCapture.state.collectAsStateWithLifecycle()
+  val recording = mic.partId != null && model.isActiveRecording()
+  val beside = recording && rememberSplitRoom()
+  val label = if (beside) stringResource(R.string.qlottodk_beside) else if (recording) null else stringResource(R.string.qlottoby_open)
+  LaunchedEffect(id, label) {
+    val notice = "quaderno-pdf-$id-$label"
+    try {
+      notices.showForResult(FluidNotification(id = notice, title = "", message = message, durationMillis = 8_000L, replaceGroup = "quaderno-pdf",
+        inlineActions = listOfNotNull(label?.let { FluidNotificationAction(it) {
+          if (beside) model.openReference(id, authenticator)
+          else if (model.session != null) model.switchTo(id, authenticator)
+          else model.open(id, authenticator)
+        } })))
+      model.clearPdfNotice(id)
+    } finally {
+      notices.cancel(notice)
+    }
+  }
+}
+
 /** A finger went over the sheet with a pen in hand, and the sheet scrolled: how to write with it is said once on a device. */
 @Composable
 private fun FingerNotice(notices: FluidNotificationHostState, draw: () -> Unit, done: () -> Unit) {
@@ -447,11 +470,20 @@ private fun FingerNotice(notices: FluidNotificationHostState, draw: () -> Unit, 
 }
 
 private const val UNDO_SECONDS = 8
+/** Shorter than the shortest wait before a screen goes off. */
+private const val LONG_WORK_MS = 5_000L
 /** A lesson left in the middle is offered again for two weeks. */
 private const val RESUME_DAYS = 14L
 private val BACKUP_TYPES = arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
 /** Fewer sheets than these are ready before one has read how many they are. */
 private const val LONG_PDF = 20
+
+/** A phone in landscape is as wide as a small tablet, but there two notes would each have a strip of a sheet. */
+@Composable
+private fun rememberSplitRoom(): Boolean {
+  val size = LocalWindowInfo.current.containerSize
+  return with(LocalDensity.current) { size.width.toDp() >= 720.dp && size.height.toDp() >= LOW_WINDOW }
+}
 
 @Composable
 private fun NotebookPages(
@@ -502,10 +534,7 @@ private fun NotebookPages(
   val unsupported = model.unsupportedOpen
   val id = active?.noteId
   val stack = quadernoStack(id ?: unsupported?.info?.id, model.settingsOpen)
-  val density = LocalDensity.current
-  val windowSize = LocalWindowInfo.current.containerSize
-  // A phone in landscape is as wide as a small tablet, but there two notes would each have a strip of a sheet.
-  val splitAllowed = with(density) { windowSize.width.toDp() >= 720.dp && windowSize.height.toDp() >= LOW_WINDOW }
+  val splitAllowed = rememberSplitRoom()
   // One owner for the window: during a swap two editors are on screen, and the first must not bring the bars back.
   FullScreenBars(model.fullScreen && !model.relocked)
   // MEDIUM-1 · Un singolo listener FrameMetrics per tutta la sessione editor attiva (nessun doppio conteggio in transizione).
@@ -541,6 +570,7 @@ private fun NotebookPages(
     load = model::recentNotes,
     loadFolder = model::folderNotes,
     loadAll = model::allNotes,
+    durations = model.catalog.durations,
     loadFolders = model::folderNames,
     activeNoteId = id,
     onPick = { picked ->
@@ -554,6 +584,7 @@ private fun NotebookPages(
     load = model::referenceRecentNotes,
     loadFolder = model::referenceFolderNotes,
     loadAll = model::referenceAllNotes,
+    durations = model.catalog.durations,
     loadFolders = model::folderNames,
     activeNoteId = id,
     title = stringResource(R.string.qlotto6_split_picker_title),
@@ -569,6 +600,7 @@ private fun NotebookPages(
     load = model::recentPageTargets,
     loadFolder = model::folderPageTargets,
     loadAll = model::allPageTargets,
+    durations = model.catalog.durations,
     loadFolders = model::folderNames,
     activeNoteId = id,
     title = pluralStringResource(if (sending?.second == true) R.plurals.qlottoby_move_title else R.plurals.qlottoby_copy_title,
@@ -585,6 +617,7 @@ private fun NotebookPages(
   )
   // Indietro (D55 / NUCLEO §5.4): la nota o il documento non apribile torna a chi l'ha aperto, le Impostazioni alla biblioteca.
   val libraryToolbar = remember { LibraryToolbarTouches() }
+  val locale = fluidFormatLocale()
   FluidPageHost(
     stack = stack,
     onBack = {
@@ -679,7 +712,7 @@ private fun NotebookPages(
           recordings = model.recordingsOnly,
           resume = remember(catalog) { System.currentTimeMillis() - RESUME_DAYS * 86_400_000L }.let { since -> { shown ->
             model.leftListening(since, shown)?.let { (note, place) ->
-              ResumeListening(note.title.ifBlank { resources.getString(R.string.note_untitled) }, place.heardMs) { model.resumeListening(place, authenticator) }
+              ResumeListening(note.shownTitle(resources, locale, voice = true), place.heardMs) { model.resumeListening(place, authenticator) }
             }
           } },
           onOldLibrary = openOldLibrary,
@@ -1083,8 +1116,17 @@ private fun NotebookDialogs(model: QuadernoViewModel, authenticator: NoteAuthent
       loadingDiff = model.conflictDiffLoading,
     )
   }
-  if (model.bringing) {
-    // It can take many minutes, and a phone which falls asleep would stop it.
+  // A backup, a hundred files, a long PDF: they take minutes, and a phone which falls asleep would stop them. Who is asked for a
+  // fingerprint is awake, or has gone away.
+  val working = model.busy && !model.authenticating
+  val long by produceState(false, working) {
+    value = false
+    if (working) {
+      kotlinx.coroutines.delay(LONG_WORK_MS)
+      value = true
+    }
+  }
+  if (long) {
     val view = LocalView.current
     DisposableEffect(view) {
       view.keepScreenOn = true
