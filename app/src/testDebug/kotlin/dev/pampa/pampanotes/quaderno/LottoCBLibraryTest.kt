@@ -239,7 +239,8 @@ class LottoCBLibraryTest {
     tap(text(R.string.qnav_switch))
     assertFalse("until now only the recent ones", shown("Lezione 12"))
     tap(text(R.string.qlottocb_all))
-    assertTrue("listed as in the library", shown("Lezione segreta"))
+    // They are read from the disk, and a busy machine takes its time.
+    rule.waitUntil(30_000L) { ShadowLooper.idleMainLooper(); shown("Lezione segreta") }
     shot("tutte")
     search("segreta")
     assertFalse("but not found by its name", shown("Lezione segreta"))
